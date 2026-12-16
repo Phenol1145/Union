@@ -1,0 +1,104 @@
+{
+  "displayName": "Union – Read a sample issue",
+  "schemaVersion": "17",
+  "notes": [],
+  "trigger": {
+    "name": "trigger",
+    "displayName": "Catch Webhook",
+    "type": "PIECE_TRIGGER",
+    "valid": true,
+    "settings": {
+      "pieceName": "@activepieces/piece-webhook",
+      "pieceVersion": "0.2.1",
+      "triggerName": "catch_webhook",
+      "input": { "authType": "none", "authFields": {} },
+      "propertySettings": {
+        "authType": { "type": "MANUAL" },
+        "authFields": { "type": "MANUAL", "schema": {} }
+      },
+      "sampleData": {}
+    },
+    "nextAction": {
+      "name": "step_1",
+      "displayName": "Read an issue from the Union adapter",
+      "type": "PIECE",
+      "valid": true,
+      "skip": false,
+      "settings": {
+        "pieceName": "@activepieces/piece-http",
+        "pieceVersion": "0.13.8",
+        "actionName": "send_request",
+        "input": {
+          "method": "POST",
+          "url": "http://adapter:8787/v1/issues/read",
+          "headers": { "Content-Type": "application/json" },
+          "queryParams": {},
+          "authType": "NONE",
+          "body_type": "json",
+          "body": { "data": "{{trigger.body}}" },
+          "failureMode": "continue_none",
+          "timeout": 10,
+          "followRedirects": false,
+          "use_proxy": false,
+          "response_is_binary": false
+        },
+        "propertySettings": {
+          "method": { "type": "MANUAL" },
+          "url": { "type": "MANUAL" },
+          "headers": { "type": "MANUAL" },
+          "queryParams": { "type": "MANUAL" },
+          "authType": { "type": "MANUAL" },
+          "body_type": { "type": "MANUAL" },
+          "body": {
+            "type": "MANUAL",
+            "schema": { "data": { "type": "JSON", "required": true, "displayName": "JSON Body" } }
+          },
+          "failureMode": { "type": "MANUAL" },
+          "timeout": { "type": "MANUAL" },
+          "followRedirects": { "type": "MANUAL" },
+          "use_proxy": { "type": "MANUAL" },
+          "response_is_binary": { "type": "MANUAL" }
+        },
+        "sampleData": {},
+        "errorHandlingOptions": {
+          "retryOnFailure": { "value": false },
+          "continueOnFailure": { "value": false }
+        }
+      },
+      "nextAction": {
+        "name": "step_2",
+        "displayName": "Return Response",
+        "type": "PIECE",
+        "valid": true,
+        "skip": false,
+        "settings": {
+          "pieceName": "@activepieces/piece-webhook",
+          "pieceVersion": "0.2.1",
+          "actionName": "return_response",
+          "input": {
+            "responseType": "json",
+            "respond": "stop",
+            "fields": { "status": 200, "headers": {}, "body": "{{step_1.body}}" }
+          },
+          "propertySettings": {
+            "responseType": { "type": "MANUAL" },
+            "respond": { "type": "MANUAL" },
+            "fields": {
+              "type": "MANUAL",
+              "schema": {
+                "body": { "type": "JSON", "required": true, "displayName": "JSON Body" },
+                "status": { "type": "NUMBER", "required": false, "displayName": "Status" },
+                "headers": { "type": "OBJECT", "required": false, "displayName": "Headers" }
+              }
+            }
+          },
+          "sampleData": {},
+          "errorHandlingOptions": {
+            "retryOnFailure": { "value": false },
+            "continueOnFailure": { "value": false }
+          }
+        }
+      }
+    }
+  }
+}

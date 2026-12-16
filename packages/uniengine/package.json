@@ -152,9 +152,6 @@
       "default": "./dist/chem/index.js"
     }
   },
-  "bin": {
-    "uniengine-server": "./bin/uniengine-server.js"
-  },
   "files": [
     "dist",
     "bin"

@@ -1,0 +1,51 @@
+services:
+  activepieces:
+    image: activepieces/activepieces:0.95.0@sha256:bd0e6e935689f8a644a912db9511c2d71b944d90a15e128b1eff7535eb1adf39
+    ports:
+      - "127.0.0.1:${UNION_AP_PORT:-18379}:80"
+    environment:
+      AP_DB_TYPE: PGLITE
+      AP_REDIS_TYPE: MEMORY
+      AP_EDITION: ce
+      AP_FRONTEND_URL: "http://127.0.0.1:${UNION_AP_PORT:-18379}"
+      AP_ENCRYPTION_KEY: "${AP_ENCRYPTION_KEY:?set an isolated encryption key}"
+      AP_JWT_SECRET: "${AP_JWT_SECRET:?set an isolated JWT key}"
+      AP_TELEMETRY_ENABLED: "false"
+      AP_NETWORK_MODE: STRICT
+      AP_SSRF_ALLOW_LIST: "${UNION_ADAPTER_IP:-172.29.239.10}"
+      AP_WEBHOOK_TIMEOUT_SECONDS: "90"
+      AP_WORKER_CONCURRENCY: "1"
+    volumes:
+      - state:/root/.activepieces
+    networks:
+      - default
+      - flow
+  adapter:
+    image: node:24.14.1-bookworm-slim@sha256:b506e7321f176aae77317f99d67a24b272c1f09f1d10f1761f2773447d8da26c
+    command: ["node", "/opt/union/sample.mjs"]
+    user: "node"
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      HOME: /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - type: bind
+        source: ./dist/sample.mjs
+        target: /opt/union/sample.mjs
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      flow:
+        ipv4_address: "${UNION_ADAPTER_IP:-172.29.239.10}"
+networks:
+  flow:
+    internal: true
+    ipam:
+      config:
+        - subnet: "${UNION_FLOW_SUBNET:-172.29.239.0/24}"
+volumes:
+  state: {}
