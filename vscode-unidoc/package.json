@@ -1,0 +1,414 @@
+{
+  "name": "unioffice",
+  "displayName": "UniOffice",
+  "description": "UniDoc Office 办公全格式中枢薄客户端——文档解析、指针索引与数据集桥接统一经 UniEngine Gateway 远端委托",
+  "version": "0.4.0",
+  "publisher": "union",
+  "icon": "media/unidoc-128.png",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Other",
+    "Visualization"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "unidoc.newDocument",
+        "title": "UniOffice: 新建结构化长文文档",
+        "icon": "$(new-file)"
+      },
+      {
+        "command": "unidoc.newWord",
+        "title": "UniOffice: 新建 Word 文档 (.docx)",
+        "icon": "$(file)"
+      },
+      {
+        "command": "unidoc.newSheet",
+        "title": "UniOffice: 新建电子表格 (.xlsx / .csv)",
+        "icon": "$(table)"
+      },
+      {
+        "command": "unidoc.newPresentation",
+        "title": "UniOffice: 新建演示文稿 (.pptx)",
+        "icon": "$(preview)"
+      },
+      {
+        "command": "unidoc.open",
+        "title": "UniOffice: 打开长文文档",
+        "icon": "$(file-text)"
+      },
+      {
+        "command": "unidoc.insertLiveBlock",
+        "title": "UniOffice: 插入活块引用 (Live Block)",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "unidoc.refreshResources",
+        "title": "UniOffice: 刷新引用资源列表",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "unidoc.exportMarkdown",
+        "title": "UniOffice: 导出为纯 Markdown",
+        "icon": "$(export)"
+      },
+      {
+        "command": "unidoc.switchVault",
+        "title": "UniOffice: 切换 Vault 仓库",
+        "icon": "$(database)"
+      },
+      {
+        "command": "unidoc.convertWithLibreOffice",
+        "title": "UniOffice: 使用 LibreOffice 转换格式...",
+        "icon": "$(export)"
+      },
+      {
+        "command": "unidoc.checkOfficeBackend",
+        "title": "UniOffice: 检查 LibreOffice 后端状态",
+        "icon": "$(primitive-square)"
+      },
+      {
+        "command": "unidoc.refreshOfficeWorkspace",
+        "title": "UniOffice: 刷新工作台与后端状态",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "unidoc.openOfficeFile",
+        "title": "UniOffice: 打开 Office / 长文文件",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "unidoc.openInLibreOffice",
+        "title": "UniOffice: 在 LibreOffice 桌面端打开编辑",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "unidoc.openBottomThumbnails",
+        "title": "UniOffice: 打开底部缩略视图栏",
+        "icon": "$(layout-panel)"
+      },
+      {
+        "command": "unidoc.prevThumbnail",
+        "title": "UniOffice: 上一页/工作表/幻灯片 ([)",
+        "icon": "$(chevron-left)"
+      },
+      {
+        "command": "unidoc.nextThumbnail",
+        "title": "UniOffice: 下一页/工作表/幻灯片 (])",
+        "icon": "$(chevron-right)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "unidoc.prevThumbnail",
+        "key": "alt+[",
+        "when": "activeCustomEditorId == 'unidoc.officeViewer' || activeCustomEditorId == 'unidoc.editor'"
+      },
+      {
+        "command": "unidoc.nextThumbnail",
+        "key": "alt+]",
+        "when": "activeCustomEditorId == 'unidoc.officeViewer' || activeCustomEditorId == 'unidoc.editor'"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "unidoc",
+          "title": "UniOffice",
+          "icon": "media/unidoc.svg"
+        }
+      ],
+      "panel": [
+        {
+          "id": "unidoc-panel",
+          "title": "UniOffice 缩略视图",
+          "icon": "media/unidoc.svg"
+        }
+      ]
+    },
+    "views": {
+      "unidoc": [
+        {
+          "id": "unidoc.toolbar",
+          "name": "操作与格式面板",
+          "type": "webview"
+        },
+        {
+          "id": "unidoc.officeWorkspace",
+          "name": "Office 工作台与文件"
+        },
+        {
+          "id": "unidoc.outline",
+          "name": "文档大纲"
+        },
+        {
+          "id": "unidoc.resources",
+          "name": "引用资源与活块"
+        }
+      ],
+      "unidoc-panel": [
+        {
+          "id": "unidoc.bottomThumbnails",
+          "name": "页面与缩略导航",
+          "type": "webview"
+        }
+      ]
+    },
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "unidoc.newDocument",
+          "group": "2_workspace@10"
+        },
+        {
+          "command": "unidoc.newWord",
+          "group": "2_workspace@11"
+        },
+        {
+          "command": "unidoc.newSheet",
+          "group": "2_workspace@12"
+        },
+        {
+          "command": "unidoc.newPresentation",
+          "group": "2_workspace@13"
+        },
+        {
+          "command": "unidoc.openInLibreOffice",
+          "when": "resourceExtname =~ /\\.(docx|doc|odt|rtf|xlsx|xls|ods|csv|pptx|ppt|odp)$/i",
+          "group": "2_workspace@14"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "unidoc.newDocument",
+          "when": "view == unidoc.outline || view == unidoc.resources",
+          "group": "navigation@1"
+        },
+        {
+          "command": "unidoc.refreshResources",
+          "when": "view == unidoc.resources",
+          "group": "navigation@2"
+        },
+        {
+          "command": "unidoc.newWord",
+          "when": "view == unidoc.officeWorkspace",
+          "group": "navigation@1"
+        },
+        {
+          "command": "unidoc.newSheet",
+          "when": "view == unidoc.officeWorkspace",
+          "group": "navigation@2"
+        },
+        {
+          "command": "unidoc.newPresentation",
+          "when": "view == unidoc.officeWorkspace",
+          "group": "navigation@3"
+        },
+        {
+          "command": "unidoc.refreshOfficeWorkspace",
+          "when": "view == unidoc.officeWorkspace",
+          "group": "navigation@4"
+        },
+        {
+          "command": "unidoc.checkOfficeBackend",
+          "when": "view == unidoc.officeWorkspace",
+          "group": "1_backend@1"
+        },
+        {
+          "command": "unidoc.convertWithLibreOffice",
+          "when": "view == unidoc.officeWorkspace",
+          "group": "1_backend@2"
+        },
+        {
+          "command": "unidoc.newDocument",
+          "when": "view == unidoc.officeWorkspace",
+          "group": "2_unidoc@1"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "unidoc.openOfficeFile",
+          "when": "view == unidoc.officeWorkspace && viewItem == unidoc.officeFile",
+          "group": "inline@1"
+        },
+        {
+          "command": "unidoc.openInLibreOffice",
+          "when": "view == unidoc.officeWorkspace && viewItem == unidoc.officeFile",
+          "group": "inline@2"
+        },
+        {
+          "command": "unidoc.openInLibreOffice",
+          "when": "view == unidoc.officeWorkspace && viewItem == unidoc.officeFile",
+          "group": "1_edit@1"
+        },
+        {
+          "command": "unidoc.convertWithLibreOffice",
+          "when": "view == unidoc.officeWorkspace && viewItem == unidoc.officeFile",
+          "group": "1_convert@1"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "unidoc.insertLiveBlock",
+          "when": "activeCustomEditorId == 'unidoc.editor'",
+          "group": "navigation@1"
+        },
+        {
+          "command": "unidoc.exportMarkdown",
+          "when": "activeCustomEditorId == 'unidoc.editor'",
+          "group": "navigation@2"
+        },
+        {
+          "command": "unidoc.openInLibreOffice",
+          "when": "activeCustomEditorId == 'unidoc.officeViewer'",
+          "group": "navigation@1"
+        },
+        {
+          "command": "unidoc.convertWithLibreOffice",
+          "when": "activeCustomEditorId == 'unidoc.officeViewer'",
+          "group": "navigation@2"
+        },
+        {
+          "command": "unidoc.checkOfficeBackend",
+          "when": "activeCustomEditorId == 'unidoc.officeViewer'",
+          "group": "navigation@3"
+        }
+      ]
+    },
+    "customEditors": [
+      {
+        "viewType": "unidoc.editor",
+        "displayName": "UniDoc 结构化长文文档",
+        "selector": [
+          {
+            "filenamePattern": "*.udoc"
+          },
+          {
+            "filenamePattern": "*.unidoc"
+          },
+          {
+            "filenamePattern": "*.md"
+          }
+        ],
+        "priority": "default"
+      },
+      {
+        "viewType": "unidoc.officeViewer",
+        "displayName": "UniOffice 办公查看与编辑中枢",
+        "selector": [
+          {
+            "filenamePattern": "*.docx"
+          },
+          {
+            "filenamePattern": "*.doc"
+          },
+          {
+            "filenamePattern": "*.rtf"
+          },
+          {
+            "filenamePattern": "*.odt"
+          },
+          {
+            "filenamePattern": "*.xlsx"
+          },
+          {
+            "filenamePattern": "*.xls"
+          },
+          {
+            "filenamePattern": "*.csv"
+          },
+          {
+            "filenamePattern": "*.pptx"
+          },
+          {
+            "filenamePattern": "*.ppt"
+          },
+          {
+            "filenamePattern": "*.ods"
+          },
+          {
+            "filenamePattern": "*.odp"
+          }
+        ],
+        "priority": "default"
+      }
+    ],
+    "configuration": {
+      "title": "UniOffice",
+      "properties": {
+        "unidoc.vaultPath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "当前生效的 Uni- Vault 仓库目录路径（存放 `.udoc` 及 `.unimap/kernels.db`；离线时兼容回退旧 `.unimap/datasets/`）。留空时自动探测当前工作区根目录下的 `.unimap` 或工作区根目录。"
+        },
+        "unidoc.liveBlockSync": {
+          "type": "boolean",
+          "default": true,
+          "description": "开启同 Vault 数据集与文档活块之间的双向响应式联动。"
+        },
+        "unidoc.theme": {
+          "type": "string",
+          "default": "auto",
+          "enum": [
+            "auto",
+            "dark",
+            "light"
+          ],
+          "enumDescriptions": [
+            "跟随 VSCode 主题",
+            "固定深色主题",
+            "固定浅色主题"
+          ],
+          "description": "UniDoc 编辑器主题风格。"
+        },
+        "unidoc.serverUrl": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "UniEngine Server 地址。留空回落 `unimap.serverUrl`（默认 `http://127.0.0.1:47290`）。"
+        },
+        "unidoc.libreofficeBackend": {
+          "type": "string",
+          "default": "auto",
+          "enum": [
+            "auto",
+            "always",
+            "off"
+          ],
+          "enumDescriptions": [
+            "优先 LibreOffice 远端检视，Server/soffice 不可用时回落轻量本地解析",
+            "强制 LibreOffice 远端检视（失败时明确报错，不静默回落）",
+            "关闭 LibreOffice 后端，始终使用轻量本地解析"
+          ],
+          "markdownDescription": "打开 Office 文件（.doc/.docx/.odt/.rtf/.xls/.xlsx/.ods/.csv/.ppt/.pptx/.odp）时的解析后端：经 UniEngine `office.*` RPC 驱动 headless LibreOffice。"
+        },
+        "unidoc.sofficePath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "LibreOffice `soffice` 可执行文件路径（传给 UniEngine Server 的 `office.*` RPC）。留空由服务端自动发现（UNI_SOFFICE_PATH / which / 标准安装位置）。"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p . --noEmit && node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "test": "tsc -p . && node esbuild.mjs && node --test out/tests/protocol.test.js out/tests/vaultWatcher.test.js out/tests/document.test.js out/tests/office.test.js out/tests/templates.test.js out/tests/libreofficeBackend.test.js out/tests/libreofficeLaunch.test.js out/tests/officeEditing.test.js out/tests/formulaEngine.test.js out/tests/officeWorkspaceView.test.js out/tests/thumbnailModel.test.js out/tests/bundleActivation.test.js",
+    "package": "npm run compile && npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.6.0",
+    "esbuild": "^0.25.0",
+    "@uni/gateway-client": "workspace:*"
+  }
+}

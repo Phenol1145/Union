@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "module": "commonjs",
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "outDir": "out",
+    "rootDir": "..",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "sourceMap": true
+  },
+  "include": [
+    "src",
+    "tests",
+    "../src/services/unikeys/schema.ts",
+    "../src/services/unikeys/primitives.ts",
+    "../src/services/unikeys/safety.ts",
+    "../src/services/unikeys/engine.ts",
+    "../src/services/unikeys/sandbox.ts"
+  ]
+}

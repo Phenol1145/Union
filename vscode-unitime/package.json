@@ -1,0 +1,263 @@
+{
+  "name": "unitime",
+  "displayName": "UniTime (Clock & Structured Activity Manager)",
+  "description": "UniTime thin-client VSCode extension for live focus clock, structured activity hierarchy, timetable presets, and UniEngine Gateway sync",
+  "version": "0.2.1",
+  "publisher": "union",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Visualization"
+  ],
+  "keywords": [
+    "unitime",
+    "union",
+    "uniengine",
+    "clock",
+    "pomodoro",
+    "timetable",
+    "time-tracking",
+    "activities"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "unitime-issue",
+        "aliases": [
+          "UniTime Issue",
+          "unitime-issue"
+        ],
+        "extensions": [
+          ".uti"
+        ],
+        "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "unitime-plan",
+        "aliases": [
+          "UniTime Plan",
+          "unitime-plan"
+        ],
+        "extensions": [
+          ".utp"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "unitime-issue",
+        "scopeName": "source.json.unitime",
+        "path": "./syntaxes/unitime-json.tmLanguage.json"
+      },
+      {
+        "language": "unitime-plan",
+        "scopeName": "source.json.unitime",
+        "path": "./syntaxes/unitime-json.tmLanguage.json"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "unitime-sidebar",
+          "title": "UniTime",
+          "icon": "media/unitime.svg"
+        }
+      ]
+    },
+    "views": {
+      "unitime-sidebar": [
+        {
+          "id": "unitime.activities",
+          "name": "事项树"
+        },
+        {
+          "id": "unitime.timetables",
+          "name": "时间表预设"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "unitime.openWorkbench",
+        "title": "UniTime: 打开时间工作台",
+        "icon": "$(watch)"
+      },
+      {
+        "command": "unitime.quickStartFree",
+        "title": "UniTime: 自由计时",
+        "icon": "$(play)"
+      },
+      {
+        "command": "unitime.quickStartPlan",
+        "title": "UniTime: 计划模式计时",
+        "icon": "$(calendar)"
+      },
+      {
+        "command": "unitime.clockAction",
+        "title": "UniTime: 时钟控制"
+      },
+      {
+        "command": "unitime.activities.createRoot",
+        "title": "UniTime: 新建顶层事项",
+        "icon": "$(add)"
+      },
+      {
+        "command": "unitime.activities.createChild",
+        "title": "UniTime: 新建子事项",
+        "icon": "$(add)"
+      },
+      {
+        "command": "unitime.activities.rename",
+        "title": "UniTime: 重命名事项",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "unitime.activities.setDefaultChild",
+        "title": "UniTime: 设为父事项默认落点",
+        "icon": "$(pin)"
+      },
+      {
+        "command": "unitime.activities.delete",
+        "title": "UniTime: 删除事项",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "unitime.refresh",
+        "title": "UniTime: 刷新",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "unitime.selectTimeZone",
+        "title": "UniTime: 切换目标时区",
+        "icon": "$(globe)"
+      },
+      {
+        "command": "unitime.openUtiFile",
+        "title": "UniTime: 打开 .uti 源文件",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "unitime.openUtpFile",
+        "title": "UniTime: 打开 .utp 源文件",
+        "icon": "$(go-to-file)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "unitime.openWorkbench",
+          "when": "view == unitime.activities",
+          "group": "navigation@1"
+        },
+        {
+          "command": "unitime.selectTimeZone",
+          "when": "view == unitime.activities",
+          "group": "navigation@2"
+        },
+        {
+          "command": "unitime.activities.createRoot",
+          "when": "view == unitime.activities",
+          "group": "navigation@3"
+        },
+        {
+          "command": "unitime.refresh",
+          "when": "view == unitime.activities",
+          "group": "navigation@4"
+        },
+        {
+          "command": "unitime.openWorkbench",
+          "when": "view == unitime.timetables",
+          "group": "navigation@1"
+        },
+        {
+          "command": "unitime.refresh",
+          "when": "view == unitime.timetables",
+          "group": "navigation@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "unitime.quickStartFree",
+          "when": "view == unitime.activities",
+          "group": "inline@1"
+        },
+        {
+          "command": "unitime.activities.createChild",
+          "when": "view == unitime.activities",
+          "group": "inline@2"
+        },
+        {
+          "command": "unitime.quickStartPlan",
+          "when": "view == unitime.activities",
+          "group": "1_clock@1"
+        },
+        {
+          "command": "unitime.activities.rename",
+          "when": "view == unitime.activities",
+          "group": "2_edit@1"
+        },
+        {
+          "command": "unitime.activities.setDefaultChild",
+          "when": "view == unitime.activities && viewItem == activity:child",
+          "group": "2_edit@2"
+        },
+        {
+          "command": "unitime.openUtiFile",
+          "when": "view == unitime.activities",
+          "group": "2_edit@3"
+        },
+        {
+          "command": "unitime.activities.delete",
+          "when": "view == unitime.activities",
+          "group": "3_danger@1"
+        },
+        {
+          "command": "unitime.quickStartPlan",
+          "when": "view == unitime.timetables && viewItem == timetable",
+          "group": "inline@1"
+        },
+        {
+          "command": "unitime.openUtpFile",
+          "when": "view == unitime.timetables && viewItem == timetable",
+          "group": "2_edit@1"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "UniTime",
+      "properties": {
+        "unitime.serverUrl": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "UniEngine Gateway URL (`POST /rpc` + `WS /ws`). When empty, falls back to `unimap.serverUrl`, then `UNI_SERVER_URL`, then `~/.union/active-server.json`, then `http://127.0.0.1:47290`."
+        },
+        "unitime.timeZone": {
+          "type": "string",
+          "default": "",
+          "description": "目标时区（IANA 时区名，如 Asia/Shanghai、America/Los_Angeles、UTC；留空则使用本机系统时区）。"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p . --noEmit && node esbuild.mjs",
+    "watch": "node esbuild.mjs",
+    "test": "npm run compile && node --test tests/*.test.mjs",
+    "package": "npm run compile && npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.85.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  }
+}

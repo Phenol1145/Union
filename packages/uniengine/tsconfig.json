@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2022"],
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "strict": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "baseUrl": ".",
+    "paths": {
+      "@uni/unimap-engine": ["../unimap-engine/dist/index.d.ts"],
+      "@uni/unidataset": ["../unidataset/dist/index.d.ts"],
+      "@uni/uniagents": ["../uniagents/dist/src/index.d.ts"],
+      "@uni/pi-agent": ["../pi-agent/dist/index.d.ts"],
+      "@uni/unicards": ["../unicards/dist/src/index.d.ts"]
+    }
+  },
+  "include": ["src/**/*"]
+}

@@ -1,0 +1,1507 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Unimap",
+  "scopeName": "source.unimap",
+  "fileTypes": [
+    "um",
+    "olook"
+  ],
+  "patterns": [
+    {
+      "include": "#frontmatter"
+    },
+    {
+      "include": "#fenced-code-block"
+    },
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#mindmap-header"
+    },
+    {
+      "include": "#directives"
+    },
+    {
+      "include": "#node-shapes"
+    },
+    {
+      "include": "#mindmap-nodes"
+    },
+    {
+      "include": "#inline-formatting"
+    },
+    {
+      "include": "#diagram-block"
+    },
+    {
+      "name": "meta.embedded.block.json.unimap",
+      "begin": "\\A\\s*(?=\\{)",
+      "end": "(?=\\A)",
+      "patterns": [
+        {
+          "include": "source.json"
+        }
+      ]
+    }
+  ],
+  "repository": {
+    "frontmatter": {
+      "name": "meta.embedded.block.frontmatter.unimap",
+      "begin": "\\A---$",
+      "end": "^(---|\\.\\.\\.)$",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.metadata.yaml"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.metadata.yaml"
+        }
+      },
+      "patterns": [
+        {
+          "name": "meta.property.enum.unimap",
+          "match": "^\\s*(layout|theme|connection|connectionStyle)\\s*(:)\\s*(\\S*)\\s*$",
+          "captures": {
+            "1": {
+              "name": "entity.name.tag.yaml support.type.property-name.unimap"
+            },
+            "2": {
+              "name": "punctuation.separator.key-value.yaml"
+            },
+            "3": {
+              "patterns": [
+                {
+                  "name": "constant.language.layout.unimap",
+                  "match": "\\b(mind|tree|fishbone|org)\\b"
+                },
+                {
+                  "name": "constant.language.theme.unimap",
+                  "match": "\\b(light|dark|fresh)\\b"
+                },
+                {
+                  "name": "constant.language.connection.unimap",
+                  "match": "\\b(curve|straight|polyline)\\b"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "meta.property.yaml",
+          "match": "^\\s*([\\w.-]+)\\s*(:)(?:\\s*(.*))?$",
+          "captures": {
+            "1": {
+              "name": "entity.name.tag.yaml support.type.property-name.yaml"
+            },
+            "2": {
+              "name": "punctuation.separator.key-value.yaml"
+            },
+            "3": {
+              "patterns": [
+                {
+                  "name": "constant.language.boolean.yaml",
+                  "match": "\\b(true|false|yes|no)\\b"
+                },
+                {
+                  "name": "constant.other.uuid.unimap",
+                  "match": "\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b"
+                },
+                {
+                  "name": "constant.numeric.yaml",
+                  "match": "\\b\\d+(?:\\.\\d+)?\\b"
+                },
+                {
+                  "name": "string.quoted.double.yaml",
+                  "begin": "\"",
+                  "end": "\"",
+                  "patterns": [
+                    {
+                      "name": "constant.character.escape.yaml",
+                      "match": "\\\\."
+                    }
+                  ]
+                },
+                {
+                  "name": "string.quoted.single.yaml",
+                  "begin": "'",
+                  "end": "'",
+                  "patterns": [
+                    {
+                      "name": "constant.character.escape.yaml",
+                      "match": "''"
+                    }
+                  ]
+                },
+                {
+                  "name": "string.unquoted.yaml",
+                  "match": "[^#\\s].*"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "include": "source.yaml"
+        }
+      ]
+    },
+    "fenced-code-block": {
+      "patterns": [
+        {
+          "name": "markup.embedded.block.fenced.python.unimap",
+          "contentName": "source.python",
+          "begin": "^(\\s*)(`{3,})[ \\t]*(python3|python|py)\\b[^\\n]*$",
+          "end": "^\\1\\2[ \\t]*$",
+          "beginCaptures": {
+            "2": {
+              "name": "punctuation.definition.markdown"
+            },
+            "3": {
+              "name": "support.constant.language.name.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.markdown"
+            }
+          },
+          "patterns": [
+            {
+              "include": "source.python"
+            }
+          ]
+        },
+        {
+          "name": "markup.embedded.block.fenced.typescript.unimap",
+          "contentName": "source.ts",
+          "begin": "^(\\s*)(`{3,})[ \\t]*(typescript|ts)\\b[^\\n]*$",
+          "end": "^\\1\\2[ \\t]*$",
+          "beginCaptures": {
+            "2": {
+              "name": "punctuation.definition.markdown"
+            },
+            "3": {
+              "name": "support.constant.language.name.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.markdown"
+            }
+          },
+          "patterns": [
+            {
+              "include": "source.ts"
+            }
+          ]
+        },
+        {
+          "name": "markup.embedded.block.fenced.javascript.unimap",
+          "contentName": "source.js",
+          "begin": "^(\\s*)(`{3,})[ \\t]*(javascript|jsx|js)\\b[^\\n]*$",
+          "end": "^\\1\\2[ \\t]*$",
+          "beginCaptures": {
+            "2": {
+              "name": "punctuation.definition.markdown"
+            },
+            "3": {
+              "name": "support.constant.language.name.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.markdown"
+            }
+          },
+          "patterns": [
+            {
+              "include": "source.js"
+            }
+          ]
+        },
+        {
+          "name": "markup.embedded.block.fenced.rust.unimap",
+          "contentName": "source.rust",
+          "begin": "^(\\s*)(`{3,})[ \\t]*(rust|rs)\\b[^\\n]*$",
+          "end": "^\\1\\2[ \\t]*$",
+          "beginCaptures": {
+            "2": {
+              "name": "punctuation.definition.markdown"
+            },
+            "3": {
+              "name": "support.constant.language.name.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.markdown"
+            }
+          },
+          "patterns": [
+            {
+              "include": "source.rust"
+            }
+          ]
+        },
+        {
+          "name": "markup.embedded.block.fenced.go.unimap",
+          "contentName": "source.go",
+          "begin": "^(\\s*)(`{3,})[ \\t]*(golang|go)\\b[^\\n]*$",
+          "end": "^\\1\\2[ \\t]*$",
+          "beginCaptures": {
+            "2": {
+              "name": "punctuation.definition.markdown"
+            },
+            "3": {
+              "name": "support.constant.language.name.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.markdown"
+            }
+          },
+          "patterns": [
+            {
+              "include": "source.go"
+            }
+          ]
+        },
+        {
+          "name": "markup.embedded.block.fenced.json.unimap",
+          "contentName": "source.json",
+          "begin": "^(\\s*)(`{3,})[ \\t]*json\\b[^\\n]*$",
+          "end": "^\\1\\2[ \\t]*$",
+          "beginCaptures": {
+            "2": {
+              "name": "punctuation.definition.markdown"
+            },
+            "3": {
+              "name": "support.constant.language.name.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.markdown"
+            }
+          },
+          "patterns": [
+            {
+              "include": "source.json"
+            }
+          ]
+        },
+        {
+          "name": "markup.embedded.block.fenced.c.unimap",
+          "contentName": "source.c",
+          "begin": "^(\\s*)(`{3,})[ \\t]*c\\b[^\\n]*$",
+          "end": "^\\1\\2[ \\t]*$",
+          "beginCaptures": {
+            "2": {
+              "name": "punctuation.definition.markdown"
+            },
+            "3": {
+              "name": "support.constant.language.name.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.markdown"
+            }
+          },
+          "patterns": [
+            {
+              "include": "source.c"
+            }
+          ]
+        },
+        {
+          "name": "markup.embedded.block.fenced.cpp.unimap",
+          "contentName": "source.cpp",
+          "begin": "^(\\s*)(`{3,})[ \\t]*(cpp|c\\+\\+|cc)\\b[^\\n]*$",
+          "end": "^\\1\\2[ \\t]*$",
+          "beginCaptures": {
+            "2": {
+              "name": "punctuation.definition.markdown"
+            },
+            "3": {
+              "name": "support.constant.language.name.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.markdown"
+            }
+          },
+          "patterns": [
+            {
+              "include": "source.cpp"
+            }
+          ]
+        },
+        {
+          "name": "markup.embedded.block.fenced.java.unimap",
+          "contentName": "source.java",
+          "begin": "^(\\s*)(`{3,})[ \\t]*java\\b[^\\n]*$",
+          "end": "^\\1\\2[ \\t]*$",
+          "beginCaptures": {
+            "2": {
+              "name": "punctuation.definition.markdown"
+            },
+            "3": {
+              "name": "support.constant.language.name.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.markdown"
+            }
+          },
+          "patterns": [
+            {
+              "include": "source.java"
+            }
+          ]
+        },
+        {
+          "name": "markup.embedded.block.fenced.csharp.unimap",
+          "contentName": "source.csharp",
+          "begin": "^(\\s*)(`{3,})[ \\t]*(csharp|cs)\\b[^\\n]*$",
+          "end": "^\\1\\2[ \\t]*$",
+          "beginCaptures": {
+            "2": {
+              "name": "punctuation.definition.markdown"
+            },
+            "3": {
+              "name": "support.constant.language.name.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.markdown"
+            }
+          },
+          "patterns": [
+            {
+              "include": "source.csharp"
+            }
+          ]
+        },
+        {
+          "name": "markup.embedded.block.fenced.ruby.unimap",
+          "contentName": "source.ruby",
+          "begin": "^(\\s*)(`{3,})[ \\t]*(ruby|rb)\\b[^\\n]*$",
+          "end": "^\\1\\2[ \\t]*$",
+          "beginCaptures": {
+            "2": {
+              "name": "punctuation.definition.markdown"
+            },
+            "3": {
+              "name": "support.constant.language.name.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.markdown"
+            }
+          },
+          "patterns": [
+            {
+              "include": "source.ruby"
+            }
+          ]
+        },
+        {
+          "name": "markup.embedded.block.fenced.php.unimap",
+          "contentName": "source.php",
+          "begin": "^(\\s*)(`{3,})[ \\t]*php\\b[^\\n]*$",
+          "end": "^\\1\\2[ \\t]*$",
+          "beginCaptures": {
+            "2": {
+              "name": "punctuation.definition.markdown"
+            },
+            "3": {
+              "name": "support.constant.language.name.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.markdown"
+            }
+          },
+          "patterns": [
+            {
+              "include": "source.php"
+            }
+          ]
+        },
+        {
+          "name": "markup.embedded.block.fenced.shell.unimap",
+          "contentName": "source.shell",
+          "begin": "^(\\s*)(`{3,})[ \\t]*(shell|zsh|bash|sh)\\b[^\\n]*$",
+          "end": "^\\1\\2[ \\t]*$",
+          "beginCaptures": {
+            "2": {
+              "name": "punctuation.definition.markdown"
+            },
+            "3": {
+              "name": "support.constant.language.name.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.markdown"
+            }
+          },
+          "patterns": [
+            {
+              "include": "source.shell"
+            }
+          ]
+        },
+        {
+          "name": "markup.embedded.block.fenced.yaml.unimap",
+          "contentName": "source.yaml",
+          "begin": "^(\\s*)(`{3,})[ \\t]*(yaml|yml)\\b[^\\n]*$",
+          "end": "^\\1\\2[ \\t]*$",
+          "beginCaptures": {
+            "2": {
+              "name": "punctuation.definition.markdown"
+            },
+            "3": {
+              "name": "support.constant.language.name.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.markdown"
+            }
+          },
+          "patterns": [
+            {
+              "include": "source.yaml"
+            }
+          ]
+        },
+        {
+          "name": "markup.embedded.block.fenced.toml.unimap",
+          "contentName": "source.toml",
+          "begin": "^(\\s*)(`{3,})[ \\t]*toml\\b[^\\n]*$",
+          "end": "^\\1\\2[ \\t]*$",
+          "beginCaptures": {
+            "2": {
+              "name": "punctuation.definition.markdown"
+            },
+            "3": {
+              "name": "support.constant.language.name.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.markdown"
+            }
+          },
+          "patterns": [
+            {
+              "include": "source.toml"
+            }
+          ]
+        },
+        {
+          "name": "markup.embedded.block.fenced.html.unimap",
+          "contentName": "text.html.basic",
+          "begin": "^(\\s*)(`{3,})[ \\t]*html\\b[^\\n]*$",
+          "end": "^\\1\\2[ \\t]*$",
+          "beginCaptures": {
+            "2": {
+              "name": "punctuation.definition.markdown"
+            },
+            "3": {
+              "name": "support.constant.language.name.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.markdown"
+            }
+          },
+          "patterns": [
+            {
+              "include": "text.html.basic"
+            }
+          ]
+        },
+        {
+          "name": "markup.embedded.block.fenced.css.unimap",
+          "contentName": "source.css",
+          "begin": "^(\\s*)(`{3,})[ \\t]*css\\b[^\\n]*$",
+          "end": "^\\1\\2[ \\t]*$",
+          "beginCaptures": {
+            "2": {
+              "name": "punctuation.definition.markdown"
+            },
+            "3": {
+              "name": "support.constant.language.name.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.markdown"
+            }
+          },
+          "patterns": [
+            {
+              "include": "source.css"
+            }
+          ]
+        },
+        {
+          "name": "markup.embedded.block.fenced.xml.unimap",
+          "contentName": "text.xml",
+          "begin": "^(\\s*)(`{3,})[ \\t]*xml\\b[^\\n]*$",
+          "end": "^\\1\\2[ \\t]*$",
+          "beginCaptures": {
+            "2": {
+              "name": "punctuation.definition.markdown"
+            },
+            "3": {
+              "name": "support.constant.language.name.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.markdown"
+            }
+          },
+          "patterns": [
+            {
+              "include": "text.xml"
+            }
+          ]
+        },
+        {
+          "name": "markup.embedded.block.fenced.sql.unimap",
+          "contentName": "source.sql",
+          "begin": "^(\\s*)(`{3,})[ \\t]*sql\\b[^\\n]*$",
+          "end": "^\\1\\2[ \\t]*$",
+          "beginCaptures": {
+            "2": {
+              "name": "punctuation.definition.markdown"
+            },
+            "3": {
+              "name": "support.constant.language.name.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.markdown"
+            }
+          },
+          "patterns": [
+            {
+              "include": "source.sql"
+            }
+          ]
+        },
+        {
+          "name": "markup.embedded.block.fenced.markdown.unimap",
+          "contentName": "text.html.markdown",
+          "begin": "^(\\s*)(`{3,})[ \\t]*(markdown|md)\\b[^\\n]*$",
+          "end": "^\\1\\2[ \\t]*$",
+          "beginCaptures": {
+            "2": {
+              "name": "punctuation.definition.markdown"
+            },
+            "3": {
+              "name": "support.constant.language.name.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.markdown"
+            }
+          },
+          "patterns": [
+            {
+              "include": "text.html.markdown"
+            }
+          ]
+        },
+        {
+          "name": "markup.embedded.block.fenced.diff.unimap",
+          "contentName": "source.diff",
+          "begin": "^(\\s*)(`{3,})[ \\t]*(diff|patch)\\b[^\\n]*$",
+          "end": "^\\1\\2[ \\t]*$",
+          "beginCaptures": {
+            "2": {
+              "name": "punctuation.definition.markdown"
+            },
+            "3": {
+              "name": "support.constant.language.name.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.markdown"
+            }
+          },
+          "patterns": [
+            {
+              "include": "source.diff"
+            }
+          ]
+        },
+        {
+          "name": "markup.embedded.block.fenced.latex.unimap",
+          "contentName": "text.tex.latex",
+          "begin": "^(\\s*)(`{3,})[ \\t]*(latex|tex)\\b[^\\n]*$",
+          "end": "^\\1\\2[ \\t]*$",
+          "beginCaptures": {
+            "2": {
+              "name": "punctuation.definition.markdown"
+            },
+            "3": {
+              "name": "support.constant.language.name.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.markdown"
+            }
+          },
+          "patterns": [
+            {
+              "include": "text.tex.latex"
+            }
+          ]
+        },
+        {
+          "name": "markup.raw.block.markdown",
+          "contentName": "markup.raw.block.markdown",
+          "begin": "^(\\s*)(`{3,})(?:[ \\t]*([^`\\n]*))?$",
+          "end": "^\\1\\2[ \\t]*$",
+          "beginCaptures": {
+            "2": {
+              "name": "punctuation.definition.markdown"
+            },
+            "3": {
+              "name": "support.constant.language.name.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.markdown"
+            }
+          }
+        }
+      ]
+    },
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.number-sign.unimap",
+          "match": "(?<!\\S)#(?!#?[0-9a-fA-F]{3,8}\\b)[^\\n]*"
+        },
+        {
+          "name": "comment.line.percentage.unimap",
+          "match": "%%[^\\n]*"
+        }
+      ]
+    },
+    "mindmap-header": {
+      "match": "^\\s*(mindmap)\\b",
+      "captures": {
+        "1": {
+          "name": "keyword.control.mindmap.unimap"
+        }
+      }
+    },
+    "directives": {
+      "patterns": [
+        {
+          "name": "meta.directive.id.unimap",
+          "match": "(::id)\\s*(\\()([^)]*)(\\))",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.directive.id.unimap comment.block.unimap"
+            },
+            "2": {
+              "name": "punctuation.definition.directive.id.unimap comment.block.unimap"
+            },
+            "3": {
+              "name": "comment.line.id.unimap"
+            },
+            "4": {
+              "name": "punctuation.definition.directive.id.unimap comment.block.unimap"
+            }
+          }
+        },
+        {
+          "name": "meta.directive.pos.unimap",
+          "match": "(::pos)\\s*(\\()\\s*(-?\\d+(?:\\.\\d+)?)\\s*(,)\\s*(-?\\d+(?:\\.\\d+)?)\\s*(\\))",
+          "captures": {
+            "1": {
+              "name": "keyword.other.directive.pos.unimap entity.other.attribute-name.unimap"
+            },
+            "2": {
+              "name": "punctuation.definition.parameters.begin.unimap"
+            },
+            "3": {
+              "name": "constant.numeric.coordinate.unimap"
+            },
+            "4": {
+              "name": "punctuation.separator.coordinate.unimap"
+            },
+            "5": {
+              "name": "constant.numeric.coordinate.unimap"
+            },
+            "6": {
+              "name": "punctuation.definition.parameters.end.unimap"
+            }
+          }
+        },
+        {
+          "name": "meta.directive.collapsed.unimap",
+          "match": "(::collapsed)\\b(\\(\\s*\\))?",
+          "captures": {
+            "1": {
+              "name": "keyword.other.directive.collapsed.unimap storage.modifier.unimap"
+            },
+            "2": {
+              "name": "punctuation.definition.parameters.unimap"
+            }
+          }
+        },
+        {
+          "name": "meta.directive.ref.unimap",
+          "begin": "(::ref)\\s*(\\()",
+          "end": "\\)",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.directive.ref.unimap entity.other.attribute-name.unimap"
+            },
+            "2": {
+              "name": "punctuation.definition.parameters.begin.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.parameters.end.unimap"
+            }
+          },
+          "patterns": [
+            {
+              "match": "(docId|nodeId|docName)\\s*(=)",
+              "captures": {
+                "1": {
+                  "name": "support.type.property-name.unimap"
+                },
+                "2": {
+                  "name": "keyword.operator.assignment.unimap"
+                }
+              }
+            },
+            {
+              "name": "string.other.reference.uri.unimap constant.other.reference.uuid.unimap",
+              "match": "\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b"
+            },
+            {
+              "name": "string.other.reference.uri.unimap constant.other.reference.link.unimap",
+              "match": "\\b(?:unidataset|https?|ftp)://[^;)\\s]+"
+            },
+            {
+              "name": "string.other.reference.uri.unimap",
+              "match": "(?:%[0-9A-Fa-f]{2})+"
+            },
+            {
+              "name": "string.unquoted.reference.unimap",
+              "match": "[\\w.\\-]+"
+            },
+            {
+              "name": "punctuation.separator.semicolon.unimap",
+              "match": ";"
+            }
+          ]
+        },
+        {
+          "name": "meta.directive.code.unimap",
+          "match": "(::code)\\(([^)]*)\\)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.directive.code.unimap entity.other.attribute-name.unimap"
+            },
+            "2": {
+              "name": "support.constant.language.name.unimap"
+            }
+          }
+        },
+        {
+          "name": "meta.directive.math.unimap",
+          "match": "(::math)\\(([^)]*)\\)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.directive.math.unimap entity.other.attribute-name.unimap"
+            },
+            "2": {
+              "name": "markup.math.inline.unimap string.other.math.unimap"
+            }
+          }
+        },
+        {
+          "name": "meta.directive.style.unimap",
+          "begin": "(::style)\\s*(\\()",
+          "end": "\\)",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.directive.style.unimap entity.other.attribute-name.unimap"
+            },
+            "2": {
+              "name": "punctuation.definition.parameters.begin.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.parameters.end.unimap"
+            }
+          },
+          "patterns": [
+            {
+              "name": "support.type.property-name.css",
+              "match": "[\\w-]+(?=\\s*:)"
+            },
+            {
+              "name": "punctuation.separator.key-value.css",
+              "match": ":"
+            },
+            {
+              "name": "constant.other.color.rgb-value.css",
+              "match": "#[0-9a-fA-F]{3,8}\\b"
+            },
+            {
+              "name": "constant.numeric.css constant.numeric.unimap",
+              "match": "\\b\\d+(?:\\.\\d+)?(?:px|em|rem|%)?\\b"
+            },
+            {
+              "name": "constant.language.shape.unimap",
+              "match": "\\b(rectangle|rounded|circle|ellipse|diamond|hexagon|cloud|parallel|trapezoid)\\b"
+            },
+            {
+              "name": "constant.language.font.unimap",
+              "match": "\\b(normal|bold|bolder|lighter|italic|underline)\\b"
+            },
+            {
+              "name": "punctuation.terminator.rule.css",
+              "match": ";"
+            }
+          ]
+        },
+        {
+          "name": "meta.directive.progress.unimap",
+          "match": "(::progress)\\(([^)]*)\\)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.directive.progress.unimap entity.other.attribute-name.unimap"
+            },
+            "2": {
+              "name": "constant.numeric.percentage.unimap"
+            }
+          }
+        },
+        {
+          "name": "meta.directive.note.unimap",
+          "begin": "(::note)\\s*(\\()",
+          "end": "\\)",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.directive.note.unimap entity.other.attribute-name.unimap"
+            },
+            "2": {
+              "name": "punctuation.definition.parameters.begin.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.parameters.end.unimap"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#directive-parameters"
+            }
+          ]
+        },
+        {
+          "name": "meta.directive.link.unimap",
+          "begin": "(::link)\\s*(\\()",
+          "end": "\\)",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.directive.link.unimap entity.other.attribute-name.unimap"
+            },
+            "2": {
+              "name": "punctuation.definition.parameters.begin.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.parameters.end.unimap"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#directive-parameters"
+            }
+          ]
+        },
+        {
+          "name": "meta.directive.icon.unimap",
+          "begin": "(::icon)\\s*(\\()",
+          "end": "\\)",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.directive.icon.unimap entity.other.attribute-name.unimap"
+            },
+            "2": {
+              "name": "punctuation.definition.parameters.begin.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.parameters.end.unimap"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#directive-parameters"
+            }
+          ]
+        },
+        {
+          "name": "meta.directive.priority.unimap",
+          "begin": "(::priority)\\s*(\\()",
+          "end": "\\)",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.directive.priority.unimap entity.other.attribute-name.unimap"
+            },
+            "2": {
+              "name": "punctuation.definition.parameters.begin.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.parameters.end.unimap"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#directive-parameters"
+            }
+          ]
+        },
+        {
+          "name": "meta.directive.tags.unimap",
+          "begin": "(::tags)\\s*(\\()",
+          "end": "\\)",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.directive.tags.unimap entity.other.attribute-name.unimap"
+            },
+            "2": {
+              "name": "punctuation.definition.parameters.begin.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.parameters.end.unimap"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#directive-parameters"
+            }
+          ]
+        },
+        {
+          "name": "meta.directive.summary.unimap",
+          "begin": "(::summary)\\s*(\\()",
+          "end": "\\)",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.directive.summary.unimap entity.other.attribute-name.unimap"
+            },
+            "2": {
+              "name": "punctuation.definition.parameters.begin.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.parameters.end.unimap"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#directive-parameters"
+            }
+          ]
+        },
+        {
+          "name": "meta.directive.data.unimap",
+          "begin": "(::data)\\s*(\\()",
+          "end": "\\)",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.directive.data.unimap entity.other.attribute-name.unimap"
+            },
+            "2": {
+              "name": "punctuation.definition.parameters.begin.unimap"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.parameters.end.unimap"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#directive-parameters"
+            }
+          ]
+        },
+        {
+          "name": "meta.directive.generic.unimap",
+          "match": "(::[a-zA-Z0-9_-]+)(?:\\(([^)]*)\\))?",
+          "captures": {
+            "1": {
+              "name": "keyword.other.directive.unimap entity.other.attribute-name.unimap"
+            },
+            "2": {
+              "name": "string.unquoted.parameters.unimap"
+            }
+          }
+        }
+      ]
+    },
+    "directive-parameters": {
+      "patterns": [
+        {
+          "name": "string.other.reference.uri.unimap constant.other.reference.link.unimap",
+          "match": "\\b(?:unidataset|https?|ftp)://[^;)\\s,]+"
+        },
+        {
+          "name": "constant.other.color.rgb-value.unimap",
+          "match": "#[0-9a-fA-F]{3,8}\\b"
+        },
+        {
+          "match": "([\\w-]+)\\s*(=)",
+          "captures": {
+            "1": {
+              "name": "support.type.property-name.unimap"
+            },
+            "2": {
+              "name": "keyword.operator.assignment.unimap"
+            }
+          }
+        },
+        {
+          "name": "constant.numeric.unimap",
+          "match": "-?\\b\\d+(?:\\.\\d+)?(?:%|px|em|rem)?\\b"
+        },
+        {
+          "name": "string.quoted.double.parameter.unimap",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.unimap",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.unquoted.parameter.unimap",
+          "match": "[^,;)\\s]+"
+        },
+        {
+          "name": "punctuation.separator.parameter.unimap",
+          "match": "[,;]"
+        }
+      ]
+    },
+    "node-shapes": {
+      "patterns": [
+        {
+          "name": "meta.node.root.quoted.unimap",
+          "match": "\\b(root)\\s*(\\(\\[\")((?:[^\"\\\\\\n]|\\\\.)*)(\"\\]\\))",
+          "captures": {
+            "1": {
+              "name": "keyword.other.root.unimap storage.type.unimap"
+            },
+            "2": {
+              "name": "punctuation.definition.node.root.begin.unimap"
+            },
+            "3": {
+              "name": "entity.name.section.root.unimap markup.heading.1.unimap",
+              "patterns": [
+                {
+                  "name": "constant.character.escape.unimap",
+                  "match": "\\\\."
+                }
+              ]
+            },
+            "4": {
+              "name": "punctuation.definition.node.root.end.unimap"
+            }
+          }
+        },
+        {
+          "name": "meta.node.quoted-title.unimap",
+          "match": "(\\[\")((?:[^\"\\\\\\n]|\\\\.)*)(\"\\])",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.quoted.begin.unimap"
+            },
+            "2": {
+              "name": "string.quoted.double.node-title.unimap",
+              "patterns": [
+                {
+                  "name": "constant.character.escape.unimap",
+                  "match": "\\\\."
+                }
+              ]
+            },
+            "3": {
+              "name": "punctuation.definition.quoted.end.unimap"
+            }
+          }
+        },
+        {
+          "name": "meta.node.root.unimap",
+          "match": "\\b(root)\\s*(\\(\\()([^)]*?)(\\)\\))",
+          "captures": {
+            "1": {
+              "name": "keyword.other.root.unimap storage.type.unimap"
+            },
+            "2": {
+              "name": "punctuation.definition.node.circle.begin.unimap"
+            },
+            "3": {
+              "name": "entity.name.section.root.unimap markup.heading.1.unimap",
+              "patterns": [
+                {
+                  "include": "#inline-formatting"
+                }
+              ]
+            },
+            "4": {
+              "name": "punctuation.definition.node.circle.end.unimap"
+            }
+          }
+        },
+        {
+          "name": "meta.node.circle.unimap",
+          "match": "(\\(\\()([^)]*?)(\\)\\))",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.node.circle.begin.unimap"
+            },
+            "2": {
+              "name": "entity.name.section.node.unimap markup.heading.2.unimap"
+            },
+            "3": {
+              "name": "punctuation.definition.node.circle.end.unimap"
+            }
+          }
+        },
+        {
+          "name": "meta.node.cloud.unimap",
+          "match": "(\\)\\))([^()]*?)(\\(\\()",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.node.cloud.begin.unimap"
+            },
+            "2": {
+              "name": "entity.name.type.node.unimap"
+            },
+            "3": {
+              "name": "punctuation.definition.node.cloud.end.unimap"
+            }
+          }
+        },
+        {
+          "name": "meta.node.hexagon.unimap",
+          "match": "(\\{\\{)([^}]*?)(\\}\\})",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.node.hexagon.begin.unimap"
+            },
+            "2": {
+              "name": "entity.name.type.node.unimap"
+            },
+            "3": {
+              "name": "punctuation.definition.node.hexagon.end.unimap"
+            }
+          }
+        },
+        {
+          "name": "meta.node.trapezoid.unimap",
+          "match": "(\\[/)([^/]*?)(/\\])",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.node.trapezoid.begin.unimap"
+            },
+            "2": {
+              "name": "entity.name.type.node.unimap"
+            },
+            "3": {
+              "name": "punctuation.definition.node.trapezoid.end.unimap"
+            }
+          }
+        },
+        {
+          "name": "meta.node.rounded.unimap",
+          "match": "(\\()([^()]+?)(\\))(?=[\\s:]|$)",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.node.rounded.begin.unimap"
+            },
+            "2": {
+              "name": "entity.name.type.node.unimap"
+            },
+            "3": {
+              "name": "punctuation.definition.node.rounded.end.unimap"
+            }
+          }
+        },
+        {
+          "name": "meta.node.rect.unimap",
+          "match": "(\\[)([^[\\]]+?)(\\])",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.node.rect.begin.unimap"
+            },
+            "2": {
+              "name": "entity.name.type.node.unimap"
+            },
+            "3": {
+              "name": "punctuation.definition.node.rect.end.unimap"
+            }
+          }
+        }
+      ]
+    },
+    "mindmap-nodes": {
+      "patterns": [
+        {
+          "name": "meta.node.level1.unimap",
+          "match": "^ {2,4}(?=\\S)(?!root\\s*[\\(\\[]|::|```|#|%%)([^\\n]+?)(?=\\s*::|\\s*%%|\\s#|$)",
+          "captures": {
+            "1": {
+              "name": "entity.name.class.unimap markup.heading.2.unimap",
+              "patterns": [
+                {
+                  "include": "#inline-formatting"
+                },
+                {
+                  "include": "#node-shapes"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "meta.node.level2.unimap",
+          "match": "^ {5,6}(?=\\S)(?!root\\s*[\\(\\[]|::|```|#|%%)([^\\n]+?)(?=\\s*::|\\s*%%|\\s#|$)",
+          "captures": {
+            "1": {
+              "name": "entity.name.function.unimap markup.heading.3.unimap",
+              "patterns": [
+                {
+                  "include": "#inline-formatting"
+                },
+                {
+                  "include": "#node-shapes"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "meta.node.level3.unimap",
+          "match": "^ {7,8}(?=\\S)(?!root\\s*[\\(\\[]|::|```|#|%%)([^\\n]+?)(?=\\s*::|\\s*%%|\\s#|$)",
+          "captures": {
+            "1": {
+              "name": "entity.name.tag.unimap",
+              "patterns": [
+                {
+                  "include": "#inline-formatting"
+                },
+                {
+                  "include": "#node-shapes"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "meta.node.level4.unimap",
+          "match": "^ {9,}(?=\\S)(?!root\\s*[\\(\\[]|::|```|#|%%)([^\\n]+?)(?=\\s*::|\\s*%%|\\s#|$)",
+          "captures": {
+            "1": {
+              "name": "variable.other.node.unimap",
+              "patterns": [
+                {
+                  "include": "#inline-formatting"
+                },
+                {
+                  "include": "#node-shapes"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "inline-formatting": {
+      "patterns": [
+        {
+          "name": "markup.other.checkbox.unimap",
+          "match": "\\[([ xX])\\]",
+          "captures": {
+            "0": {
+              "name": "keyword.operator.checkbox.unimap"
+            }
+          }
+        },
+        {
+          "name": "markup.math.inline.unimap",
+          "match": "(\\$)([^$]+)(\\$)",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.math.begin.unimap"
+            },
+            "2": {
+              "name": "string.other.math.unimap"
+            },
+            "3": {
+              "name": "punctuation.definition.math.end.unimap"
+            }
+          }
+        },
+        {
+          "name": "markup.raw.inline.unimap",
+          "match": "(`)([^`]+)(`)",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.raw.begin.unimap"
+            },
+            "2": {
+              "name": "string.raw.code.unimap"
+            },
+            "3": {
+              "name": "punctuation.definition.raw.end.unimap"
+            }
+          }
+        },
+        {
+          "name": "markup.bold.unimap",
+          "match": "(\\*{2})([^*]+)(\\*{2})",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.bold.begin.unimap"
+            },
+            "2": {
+              "name": "markup.bold.content.unimap"
+            },
+            "3": {
+              "name": "punctuation.definition.bold.end.unimap"
+            }
+          }
+        },
+        {
+          "name": "markup.italic.unimap",
+          "match": "(?<!\\*)(\\*)([^*]+)(\\*)(?!\\*)",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.italic.begin.unimap"
+            },
+            "2": {
+              "name": "markup.italic.content.unimap"
+            },
+            "3": {
+              "name": "punctuation.definition.italic.end.unimap"
+            }
+          }
+        }
+      ]
+    },
+    "diagram-block": {
+      "name": "meta.diagram.block.unimap",
+      "begin": "^(stateDiagram-v2|stateDiagram|sequenceDiagram|classDiagram|erDiagram|requirementDiagram|architecture-beta|ishikawa-beta|xychart-beta|quadrantChart|sankey-beta|block-beta|packet-beta|treemap-beta|radar-beta|gitGraph|flowchart|timeline|journey|kanban|gantt|graph|pie|C4Context|C4Container|C4Component|C4Dynamic|C4Deployment)\\b([^\\n]*)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.diagram.header.unimap"
+        },
+        "2": {
+          "name": "meta.arguments.diagram.unimap"
+        }
+      },
+      "end": "(?=\\b\\B)",
+      "patterns": [
+        {
+          "include": "#mermaid-comments"
+        },
+        {
+          "include": "#mermaid-strings"
+        },
+        {
+          "include": "#mermaid-arrows"
+        },
+        {
+          "include": "#mermaid-keywords"
+        },
+        {
+          "include": "#mermaid-node-shapes"
+        }
+      ]
+    },
+    "mermaid-comments": {
+      "name": "comment.line.percentage.mermaid.unimap",
+      "match": "(?:^|\\s)%%.*$"
+    },
+    "mermaid-strings": {
+      "name": "string.quoted.double.mermaid.unimap",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.mermaid.unimap",
+          "match": "\\\\."
+        }
+      ]
+    },
+    "mermaid-arrows": {
+      "name": "keyword.operator.arrow.mermaid.unimap",
+      "match": "-\\.->|={2,}>|-{2,}>|->>|--x|-x|->o|->|---"
+    },
+    "mermaid-keywords": {
+      "name": "keyword.other.mermaid.unimap",
+      "match": "(?:^|\\s)(tickInterval|Relationship|participant|todayMarker|requirement|performance|deactivate|autonumber|dateFormat|axisFormat|Deployment|functional|constraint|direction|linkStyle|milestone|Container|Component|interface|subgraph|activate|critical|classDef|callback|excludes|includes|checkout|accTitle|accDescr|Boundary|section|weekday|element|option|commit|branch|x\\-axis|y\\-axis|Person|System|actor|title|right|break|class|style|click|merge|curve|point|note|over|left|loop|else|rect|href|done|task|line|axis|end|alt|opt|par|and|tag|bar|Rel|of)\\b"
+    },
+    "mermaid-node-shapes": {
+      "patterns": [
+        {
+          "name": "punctuation.definition.mermaid.shape.unimap",
+          "match": "\\[|\\]|\\{|\\}|\\(\\(|\\)\\)|\\[\\/|\\/\\]|\\[\\\\|\\\\\\]|>\\]|\\{\\{|\\}\\}"
+        },
+        {
+          "name": "constant.numeric.mermaid.unimap",
+          "match": "\\b\\d+(?:\\.\\d+)?\\b"
+        }
+      ]
+    }
+  }
+}

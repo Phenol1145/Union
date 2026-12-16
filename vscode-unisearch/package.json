@@ -1,0 +1,173 @@
+{
+  "name": "unisearch",
+  "displayName": "UniSearch",
+  "description": "UniSearch thin-client VSCode extension for in-editor research browsing, safe reader view, Materials clipping, and live Agent web retrieval observation via UniEngine Gateway",
+  "version": "0.3.3",
+  "publisher": "union",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Phenol1145/Union.git",
+    "directory": "vscode-unisearch"
+  },
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Productivity"
+  ],
+  "keywords": [
+    "unisearch",
+    "uniengine",
+    "research",
+    "browser",
+    "search",
+    "agent-observer",
+    "materials"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "unisearch-weblinks",
+        "aliases": [
+          "UniSearch Web Links",
+          "UniSearch Web Links (.uswl)",
+          "unisearch-weblinks"
+        ],
+        "extensions": [
+          ".uswl"
+        ],
+        "mimetypes": [
+          "application/json"
+        ]
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "unisearch",
+          "title": "UniSearch",
+          "icon": "media/unisearch.svg"
+        }
+      ],
+      "panel": [
+        {
+          "id": "unisearch-panel",
+          "title": "UniSearch 网页标签",
+          "icon": "media/unisearch.svg"
+        }
+      ]
+    },
+    "views": {
+      "unisearch": [
+        {
+          "id": "unisearch.sidebar",
+          "name": "研究资源与动态",
+          "type": "webview"
+        }
+      ],
+      "unisearch-panel": [
+        {
+          "id": "unisearch.bottomTabs",
+          "name": "标签页管理",
+          "type": "webview"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "unisearch.openBrowser",
+        "title": "UniSearch: 打开研究浏览器",
+        "icon": "$(globe)"
+      },
+      {
+        "command": "unisearch.openObserver",
+        "title": "UniSearch: 打开 Agent 检索观察台",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "unisearch.quickSearch",
+        "title": "UniSearch: 快速网页搜索",
+        "icon": "$(search)"
+      },
+      {
+        "command": "unisearch.refresh",
+        "title": "UniSearch: 刷新",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "unisearch.setServerUrl",
+        "title": "UniSearch: 配置 UniEngine Server 地址",
+        "icon": "$(cloud)"
+      },
+      {
+        "command": "unisearch.checkServer",
+        "title": "UniSearch: 重连 UniEngine Server",
+        "icon": "$(plug)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "unisearch.openBrowser",
+          "when": "view == unisearch.sidebar",
+          "group": "navigation@1"
+        },
+        {
+          "command": "unisearch.openObserver",
+          "when": "view == unisearch.sidebar",
+          "group": "navigation@2"
+        },
+        {
+          "command": "unisearch.quickSearch",
+          "when": "view == unisearch.sidebar",
+          "group": "navigation@3"
+        },
+        {
+          "command": "unisearch.refresh",
+          "when": "view == unisearch.sidebar",
+          "group": "navigation@4"
+        },
+        {
+          "command": "unisearch.checkServer",
+          "when": "view == unisearch.sidebar",
+          "group": "1_server@1"
+        },
+        {
+          "command": "unisearch.setServerUrl",
+          "when": "view == unisearch.sidebar",
+          "group": "1_server@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "UniSearch",
+      "properties": {
+        "unisearch.serverUrl": {
+          "type": "string",
+          "default": "auto",
+          "markdownDescription": "UniEngine Server URL (`POST /rpc` + `WS /ws`). Defaults to `auto` (falls back through `unisearch.serverUrl` -> `unimap.serverUrl` -> active server discovery `~/.union/active-server.json` -> `http://127.0.0.1:47290`)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p . --noEmit && node esbuild.mjs",
+    "watch": "node esbuild.mjs",
+    "test": "npm run compile && node scripts/verify-html.mjs && node --test tests/*.test.mjs",
+    "package": "npm run compile && npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@uni/gateway-client": "workspace:*",
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.85.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  }
+}

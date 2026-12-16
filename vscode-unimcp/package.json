@@ -1,0 +1,208 @@
+{
+  "name": "unimcp",
+  "displayName": "UniConsole",
+  "description": "UniConsole - UniEngine Gateway 实时 RPC 监控、图形化 ue CLI 终端、VSCode IDE 伴侣与 MCP 桥接控制台",
+  "version": "0.6.0",
+  "publisher": "union",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Phenol1145/Union.git",
+    "directory": "vscode-unimcp"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Other"
+  ],
+  "main": "./out/src/extension.js",
+  "bin": {
+    "unimcp-mcp-server": "./bin/unimcp-mcp-server.js"
+  },
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "uniconsole",
+          "title": "UniConsole",
+          "icon": "media/uniconsole.svg"
+        }
+      ]
+    },
+    "views": {
+      "uniconsole": [
+        {
+          "type": "webview",
+          "id": "uniconsole.sidebar",
+          "name": "UniConsole"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "uniconsole.open",
+        "title": "UniConsole: 打开控制台工作台",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "uniconsole.openRpcMonitor",
+        "title": "UniConsole: 打开 RPC 实时监控",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "uniconsole.openCli",
+        "title": "UniConsole: 打开 ue CLI 图形终端",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "uniconsole.openProtocolRef",
+        "title": "UniConsole: 打开连接协议参考表",
+        "icon": "$(book)"
+      },
+      {
+        "command": "uniconsole.openCostUsage",
+        "title": "UniConsole: 打开成本与用量分析",
+        "icon": "$(graph-line)"
+      },
+      {
+        "command": "uniconsole.safeRestart",
+        "title": "UniConsole: 安全保存并重启 UniEngine",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "unimcp.openDashboard",
+        "title": "UniMCP: 打开状态看板与环境控制台",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "unimcp.quickMenu",
+        "title": "UniMCP: Quick Menu (Companion & Tuner)",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "unimcp.inspectCompanionContext",
+        "title": "UniMCP: Inspect Companion Context (Dev Perspective)",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "unimcp.diagnoseEnvironment",
+        "title": "UniMCP: Diagnose Environment & Toolchains",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "unimcp.tuneSettings",
+        "title": "UniMCP: Tune VSCode Settings & Presets",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "unimcp.applyPreset",
+        "title": "UniMCP: Apply Recommended Workspace Preset",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "unimcp.mcpListTools",
+        "title": "UniMCP: List Standard MCP Tools"
+      },
+      {
+        "command": "unimcp.mcpCallTool",
+        "title": "UniMCP: Call Standard MCP Tool"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "uniconsole.open"
+        },
+        {
+          "command": "uniconsole.openRpcMonitor"
+        },
+        {
+          "command": "uniconsole.openCli"
+        },
+        {
+          "command": "uniconsole.openProtocolRef"
+        },
+        {
+          "command": "uniconsole.openCostUsage"
+        },
+        {
+          "command": "uniconsole.safeRestart"
+        },
+        {
+          "command": "unimcp.openDashboard"
+        },
+        {
+          "command": "unimcp.quickMenu"
+        },
+        {
+          "command": "unimcp.inspectCompanionContext"
+        },
+        {
+          "command": "unimcp.diagnoseEnvironment"
+        },
+        {
+          "command": "unimcp.tuneSettings"
+        },
+        {
+          "command": "unimcp.applyPreset"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "unimcp.inspectCompanionContext",
+          "group": "navigation@100"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "UniConsole Configuration",
+      "properties": {
+        "unimcp.enableCompanion": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable background developer observer and companion context collection."
+        },
+        "unimcp.enableIpcServer": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable local IPC / Socket server for external MCP Agent bridge."
+        },
+        "unimcp.ipcPort": {
+          "type": "number",
+          "default": 47291,
+          "description": "Port number for UniConsole local loopback IPC server."
+        },
+        "unimcp.maxRecentEvents": {
+          "type": "number",
+          "default": 30,
+          "description": "Maximum number of recent developer events retained in companion snapshot."
+        },
+        "unimcp.serverUrl": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "UniEngine Server 地址（UniConsole 监控与 Agent / PTC 统一经 Gateway 路由代理）。留空回落 `unimap.serverUrl`（默认自动发现或 `http://127.0.0.1:47290`）。"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "tsc -p ./ && node esbuild.mjs",
+    "compile": "tsc -p ./ && node esbuild.mjs",
+    "watch": "tsc -watch -p ./",
+    "test": "tsc -p ./ && node out/test/suite.js",
+    "package": "npm run compile && vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.3.3",
+    "@uni/gateway-client": "workspace:*",
+    "@uni/uniagents": "workspace:*"
+  }
+}

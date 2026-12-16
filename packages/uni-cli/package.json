@@ -1,0 +1,43 @@
+{
+  "name": "@uni/uni-cli",
+  "version": "0.2.0",
+  "description": "UniEngine 全局控制面 CLI（ue / uniengine / uni，实例生命周期管理与运行态内核探查，活跃实例注册中心 ~/.union）",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./registry": {
+      "types": "./dist/registry.d.ts",
+      "import": "./dist/registry.js",
+      "default": "./dist/registry.js"
+    }
+  },
+  "bin": {
+    "ue": "bin/uni.mjs",
+    "uniengine": "bin/uni.mjs",
+    "uni": "bin/uni.mjs"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "scripts"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test 'tests/**/*.test.ts'",
+    "install:global": "npm run build && node scripts/install-global.mjs"
+  },
+  "dependencies": {
+    "@uni/uniengine": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0",
+    "@types/node": "^22.10.0"
+  },
+  "license": "MIT"
+}

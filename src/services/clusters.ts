@@ -1,0 +1,217 @@
+import { reactive } from 'vue'
+import type { MindMapDocument, MindMapNode } from '@/types'
+
+/**
+ * 引用集群（cluster）
+ *
+ * 引用关系按无向边处理：节点 x' 的 data.ref 指向 (docId, nodeId) 后，
+ * x' 与源节点 x 属于同一 cluster；引用可链式叠加（x''→x'→x），整个
+ * 连通分量是一个逻辑 cluster——成员之间的负载全部双向同步。
+ *
+ * 存储仍是单向的（只有引用节点记录 ref），cluster 是派生结构：
+ * 每次文档变化时对全部文档做一次并查集，按分量给成员分配颜色。
+ */
+
+export const CLUSTER_PALETTE = [
+    '#2563eb', // blue
+    '#059669', // emerald
+    '#d97706', // amber
+    '#7c3aed', // violet
+    '#db2777', // pink
+    '#0891b2', // cyan
+    '#65a30d', // lime
+    '#dc2626', // red
+    '#4f46e5', // indigo
+    '#0d9488', // teal
+]
+
+export const clusterState = reactive<{
+    colors: Record<string, string>
+    sizes: Record<string, number>
+    /** 成员 key → cluster 根 key（外框按 cluster 分组，避免同色误合并） */
+    owners: Record<string, string>
+}>({
+    colors: {},
+    sizes: {},
+    owners: {},
+})
+
+export function clusterKey(docId: string, nodeId: string): string {
+    return `${docId}:${nodeId}`
+}
+
+export function clusterColor(docId: string, nodeId: string): string | undefined {
+    return clusterState.colors[clusterKey(docId, nodeId)]
+}
+
+export function clusterSize(docId: string, nodeId: string): number {
+    return clusterState.sizes[clusterKey(docId, nodeId)] ?? 0
+}
+
+export function clusterRootOf(docId: string, nodeId: string): string | undefined {
+    return clusterState.owners[clusterKey(docId, nodeId)]
+}
+
+function hashString(input: string): number {
+    let h = 5381
+    for (let i = 0; i < input.length; i++) {
+        h = ((h << 5) + h + input.charCodeAt(i)) | 0
+    }
+    return Math.abs(h)
+}
+
+/** 连通分量：root（字典序最小成员 key）→ 成员 key 列表 */
+export function computeClusterGroups(docs: MindMapDocument[]): Map<string, string[]> {
+    const parent = new Map<string, string>()
+
+    const ensure = (key: string) => {
+        if (!parent.has(key)) parent.set(key, key)
+    }
+    const find = (key: string): string => {
+        let root = key
+        while (parent.get(root) !== root) {
+            root = parent.get(root) as string
+        }
+        let cursor = key
+        while (parent.get(cursor) !== root) {
+            const next = parent.get(cursor) as string
+            parent.set(cursor, root)
+            cursor = next
+        }
+        return root
+    }
+    const union = (a: string, b: string) => {
+        const ra = find(a)
+        const rb = find(b)
+        if (ra === rb) return
+        // 以字典序较小者为根：分量 id 与遍历顺序无关
+        if (ra < rb) parent.set(rb, ra)
+        else parent.set(ra, rb)
+    }
+
+    for (const doc of docs) {
+        const walk = (node: MindMapNode) => {
+            const key = clusterKey(doc.id, node.id)
+            ensure(key)
+            const ref = node.data?.ref
+            if (ref?.docId && ref?.nodeId) {
+                ensure(clusterKey(ref.docId, ref.nodeId))
+                union(key, clusterKey(ref.docId, ref.nodeId))
+            }
+            node.children.forEach(walk)
+        }
+        walk(doc.root)
+    }
+
+    const groups = new Map<string, string[]>()
+    for (const key of parent.keys()) {
+        const root = find(key)
+        const list = groups.get(root)
+        if (list) list.push(key)
+        else groups.set(root, [key])
+    }
+    return groups
+}
+
+/**
+ * 拓扑签名：只包含"文档集合 + 绑定边"。
+ * 纯文本/样式修改不改变签名 ⇒ 跳过并查集与整表替换，
+ * 避免每次自动保存都让全部节点重渲染。
+ */
+function topologySignature(docs: MindMapDocument[]): string {
+    const docIds = docs.map(d => d.id).sort().join(',')
+    const edges: string[] = []
+    for (const doc of docs) {
+        const walk = (node: MindMapNode) => {
+            const ref = node.data?.ref
+            if (ref?.docId && ref?.nodeId) {
+                edges.push(`${doc.id}:${node.id}>${ref.docId}:${ref.nodeId}`)
+            }
+            node.children.forEach(walk)
+        }
+        walk(doc.root)
+    }
+    return `${docIds}#${edges.join('|')}`
+}
+
+let lastTopology = ''
+let lastColors = ''
+
+/**
+ * cluster 根 → 颜色。同屏并存的 cluster 尽量不撞色：
+ * 先保留本会话已分配的颜色，再为新 cluster 从 hash 偏好色开始线性探测
+ * 第一个未被占用的调色板颜色。超过调色板容量时才允许复用。
+ */
+const assignedColors = new Map<string, string>()
+
+function assignClusterColors(roots: string[]): Map<string, string> {
+    const used = new Set<string>()
+    const result = new Map<string, string>()
+
+    for (const root of roots) {
+        const cached = assignedColors.get(root)
+        if (!cached || used.has(cached)) continue
+        used.add(cached)
+        result.set(root, cached)
+    }
+
+    for (const root of roots) {
+        if (result.has(root)) continue
+        const preferred = hashString(root) % CLUSTER_PALETTE.length
+        let color = CLUSTER_PALETTE[preferred]
+        for (let step = 0; step < CLUSTER_PALETTE.length; step++) {
+            const candidate = CLUSTER_PALETTE[(preferred + step) % CLUSTER_PALETTE.length]
+            if (!used.has(candidate)) {
+                color = candidate
+                break
+            }
+        }
+        used.add(color)
+        result.set(root, color)
+        assignedColors.set(root, color)
+    }
+
+    for (const root of Array.from(assignedColors.keys())) {
+        if (!roots.includes(root)) assignedColors.delete(root)
+    }
+    return result
+}
+
+/** 由文档集合刷新颜色/规模（成员数 <2 的分量不算 cluster） */
+export function applyClusterState(docs: MindMapDocument[]): void {
+    const topology = topologySignature(docs)
+    if (topology === lastTopology) return
+    lastTopology = topology
+
+    const groups = computeClusterGroups(docs)
+    const colors: Record<string, string> = {}
+    const sizes: Record<string, number> = {}
+    const owners: Record<string, string> = {}
+
+    const activeRoots = Array.from(groups)
+        .filter(([, members]) => members.length >= 2)
+        .map(([root]) => root)
+        .sort()
+    const colorByRoot = assignClusterColors(activeRoots)
+
+    for (const [root, members] of groups) {
+        if (members.length < 2) continue
+        const color = colorByRoot.get(root) ?? CLUSTER_PALETTE[0]
+        for (const member of members) {
+            colors[member] = color
+            sizes[member] = members.length
+            owners[member] = root
+        }
+    }
+
+    // 颜色表未变则不替换（保留引用，避免下游无谓失效）
+    const colorSignature = Object.keys(colors)
+        .sort()
+        .map(key => `${key}=${colors[key]}@${owners[key]}`)
+        .join('|')
+    if (colorSignature === lastColors) return
+    lastColors = colorSignature
+    clusterState.colors = colors
+    clusterState.sizes = sizes
+    clusterState.owners = owners
+}

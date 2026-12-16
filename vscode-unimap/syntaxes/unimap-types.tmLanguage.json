@@ -1,0 +1,13 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "UniMap Types",
+  "scopeName": "source.json.unimap-types",
+  "fileTypes": [
+    "umt"
+  ],
+  "patterns": [
+    {
+      "include": "source.json"
+    }
+  ]
+}

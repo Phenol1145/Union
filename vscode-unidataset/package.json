@@ -1,0 +1,378 @@
+{
+  "name": "unidata",
+  "displayName": "UniData (UniOffice 数据库伴侣)",
+  "description": "UniData — UniOffice 结构化数据库伴侣：TableDB 多维表格、GraphDB 有向箭图与 SQL/openCypher 查询控制台（经 UniEngine Gateway 远端存取）",
+  "version": "0.3.2",
+  "publisher": "union",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Phenol1145/Union.git",
+    "directory": "vscode-unidataset"
+  },
+  "icon": "media/unidataset-128.png",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Data Science",
+    "Other"
+  ],
+  "keywords": [
+    "unidataset",
+    "unidata",
+    "unioffice",
+    "tabledb",
+    "graphdb",
+    "opencypher",
+    "sql",
+    "uniengine"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "unidataset.openQueryConsole",
+        "title": "UniData: 打开 SQL / openCypher 查询控制台",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "unidataset.migrateToUniMaterials",
+        "title": "UniData: 一键迁移旧文献/网页/素材桶至 UniMaterials",
+        "icon": "$(export)"
+      },
+      {
+        "command": "unidataset.exportTableToUniOffice",
+        "title": "UniData: 导出为 UniOffice 表格 (.xlsx) / 复制活块引用",
+        "icon": "$(file-symlink-file)"
+      },
+      {
+        "command": "unidataset.refresh",
+        "title": "UniData: 刷新数据集列表",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "unidataset.openDataset",
+        "title": "UniData: 打开数据集...",
+        "icon": "$(table)"
+      },
+      {
+        "command": "unidataset.createDatasetItem",
+        "title": "UniData: 新建数据集...",
+        "icon": "$(add)"
+      },
+      {
+        "command": "unidataset.renameDatasetItem",
+        "title": "UniData: 重命名数据集",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "unidataset.deleteDatasetItem",
+        "title": "UniData: 删除数据集",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "unidataset.saveDatasetItem",
+        "title": "UniData: 保存当前数据集",
+        "icon": "$(save)"
+      },
+      {
+        "command": "unidataset.reloadDatasetItem",
+        "title": "UniData: 重载当前数据集",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "unidataset.openDynamics",
+        "title": "UniData: 打开动力学模拟视图 (Graph)",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "unidataset.checkServer",
+        "title": "UniData: 重连 UniEngine Server",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "unidataset.setServerUrl",
+        "title": "UniData: 配置 UniEngine Server 地址",
+        "icon": "$(cloud)"
+      },
+      {
+        "command": "unidataset.syncZotero",
+        "title": "UniData: 从 Zotero 同步文献库 (已迁至 UniMaterials)",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "unidataset.importFolderAsVault",
+        "title": "UniData: 从文件夹导入 Vault... (已迁至 UniMaterials)",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "unidataset.createVirtualFolder",
+        "title": "UniData: 新建虚拟文件夹",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "unidataset.rebuildVaultIndex",
+        "title": "UniData: 重建 .sort 索引",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "unidataset.assignVirtualFolder",
+        "title": "UniData: 放入虚拟文件夹..."
+      },
+      {
+        "command": "unidataset.queryPointer",
+        "title": "UniData: Pointer 双范式检索 (Cypher / SQL)",
+        "icon": "$(search)"
+      },
+      {
+        "command": "unidataset.decomposePointer",
+        "title": "UniData: 解构 Pointer 结构与复用溯源 (Decompose / WhereUsed)",
+        "icon": "$(references)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "unidataset-sidebar",
+          "title": "UniData",
+          "icon": "media/unidataset.svg"
+        }
+      ]
+    },
+    "views": {
+      "unidataset-sidebar": [
+        {
+          "id": "unidataset.datasets",
+          "name": "UniData (TableDB & GraphDB)"
+        }
+      ]
+    },
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "unidataset.renameDatasetItem",
+          "when": "false"
+        },
+        {
+          "command": "unidataset.deleteDatasetItem",
+          "when": "false"
+        },
+        {
+          "command": "unidataset.assignVirtualFolder",
+          "when": "false"
+        },
+        {
+          "command": "unidataset.syncZotero",
+          "when": "false"
+        },
+        {
+          "command": "unidataset.importFolderAsVault",
+          "when": "false"
+        },
+        {
+          "command": "unidataset.saveDatasetItem",
+          "when": "activeCustomEditorId == 'unidataset.dataset-editor'"
+        },
+        {
+          "command": "unidataset.reloadDatasetItem",
+          "when": "activeCustomEditorId == 'unidataset.dataset-editor'"
+        },
+        {
+          "command": "unidataset.openDynamics",
+          "when": "activeCustomEditorId != 'unidataset.dataset-editor' || unidataset.activeKind == 'graph'"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "unidataset.openQueryConsole",
+          "when": "activeCustomEditorId == 'unidataset.dataset-editor'",
+          "group": "navigation@0"
+        },
+        {
+          "command": "unidataset.exportTableToUniOffice",
+          "when": "activeCustomEditorId == 'unidataset.dataset-editor' && unidataset.activeKind == 'table'",
+          "group": "navigation@1"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "unidataset.openQueryConsole",
+          "when": "view == unidataset.datasets",
+          "group": "navigation@0"
+        },
+        {
+          "command": "unidataset.createDatasetItem",
+          "when": "view == unidataset.datasets",
+          "group": "navigation@1"
+        },
+        {
+          "command": "unidataset.refresh",
+          "when": "view == unidataset.datasets",
+          "group": "navigation@2"
+        },
+        {
+          "command": "unidataset.createVirtualFolder",
+          "when": "view == unidataset.datasets",
+          "group": "navigation@3"
+        },
+        {
+          "command": "unidataset.queryPointer",
+          "when": "view == unidataset.datasets",
+          "group": "1_pointer@0"
+        },
+        {
+          "command": "unidataset.migrateToUniMaterials",
+          "when": "view == unidataset.datasets",
+          "group": "2_migration@0"
+        },
+        {
+          "command": "unidataset.checkServer",
+          "when": "view == unidataset.datasets",
+          "group": "3_server@0"
+        },
+        {
+          "command": "unidataset.setServerUrl",
+          "when": "view == unidataset.datasets",
+          "group": "3_server@1"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "unidataset.createDatasetItem",
+          "when": "view == unidataset.datasets && viewItem == unidataset.category",
+          "group": "1_creation@1"
+        },
+        {
+          "command": "unidataset.createDatasetItem",
+          "when": "view == unidataset.datasets && viewItem == unidataset.category",
+          "group": "inline@1"
+        },
+        {
+          "command": "unidataset.migrateToUniMaterials",
+          "when": "view == unidataset.datasets && viewItem == unidataset.legacyArchiveGroup",
+          "group": "inline@0"
+        },
+        {
+          "command": "unidataset.migrateToUniMaterials",
+          "when": "view == unidataset.datasets && viewItem == unidataset.legacyArchiveGroup",
+          "group": "1_migration@0"
+        },
+        {
+          "command": "unidataset.exportTableToUniOffice",
+          "when": "view == unidataset.datasets && viewItem == unidataset.item",
+          "group": "inline@1"
+        },
+        {
+          "command": "unidataset.exportTableToUniOffice",
+          "when": "view == unidataset.datasets && viewItem == unidataset.item",
+          "group": "1_office@0"
+        },
+        {
+          "command": "unidataset.rebuildVaultIndex",
+          "when": "view == unidataset.datasets && viewItem == unidataset.sortFolder",
+          "group": "1_sort@0"
+        },
+        {
+          "command": "unidataset.rebuildVaultIndex",
+          "when": "view == unidataset.datasets && viewItem == unidataset.sortFolder",
+          "group": "inline@0"
+        },
+        {
+          "command": "unidataset.assignVirtualFolder",
+          "when": "view == unidataset.datasets && (viewItem == unidataset.item || viewItem == unidataset.graphItem)",
+          "group": "1_modification@3"
+        },
+        {
+          "command": "unidataset.renameDatasetItem",
+          "when": "view == unidataset.datasets && (viewItem == unidataset.item || viewItem == unidataset.graphItem)",
+          "group": "1_modification@1"
+        },
+        {
+          "command": "unidataset.deleteDatasetItem",
+          "when": "view == unidataset.datasets && (viewItem == unidataset.item || viewItem == unidataset.graphItem)",
+          "group": "2_deletion"
+        },
+        {
+          "command": "unidataset.deleteDatasetItem",
+          "when": "view == unidataset.datasets && (viewItem == unidataset.item || viewItem == unidataset.graphItem)",
+          "group": "inline"
+        },
+        {
+          "command": "unidataset.openDynamics",
+          "when": "view == unidataset.datasets && viewItem == unidataset.graphItem",
+          "group": "1_modification@2"
+        },
+        {
+          "command": "unidataset.openDynamics",
+          "when": "view == unidataset.datasets && viewItem == unidataset.graphItem",
+          "group": "inline@2"
+        },
+        {
+          "command": "unidataset.decomposePointer",
+          "when": "view == unidataset.datasets && (viewItem == unidataset.item || viewItem == unidataset.graphItem || viewItem == unidataset.legacyItem || viewItem == unidataset.virtualFolderItem || viewItem == unidataset.sortFolder || viewItem == unidataset.virtualFolder)",
+          "group": "1_pointer@0"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "unidataset.saveDatasetItem",
+        "key": "ctrl+s",
+        "mac": "cmd+s",
+        "when": "activeCustomEditorId == 'unidataset.dataset-editor'"
+      }
+    ],
+    "customEditors": [
+      {
+        "viewType": "unidataset.dataset-editor",
+        "displayName": "UniData 数据文档",
+        "selector": [
+          {
+            "filenamePattern": "*.unidataset"
+          }
+        ],
+        "priority": "default"
+      }
+    ],
+    "configuration": {
+      "title": "UniData",
+      "properties": {
+        "unidataset.serverUrl": {
+          "type": "string",
+          "default": "auto",
+          "markdownDescription": "UniEngine Server 地址（`POST /rpc` + `WS /ws`）。默认 `auto`：自动发现活跃实例（环境变量 `UNI_SERVER_URL` → `~/.union/active-server.json` 健康探活自愈 → `http://127.0.0.1:47290` 兜底），`uni server use` 切换实例后免重连迁移；也可显式填写远端地址（如 `http://192.168.1.20:47290`）跨机访问同一数据集库。服务端启动方式：`uni server start`（或 `packages/uniengine` 下执行 `npm run serve`）。"
+        },
+        "unidataset.autoSync": {
+          "type": "boolean",
+          "default": true,
+          "description": "编辑多维表格、图谱及动力学参数时，自动防抖同步到远端 UniEngine Server。"
+        },
+        "unidataset.autoSyncDelayMs": {
+          "type": "number",
+          "default": 500,
+          "minimum": 150,
+          "maximum": 10000,
+          "description": "自动同步防抖延迟（毫秒），默认 500ms。"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p . --noEmit && node esbuild.mjs",
+    "watch": "node esbuild.mjs",
+    "test": "npm run compile && node scripts/verify-html.mjs && node scripts/verify-bundle.mjs && node --test tests/*.test.mjs",
+    "package": "npm run compile && npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@uni/gateway-client": "workspace:*",
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.85.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  }
+}

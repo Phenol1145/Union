@@ -1,0 +1,543 @@
+{
+  "name": "unidit",
+  "displayName": "UniDit (Augmented Input & Smart Completion)",
+  "description": "UniDit 强化输入中枢与跨制品多态绑定薄客户端——经 UniEngine Gateway 远端协同",
+  "version": "0.5.2",
+  "publisher": "union",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Phenol1145/Union.git",
+    "directory": "vscode-unidit"
+  },
+  "icon": "media/unidit-128.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets",
+    "Other"
+  ],
+  "keywords": [
+    "unidit",
+    "completion",
+    "inline-completion",
+    "ghost-text",
+    "unidataset",
+    "unimap",
+    "unidoc"
+  ],
+  "main": "./out/src/extension.js",
+  "scripts": {
+    "compile": "tsc -p . && node esbuild.mjs",
+    "watch": "tsc -p . --watch",
+    "test": "node --test out/tests/**/*.test.js",
+    "package": "npm run compile && vsce package --no-dependencies"
+  },
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "unidit-type",
+        "aliases": [
+          "UniDit Type",
+          "unidit-type"
+        ],
+        "extensions": [
+          ".ud"
+        ],
+        "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "unidit-cluster",
+        "aliases": [
+          "UniDit Cluster",
+          "unidit-cluster"
+        ],
+        "extensions": [
+          ".udc"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "unidit-type",
+        "scopeName": "source.json.unidit",
+        "path": "./syntaxes/unidit-json.tmLanguage.json"
+      },
+      {
+        "language": "unidit-cluster",
+        "scopeName": "source.json.unidit-cluster",
+        "path": "./syntaxes/unidit-cluster.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "unidit.refreshVaultIndex",
+        "title": "UniDit: Refresh Vault Entity Index",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "unidit.toggleGhostText",
+        "title": "UniDit: Toggle Ghost Text"
+      },
+      {
+        "command": "unidit.insertMacro",
+        "title": "UniDit: Insert Macro"
+      },
+      {
+        "command": "unidit.extractAndBind",
+        "title": "UniDit: Extract and Bind Primitive",
+        "icon": "$(link)"
+      },
+      {
+        "command": "unidit.checkStale",
+        "title": "UniDit: Check Stale Bindings",
+        "icon": "$(warning)"
+      },
+      {
+        "command": "unidit.syncBinding",
+        "title": "UniDit: Sync Binding",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "unidit.diffBinding",
+        "title": "UniDit: Diff Binding (Snapshot vs Upstream)",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "unidit.pushBackBinding",
+        "title": "UniDit: Push Back Lens Edits to Source",
+        "icon": "$(arrow-up)"
+      },
+      {
+        "command": "unidit.detachBinding",
+        "title": "UniDit: Detach Binding",
+        "icon": "$(close)"
+      },
+      {
+        "command": "unidit.pinBinding",
+        "title": "UniDit: Pin / Unpin Binding",
+        "icon": "$(pin)"
+      },
+      {
+        "command": "unidit.exportSidecar",
+        "title": "UniDit: Export Sidecar JSON",
+        "icon": "$(export)"
+      },
+      {
+        "command": "unidit.refreshBindings",
+        "title": "UniDit: Refresh Bindings & Clusters",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "unidit.propagateUnimap",
+        "title": "UniDit: Propagate UniMap Cluster",
+        "icon": "$(git-merge)"
+      },
+      {
+        "command": "unidit.openBinding",
+        "title": "UniDit: Open Binding Target"
+      },
+      {
+        "command": "unidit.pinToLongTermCache",
+        "title": "UniDit: Pin to Long-Term Cache",
+        "icon": "$(pin)"
+      },
+      {
+        "command": "unidit.bindShelfItem",
+        "title": "UniDit: Bind into Active Editor",
+        "icon": "$(link)"
+      },
+      {
+        "command": "unidit.useShelfItemInUnimap",
+        "title": "UniDit: Use in UniMap Paste Slot",
+        "icon": "$(arrow-right)"
+      },
+      {
+        "command": "unidit.pinShelfItem",
+        "title": "UniDit: Pin / Unpin Cache Item",
+        "icon": "$(pin)"
+      },
+      {
+        "command": "unidit.removeShelfItem",
+        "title": "UniDit: Remove Cache Item",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "unidit.clearShelf",
+        "title": "UniDit: 清空缓存",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "unidit.macros.add",
+        "title": "UniDit: 添加自定义宏",
+        "icon": "$(add)"
+      },
+      {
+        "command": "unidit.macros.delete",
+        "title": "UniDit: 删除自定义宏",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "unidit.types.refresh",
+        "title": "UniDit: Refresh Types",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "unidit.types.create",
+        "title": "UniDit: Create Type",
+        "icon": "$(add)"
+      },
+      {
+        "command": "unidit.types.edit",
+        "title": "UniDit: 编辑类型",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "unidit.types.addSlot",
+        "title": "UniDit: Add Slot",
+        "icon": "$(add)"
+      },
+      {
+        "command": "unidit.types.editSlot",
+        "title": "UniDit: 编辑槽位",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "unidit.types.removeSlot",
+        "title": "UniDit: Remove Slot",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "unidit.types.delete",
+        "title": "UniDit: Delete Type",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "unidit.types.resetBuiltins",
+        "title": "UniDit: 恢复默认内置类型",
+        "icon": "$(history)"
+      },
+      {
+        "command": "unidit.types.insertTemplate",
+        "title": "UniDit: Insert Type Template",
+        "icon": "$(symbol-snippet)"
+      },
+      {
+        "command": "unidit.types.projectToAnki",
+        "category": "UniDit",
+        "title": "投影为 UniAnki 模板 (.uat)",
+        "icon": "$(export)"
+      },
+      {
+        "command": "unidit.types.projectToUniMap",
+        "category": "UniDit",
+        "title": "投影到 UniMap 类型配置 (.umt)",
+        "icon": "$(type-hierarchy)"
+      },
+      {
+        "command": "unidit.types.extractFromArtifact",
+        "category": "UniDit",
+        "title": "从 .uat / .umt 提取中立标准型",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "unidit.types.openSourceFile",
+        "category": "UniDit",
+        "title": "打开 .ud 源文件",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "unidit.clusters.exportUdc",
+        "category": "UniDit",
+        "title": "导出为 .udc",
+        "icon": "$(export)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "unidit-sidebar",
+          "title": "UniDit",
+          "icon": "media/unidit.svg"
+        }
+      ]
+    },
+    "views": {
+      "unidit-sidebar": [
+        {
+          "id": "unidit.types",
+          "name": "Types"
+        },
+        {
+          "id": "unidit.pinnedShelf",
+          "name": "Shelf"
+        },
+        {
+          "id": "unidit.bindings",
+          "name": "Bindings"
+        },
+        {
+          "id": "unidit.macros",
+          "name": "Macros"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "unidit.types.create",
+          "when": "view == unidit.types",
+          "group": "navigation@1"
+        },
+        {
+          "command": "unidit.types.extractFromArtifact",
+          "when": "view == unidit.types",
+          "group": "navigation@2"
+        },
+        {
+          "command": "unidit.types.refresh",
+          "when": "view == unidit.types",
+          "group": "navigation@3"
+        },
+        {
+          "command": "unidit.types.resetBuiltins",
+          "when": "view == unidit.types",
+          "group": "secondary@1"
+        },
+        {
+          "command": "unidit.pinToLongTermCache",
+          "when": "view == unidit.pinnedShelf",
+          "group": "navigation@1"
+        },
+        {
+          "command": "unidit.refreshBindings",
+          "when": "view == unidit.pinnedShelf",
+          "group": "navigation@2"
+        },
+        {
+          "command": "unidit.clearShelf",
+          "when": "view == unidit.pinnedShelf",
+          "group": "secondary@1"
+        },
+        {
+          "command": "unidit.macros.add",
+          "when": "view == unidit.macros",
+          "group": "navigation@1"
+        },
+        {
+          "command": "unidit.extractAndBind",
+          "when": "view == unidit.bindings",
+          "group": "navigation@1"
+        },
+        {
+          "command": "unidit.checkStale",
+          "when": "view == unidit.bindings",
+          "group": "navigation@2"
+        },
+        {
+          "command": "unidit.refreshBindings",
+          "when": "view == unidit.bindings",
+          "group": "navigation@3"
+        },
+        {
+          "command": "unidit.exportSidecar",
+          "when": "view == unidit.bindings",
+          "group": "secondary@1"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "unidit.types.insertTemplate",
+          "when": "view == unidit.types && viewItem =~ /^type:(builtin|custom)$/",
+          "group": "inline@1"
+        },
+        {
+          "command": "unidit.types.edit",
+          "when": "view == unidit.types && viewItem =~ /^type:(builtin|custom)$/",
+          "group": "inline@2"
+        },
+        {
+          "command": "unidit.types.addSlot",
+          "when": "view == unidit.types && viewItem =~ /^type:(builtin|custom)$/",
+          "group": "inline@3"
+        },
+        {
+          "command": "unidit.types.openSourceFile",
+          "when": "view == unidit.types && viewItem =~ /^type:(builtin|custom)$/",
+          "group": "inline@4"
+        },
+        {
+          "command": "unidit.types.delete",
+          "when": "view == unidit.types && viewItem =~ /^type:(builtin|custom)$/",
+          "group": "inline@5"
+        },
+        {
+          "command": "unidit.types.edit",
+          "when": "view == unidit.types && viewItem =~ /^type:(builtin|custom)$/",
+          "group": "1_edit@1"
+        },
+        {
+          "command": "unidit.types.addSlot",
+          "when": "view == unidit.types && viewItem =~ /^type:(builtin|custom)$/",
+          "group": "1_edit@2"
+        },
+        {
+          "command": "unidit.types.removeSlot",
+          "when": "view == unidit.types && viewItem =~ /^type:(builtin|custom)$/",
+          "group": "1_edit@3"
+        },
+        {
+          "command": "unidit.types.delete",
+          "when": "view == unidit.types && viewItem =~ /^type:(builtin|custom)$/",
+          "group": "1_edit@4"
+        },
+        {
+          "command": "unidit.types.projectToAnki",
+          "when": "view == unidit.types && viewItem =~ /^type:(builtin|custom)$/",
+          "group": "2_project@1"
+        },
+        {
+          "command": "unidit.types.projectToUniMap",
+          "when": "view == unidit.types && viewItem =~ /^type:(builtin|custom)$/",
+          "group": "2_project@2"
+        },
+        {
+          "command": "unidit.types.openSourceFile",
+          "when": "view == unidit.types && viewItem =~ /^type:(builtin|custom)$/",
+          "group": "3_source@1"
+        },
+        {
+          "command": "unidit.types.editSlot",
+          "when": "view == unidit.types && viewItem == typeSlot",
+          "group": "inline@1"
+        },
+        {
+          "command": "unidit.types.removeSlot",
+          "when": "view == unidit.types && viewItem == typeSlot",
+          "group": "inline@2"
+        },
+        {
+          "command": "unidit.types.editSlot",
+          "when": "view == unidit.types && viewItem == typeSlot",
+          "group": "1_edit@1"
+        },
+        {
+          "command": "unidit.types.removeSlot",
+          "when": "view == unidit.types && viewItem == typeSlot",
+          "group": "1_edit@2"
+        },
+        {
+          "command": "unidit.macros.delete",
+          "when": "view == unidit.macros && viewItem == macro:custom",
+          "group": "inline@1"
+        },
+        {
+          "command": "unidit.macros.delete",
+          "when": "view == unidit.macros && viewItem == macro:custom",
+          "group": "1_manage@1"
+        },
+        {
+          "command": "unidit.bindShelfItem",
+          "when": "view == unidit.pinnedShelf && viewItem =~ /^shelf:(pinned|current)$/",
+          "group": "inline@1"
+        },
+        {
+          "command": "unidit.useShelfItemInUnimap",
+          "when": "view == unidit.pinnedShelf && viewItem =~ /^shelf:(pinned|current)$/",
+          "group": "inline@2"
+        },
+        {
+          "command": "unidit.pinShelfItem",
+          "when": "view == unidit.pinnedShelf && viewItem =~ /^shelf:(pinned|current)$/",
+          "group": "inline@3"
+        },
+        {
+          "command": "unidit.removeShelfItem",
+          "when": "view == unidit.pinnedShelf && viewItem =~ /^shelf:(pinned|current)$/",
+          "group": "inline@4"
+        },
+        {
+          "command": "unidit.syncBinding",
+          "when": "view == unidit.bindings && viewItem =~ /^binding:(one-way|two-way-lens)$/",
+          "group": "inline@1"
+        },
+        {
+          "command": "unidit.pushBackBinding",
+          "when": "view == unidit.bindings && viewItem == binding:two-way-lens",
+          "group": "inline@2"
+        },
+        {
+          "command": "unidit.diffBinding",
+          "when": "view == unidit.bindings && viewItem =~ /^binding:/",
+          "group": "inline@3"
+        },
+        {
+          "command": "unidit.pinBinding",
+          "when": "view == unidit.bindings && viewItem =~ /^binding:/",
+          "group": "1_manage@1"
+        },
+        {
+          "command": "unidit.detachBinding",
+          "when": "view == unidit.bindings && viewItem =~ /^binding:/",
+          "group": "inline@4"
+        },
+        {
+          "command": "unidit.propagateUnimap",
+          "when": "view == unidit.bindings && viewItem == unimapCluster",
+          "group": "inline@1"
+        },
+        {
+          "command": "unidit.clusters.exportUdc",
+          "when": "view == unidit.bindings && viewItem == unimapCluster",
+          "group": "inline@2"
+        },
+        {
+          "command": "unidit.clusters.exportUdc",
+          "when": "view == unidit.bindings && viewItem == unimapCluster",
+          "group": "1_export@1"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "UniDit",
+      "properties": {
+        "unidit.enableTurboCompletion": {
+          "type": "boolean",
+          "default": true,
+          "description": "启用基于 unidataset 协议的 Vault 知识实体极速补全。"
+        },
+        "unidit.enableGhostText": {
+          "type": "boolean",
+          "default": true,
+          "description": "启用行内灰色幽灵文本（Ghost Text）与宏预判展开。"
+        },
+        "unidit.vaultPath": {
+          "type": "string",
+          "default": "",
+          "description": "Vault 根目录路径。留空则自动检测工作区 .unimap 或 ~/.unimap。"
+        },
+        "unidit.macros": {
+          "type": "object",
+          "default": {},
+          "description": "用户自定义高频宏模板，触发格式如 ;;prefix。"
+        },
+        "unidit.serverUrl": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "UniEngine Server 地址。留空回落 `unimap.serverUrl`（默认 `http://127.0.0.1:47290`）。"
+        }
+      }
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.6.3",
+    "@uni/gateway-client": "workspace:*"
+  }
+}

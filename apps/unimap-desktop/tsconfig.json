@@ -1,0 +1,61 @@
+{
+    "compilerOptions": {
+        "target": "ES2020",
+        "useDefineForClassFields": true,
+        "module": "ESNext",
+        "lib": [
+            "ES2020",
+            "DOM",
+            "DOM.Iterable"
+        ],
+        "skipLibCheck": true,
+        "moduleResolution": "bundler",
+        "allowImportingTsExtensions": true,
+        "allowJs": true,
+        "isolatedModules": true,
+        "moduleDetection": "force",
+        "noEmit": true,
+        "jsx": "preserve",
+        "strict": true,
+        "noUnusedLocals": true,
+        "noUnusedParameters": true,
+        "noFallthroughCasesInSwitch": true,
+        "baseUrl": ".",
+        "types": [
+            "node"
+        ],
+        "paths": {
+            "@/*": [
+                "../../src/*"
+            ],
+            "@uni/unidataset/shelf": [
+                "../../packages/unidataset/src/shelf/index.ts"
+            ],
+            "@uni/unidataset/pointer": [
+                "../../packages/unidataset/src/pointer/index.ts"
+            ],
+            "@uni/unimap-engine": [
+                "../../packages/unimap-engine/src/index.ts"
+            ],
+            "@uni/unimap-engine/sdk": [
+                "../../packages/unimap-engine/src/sdk/index.ts"
+            ],
+            "@uni/unimap-engine/*": [
+                "../../packages/unimap-engine/src/*"
+            ]
+        }
+    },
+    "include": [
+        "desktop/**/*.ts",
+        "desktop/**/*.tsx",
+        "desktop/**/*.vue",
+        "../../src/**/*.ts",
+        "../../src/**/*.tsx",
+        "../../src/**/*.vue",
+        "vite.config.ts"
+    ],
+    "exclude": [
+        "node_modules",
+        "dist"
+    ]
+}

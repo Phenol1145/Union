@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="100%" height="100%">
+  <style>
+    path, rect, circle, polygon { fill: currentColor; }
+    :root { color: #0F172A; }
+    @media (prefers-color-scheme: dark) {
+      :root { color: #F8FAFC; }
+    }
+  </style>
+  <!-- Keycap 1 (High Left) -->
+  <rect x="18" y="20" width="38" height="34" rx="8" />
+  <!-- Keycap 2 (Lower Right) -->
+  <rect x="72" y="52" width="38" height="34" rx="8" />
+  <!-- Dynamic 45° Transition Bridge -->
+  <path d="M 44 48 L 64 96 L 84 80 L 84 66 L 64 82 L 44 38 Z" />
+</svg>

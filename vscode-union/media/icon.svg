@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="100%" height="100%">
+  <!-- Union (Mother U) Official Extension Pack Icon -->
+  <!-- Premium Dark Obsidian Squircle Canvas -->
+  <rect width="128" height="128" rx="28" fill="#0A0E17"/>
+  <rect x="1" y="1" width="126" height="126" rx="27" fill="none" stroke="#1E293B" stroke-width="1.5"/>
+  <!-- Mother U Foundation: Pure White Left Stem & Base Bowl -->
+  <path d="M22 16 H48 V70 C48 78.8 55.2 86 64 86 C72.8 86 80 78.8 80 70 V16 H106 V70 C106 93.2 87.2 112 64 112 C40.8 112 22 93.2 22 70 Z" fill="#F8FAFC"/>
+  <!-- Mother U Energy Accent: Holographic Aurora Cyan Right Stem & Gradient Arc -->
+  <path d="M80 16 H106 V70 C106 82 99.5 92.5 90 98 L80 88 V70 C80 78.8 80 16 80 16 Z" fill="#00E5FF"/>
+  <!-- Inner Dynamic Ray -->
+  <path d="M80 16 H93 V68 C93 74 90 79 85 83 L80 78 Z" fill="#38BDF8"/>
+</svg>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="100%" height="100%">
+  <style>
+    path, rect, circle, polygon { fill: currentColor; }
+    :root { color: #0F172A; }
+    @media (prefers-color-scheme: dark) {
+      :root { color: #F8FAFC; }
+    }
+  </style>
+  <path fill-rule="evenodd" d="M 36 18 C 24 18 18 24 18 36 L 18 64 C 18 92 38 110 64 110 C 90 110 110 92 110 64 L 110 36 C 110 24 104 18 92 18 L 78 18 C 75 18 73 20 73 23 L 73 60 C 73 65 69 69 64 69 C 59 69 55 65 55 60 L 55 23 C 55 20 53 18 50 18 Z" />
+</svg>

@@ -1,0 +1,1032 @@
+{
+  "name": "unimap",
+  "displayName": "UniMap",
+  "description": "UniMap 思维导图薄客户端——导图文件全部经 UniEngine Gateway 远端存取（unimap.serverUrl 支持跨机）",
+  "version": "0.6.8",
+  "publisher": "union",
+  "icon": "media/unimap-128.png",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "unimap",
+        "aliases": [
+          "UniMap",
+          "unimap"
+        ],
+        "extensions": [
+          ".um",
+          ".olook"
+        ],
+        "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "mermaid",
+        "aliases": [
+          "Mermaid"
+        ],
+        "extensions": [
+          ".mmd",
+          ".mermaid"
+        ]
+      },
+      {
+        "id": "unimap-types",
+        "aliases": [
+          "UniMap Types",
+          "unimap-types"
+        ],
+        "extensions": [
+          ".umt"
+        ],
+        "mimetypes": [
+          "application/json"
+        ],
+        "configuration": "./unimap-types-language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "unimap",
+        "scopeName": "source.unimap",
+        "path": "./syntaxes/unimap.tmLanguage.json"
+      },
+      {
+        "language": "mermaid",
+        "scopeName": "source.mermaid",
+        "path": "./syntaxes/mermaid.tmLanguage.json"
+      },
+      {
+        "language": "unimap-types",
+        "scopeName": "source.json.unimap-types",
+        "path": "./syntaxes/unimap-types.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "unimap.open",
+        "title": "UniMap: 打开思维导图"
+      },
+      {
+        "command": "unimap.setServerUrl",
+        "title": "UniMap: 配置 UniEngine Server 地址",
+        "icon": "$(cloud)"
+      },
+      {
+        "command": "unimap.switchVault",
+        "title": "UniMap: 切换全局 Vault",
+        "icon": "$(folder-library)"
+      },
+      {
+        "command": "unimap.mountWorkingDir",
+        "title": "UniMap: 挂载工作目录...",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "unimap.initProjectClosure",
+        "title": "UniMap: 为当前文件夹初始化项目闭包 (.union/unimap.usv)",
+        "icon": "$(folder-active)"
+      },
+      {
+        "command": "unimap.pinReadonlyMap",
+        "title": "UniMap: 添加只读引用导图到当前项目闭包",
+        "icon": "$(pin)"
+      },
+      {
+        "command": "unimap.unpinReadonlyMap",
+        "title": "移除只读引用",
+        "icon": "$(close)"
+      },
+      {
+        "command": "unimap.forkReadonlyMapToProject",
+        "title": "分叉复制到本项目",
+        "icon": "$(repo-forked)"
+      },
+      {
+        "command": "unimap.toggleClosureMode",
+        "title": "UniMap: 切换项目闭包 / 全库视图",
+        "icon": "$(layers)"
+      },
+      {
+        "command": "unimap.checkServer",
+        "title": "UniMap: 重连 UniEngine Server",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "unimap.initVault",
+        "title": "UniMap: 连接服务端并检查 Vault",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "unimap.vaultInfo",
+        "title": "UniMap: 查看服务端 Vault 概况"
+      },
+      {
+        "command": "unimap.syncPointers",
+        "title": "UniMap: 同步当前 Vault 到 Pointer Kernel",
+        "icon": "$(repo-sync)"
+      },
+      {
+        "command": "unimap.inspectPointer",
+        "title": "UniMap: 检视 Pointer 结构与跨模态复用 (Decompose / WhereUsed)",
+        "icon": "$(references)"
+      },
+      {
+        "command": "unimap.openAsText",
+        "title": "以纯文本打开",
+        "icon": "$(file-code)"
+      },
+      {
+        "command": "unimap.openAsMermaidPreview",
+        "title": "打开 Mermaid 源码双栏预览",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "unimap.openAsPlainText",
+        "title": "以原生纯文本打开",
+        "icon": "$(file-code)"
+      },
+      {
+        "command": "unimap.openAsMap",
+        "title": "进入导图模式",
+        "icon": "$(graph)"
+      },
+      {
+        "command": "unimap.newMap",
+        "title": "UniMap: 新建思维导图 (.um)...",
+        "icon": "$(new-file)"
+      },
+      {
+        "command": "unimap.newDiagram",
+        "title": "新建 Mermaid (.mmd)...",
+        "icon": "$(type-hierarchy-sub)"
+      },
+      {
+        "command": "unimap.refreshMaps",
+        "title": "UniMap: 刷新导图列表",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "unimap.splitNodeToFolder",
+        "title": "UniMap: 以选中节点拆分为文件夹与子导图",
+        "icon": "$(split-horizontal)"
+      },
+      {
+        "command": "unimap.convertMapToFolder",
+        "title": "UniMap: 将导图拆分为文件夹与子导图",
+        "icon": "$(folder-library)"
+      },
+      {
+        "command": "unimap.convertFolderToMap",
+        "title": "UniMap: 从文件夹生成结构导图",
+        "icon": "$(type-hierarchy-sub)"
+      },
+      {
+        "command": "unimap.deleteMap",
+        "title": "删除导图",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "unimap.openPanelView",
+        "title": "UniMap: 打开面板",
+        "icon": "$(preview)"
+      },
+      {
+        "command": "unimap.openExternalPanel",
+        "title": "UniMap: 打开外部操作面板",
+        "icon": "$(layout-sidebar-right)"
+      },
+      {
+        "command": "unimap.renameMap",
+        "title": "重命名导图",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "unimap.duplicateMap",
+        "title": "克隆导图副本",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "unimap.newFolder",
+        "title": "UniMap: 新建文件夹",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "unimap.newMapInFolder",
+        "title": "在此新建思维导图 (.um)...",
+        "icon": "$(new-file)"
+      },
+      {
+        "command": "unimap.renameFolder",
+        "title": "重命名文件夹",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "unimap.deleteFolder",
+        "title": "删除文件夹",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "unimap.selectForMove",
+        "title": "标记为移动源（剪切）",
+        "icon": "$(scissors)"
+      },
+      {
+        "command": "unimap.moveToTargetFolder",
+        "title": "移动到此处（粘贴）",
+        "icon": "$(clippy)"
+      },
+      {
+        "command": "unimap.cancelMove",
+        "title": "UniMap: 取消移动标记",
+        "icon": "$(close)"
+      },
+      {
+        "command": "unimap.quickOpenMap",
+        "title": "UniMap: 快速打开导图...",
+        "icon": "$(search)"
+      },
+      {
+        "command": "unimap.findMap",
+        "title": "UniMap: 快速打开导图 / Mermaid 文件",
+        "icon": "$(search)"
+      },
+      {
+        "command": "unimap.exportPng",
+        "title": "UniMap: 导出为 PNG 图片",
+        "icon": "$(file-media)"
+      },
+      {
+        "command": "unimap.exportSvg",
+        "title": "UniMap: 导出为 SVG 矢量图",
+        "icon": "$(file-code)"
+      },
+      {
+        "command": "unimap.exportMarkdown",
+        "title": "UniMap: 导出为 Markdown",
+        "icon": "$(markdown)"
+      },
+      {
+        "command": "unimap.exportJson",
+        "title": "UniMap: 导出为 JSON",
+        "icon": "$(json)"
+      },
+      {
+        "command": "unimap.exportXmind",
+        "title": "UniMap: 导出为 XMind",
+        "icon": "$(file-zip)"
+      },
+      {
+        "command": "unimap.bakeProduct",
+        "title": "UniMap: Bake to Product (productRoot)",
+        "icon": "$(export)"
+      },
+      {
+        "command": "unimap.importMap",
+        "title": "UniMap: 导入导图文件",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "unimap.shelf.pasteChild",
+        "title": "UniMap 缓存栏: 绑定为子节点",
+        "icon": "$(arrow-down)"
+      },
+      {
+        "command": "unimap.shelf.pasteSibling",
+        "title": "UniMap 缓存栏: 绑定为同级节点",
+        "icon": "$(arrow-right)"
+      },
+      {
+        "command": "unimap.shelf.replace",
+        "title": "UniMap 缓存栏: 替换选中节点",
+        "icon": "$(replace)"
+      },
+      {
+        "command": "unimap.shelf.releaseSlot",
+        "title": "UniMap 缓存栏: 释放当前槽位",
+        "icon": "$(close)"
+      },
+      {
+        "command": "unimap.shelf.clearAll",
+        "title": "UniMap 缓存栏: 清空全部槽位",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "unimap.shelf.prevSlot",
+        "title": "UniMap 缓存栏: 切换上一槽位",
+        "icon": "$(chevron-left)"
+      },
+      {
+        "command": "unimap.shelf.nextSlot",
+        "title": "UniMap 缓存栏: 切换下一槽位",
+        "icon": "$(chevron-right)"
+      },
+      {
+        "command": "unimap.stageToActiveShelf",
+        "title": "UniMap: 暂存到当前缓存槽位",
+        "icon": "$(pin)"
+      },
+      {
+        "command": "unimap.openBottomShelf",
+        "title": "UniMap: 打开底部缓存栏与按键控制台",
+        "icon": "$(layout-panel)"
+      },
+      {
+        "command": "unimap.saveAndReload",
+        "title": "UniMap: 保存当前导图并重载扩展环境",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "unimap.undo",
+        "title": "UniMap: 撤销"
+      },
+      {
+        "command": "unimap.redo",
+        "title": "UniMap: 重做"
+      },
+      {
+        "command": "unimap.addChildNode",
+        "title": "UniMap: 添加子节点"
+      },
+      {
+        "command": "unimap.addSiblingNode",
+        "title": "UniMap: 添加同级节点"
+      },
+      {
+        "command": "unimap.assignNodeType",
+        "title": "UniMap: 赋予节点类型…",
+        "icon": "$(symbol-class)"
+      },
+      {
+        "command": "unimap.untypeNode",
+        "title": "UniMap: 节点去类型化",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "unimap.toggleEmptyEdgeTypes",
+        "title": "UniMap: 切换隐藏/显示无连接的类型化边节点",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "unimap.editNodeTypes",
+        "title": "UniMap: 编辑节点类型",
+        "icon": "$(symbol-structure)"
+      },
+      {
+        "command": "unimap.openNodeTypesConfig",
+        "title": "UniMap: 打开节点类型配置 (.umt)",
+        "icon": "$(symbol-structure)"
+      },
+      {
+        "command": "unimap.projectFromUnidit",
+        "title": "UniMap: 从 UniDit 标准型投影到 .umt",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "unimap.extractToUnidit",
+        "title": "UniMap: 从 .umt 提取为 UniDit 标准型 (.ud)",
+        "icon": "$(export)"
+      },
+      {
+        "command": "unimap.deleteNode",
+        "title": "UniMap: 删除节点"
+      },
+      {
+        "command": "unimap.editNode",
+        "title": "UniMap: 编辑节点"
+      },
+      {
+        "command": "unimap.navLeft",
+        "title": "UniMap: 导航到父节点"
+      },
+      {
+        "command": "unimap.navRight",
+        "title": "UniMap: 导航到子节点"
+      },
+      {
+        "command": "unimap.navUp",
+        "title": "UniMap: 导航到上一同级"
+      },
+      {
+        "command": "unimap.navDown",
+        "title": "UniMap: 导航到下一同级"
+      },
+      {
+        "command": "unimap.zoomIn",
+        "title": "UniMap: 放大画布"
+      },
+      {
+        "command": "unimap.zoomOut",
+        "title": "UniMap: 缩小画布"
+      },
+      {
+        "command": "unimap.zoomReset",
+        "title": "UniMap: 重置缩放"
+      }
+    ],
+    "submenus": [
+      {
+        "id": "unimap.exportSubmenu",
+        "label": "导出导图...",
+        "icon": "$(export)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "unimap",
+          "title": "UniMap",
+          "icon": "media/unimap.svg"
+        }
+      ],
+      "panel": [
+        {
+          "id": "unimap-panel",
+          "title": "UniMap 缓存与按键控制台",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "unimap": [
+        {
+          "id": "unimap.maps",
+          "name": "导图"
+        },
+        {
+          "id": "unimap.toolbar",
+          "name": "工具栏",
+          "type": "webview"
+        }
+      ],
+      "unimap-panel": [
+        {
+          "id": "unimap.bottomShelf",
+          "name": "缓存槽位与按键指引",
+          "type": "webview"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "unimap.switchVault",
+          "when": "view == unimap.maps",
+          "group": "navigation@0"
+        },
+        {
+          "command": "unimap.mountWorkingDir",
+          "when": "view == unimap.maps",
+          "group": "navigation@0.2"
+        },
+        {
+          "command": "unimap.toggleClosureMode",
+          "when": "view == unimap.maps",
+          "group": "navigation@0.3"
+        },
+        {
+          "command": "unimap.findMap",
+          "when": "view == unimap.maps",
+          "group": "navigation@0.5"
+        },
+        {
+          "command": "unimap.cancelMove",
+          "when": "view == unimap.maps && unimap.hasMoveSource",
+          "group": "navigation@0.7"
+        },
+        {
+          "command": "unimap.newMap",
+          "when": "view == unimap.maps",
+          "group": "navigation@1"
+        },
+        {
+          "command": "unimap.newDiagram",
+          "when": "view == unimap.maps",
+          "group": "navigation@1.5"
+        },
+        {
+          "command": "unimap.newFolder",
+          "when": "view == unimap.maps",
+          "group": "navigation@2"
+        },
+        {
+          "command": "unimap.openPanelView",
+          "when": "view == unimap.maps",
+          "group": "navigation@3"
+        },
+        {
+          "command": "unimap.openExternalPanel",
+          "when": "view == unimap.maps",
+          "group": "navigation@3.5"
+        },
+        {
+          "command": "unimap.openBottomShelf",
+          "when": "view == unimap.maps",
+          "group": "navigation@4.5"
+        },
+        {
+          "command": "unimap.refreshMaps",
+          "when": "view == unimap.maps",
+          "group": "navigation@6"
+        },
+        {
+          "command": "unimap.importMap",
+          "when": "view == unimap.maps",
+          "group": "2_io@0"
+        },
+        {
+          "submenu": "unimap.exportSubmenu",
+          "when": "view == unimap.maps",
+          "group": "2_io@1"
+        },
+        {
+          "command": "unimap.checkServer",
+          "when": "view == unimap.maps",
+          "group": "1_server@0"
+        },
+        {
+          "command": "unimap.initVault",
+          "when": "view == unimap.maps",
+          "group": "1_server@1"
+        },
+        {
+          "command": "unimap.vaultInfo",
+          "when": "view == unimap.maps",
+          "group": "1_server@2"
+        },
+        {
+          "command": "unimap.syncPointers",
+          "when": "view == unimap.maps",
+          "group": "1_server@2.5"
+        },
+        {
+          "command": "unimap.inspectPointer",
+          "when": "view == unimap.maps",
+          "group": "1_server@2.6"
+        },
+        {
+          "command": "unimap.setServerUrl",
+          "when": "view == unimap.maps",
+          "group": "1_server@3"
+        },
+        {
+          "command": "unimap.editNodeTypes",
+          "when": "view == unimap.maps",
+          "group": "3_types@-1"
+        },
+        {
+          "command": "unimap.openNodeTypesConfig",
+          "when": "view == unimap.maps",
+          "group": "3_types@0"
+        },
+        {
+          "command": "unimap.projectFromUnidit",
+          "when": "view == unimap.maps",
+          "group": "3_types@1"
+        },
+        {
+          "command": "unimap.extractToUnidit",
+          "when": "view == unimap.maps",
+          "group": "3_types@2"
+        },
+        {
+          "command": "unimap.initProjectClosure",
+          "when": "view == unimap.maps",
+          "group": "4_closure@0"
+        },
+        {
+          "command": "unimap.pinReadonlyMap",
+          "when": "view == unimap.maps",
+          "group": "4_closure@1"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "unimap.selectForMove",
+          "when": "view == unimap.maps && viewItem == unimap.map",
+          "group": "1_modification@0"
+        },
+        {
+          "command": "unimap.moveToTargetFolder",
+          "when": "view == unimap.maps && viewItem == unimap.map && unimap.hasMoveSource",
+          "group": "1_modification@0.5"
+        },
+        {
+          "command": "unimap.renameMap",
+          "when": "view == unimap.maps && viewItem == unimap.map",
+          "group": "1_modification@1"
+        },
+        {
+          "command": "unimap.duplicateMap",
+          "when": "view == unimap.maps && viewItem == unimap.map",
+          "group": "1_modification@2"
+        },
+        {
+          "command": "unimap.convertMapToFolder",
+          "when": "view == unimap.maps && viewItem == unimap.map",
+          "group": "1_modification@2.5"
+        },
+        {
+          "command": "unimap.openAsText",
+          "when": "view == unimap.maps && viewItem == unimap.map",
+          "group": "1_modification@3"
+        },
+        {
+          "command": "unimap.inspectPointer",
+          "when": "view == unimap.maps && viewItem == unimap.map",
+          "group": "1_modification@4"
+        },
+        {
+          "command": "unimap.deleteMap",
+          "when": "view == unimap.maps && viewItem == unimap.map",
+          "group": "2_deletion"
+        },
+        {
+          "command": "unimap.deleteMap",
+          "when": "view == unimap.maps && viewItem == unimap.map",
+          "group": "inline"
+        },
+        {
+          "command": "unimap.selectForMove",
+          "when": "view == unimap.maps && viewItem == unimap.mmd",
+          "group": "1_modification@0"
+        },
+        {
+          "command": "unimap.moveToTargetFolder",
+          "when": "view == unimap.maps && viewItem == unimap.mmd && unimap.hasMoveSource",
+          "group": "1_modification@0.5"
+        },
+        {
+          "command": "unimap.renameMap",
+          "when": "view == unimap.maps && viewItem == unimap.mmd",
+          "group": "1_modification@1"
+        },
+        {
+          "command": "unimap.duplicateMap",
+          "when": "view == unimap.maps && viewItem == unimap.mmd",
+          "group": "1_modification@2"
+        },
+        {
+          "command": "unimap.openAsPlainText",
+          "when": "view == unimap.maps && viewItem == unimap.mmd",
+          "group": "1_modification@3"
+        },
+        {
+          "command": "unimap.inspectPointer",
+          "when": "view == unimap.maps && viewItem == unimap.mmd",
+          "group": "1_modification@4"
+        },
+        {
+          "command": "unimap.deleteMap",
+          "when": "view == unimap.maps && viewItem == unimap.mmd",
+          "group": "2_deletion"
+        },
+        {
+          "command": "unimap.deleteMap",
+          "when": "view == unimap.maps && viewItem == unimap.mmd",
+          "group": "inline"
+        },
+        {
+          "command": "unimap.cancelMove",
+          "when": "view == unimap.maps && viewItem == unimap.map && unimap.hasMoveSource",
+          "group": "3_system@0"
+        },
+        {
+          "command": "unimap.newMapInFolder",
+          "when": "view == unimap.maps && viewItem == unimap.folder",
+          "group": "1_creation@1"
+        },
+        {
+          "command": "unimap.newDiagram",
+          "when": "view == unimap.maps && viewItem == unimap.folder",
+          "group": "1_creation@1.5"
+        },
+        {
+          "command": "unimap.newFolder",
+          "when": "view == unimap.maps && viewItem == unimap.folder",
+          "group": "1_creation@2"
+        },
+        {
+          "command": "unimap.selectForMove",
+          "when": "view == unimap.maps && viewItem == unimap.folder",
+          "group": "2_modification@0"
+        },
+        {
+          "command": "unimap.moveToTargetFolder",
+          "when": "view == unimap.maps && viewItem == unimap.folder && unimap.hasMoveSource",
+          "group": "2_modification@0.5"
+        },
+        {
+          "command": "unimap.renameFolder",
+          "when": "view == unimap.maps && viewItem == unimap.folder",
+          "group": "2_modification@1"
+        },
+        {
+          "command": "unimap.convertFolderToMap",
+          "when": "view == unimap.maps && viewItem == unimap.folder",
+          "group": "2_modification@2"
+        },
+        {
+          "command": "unimap.inspectPointer",
+          "when": "view == unimap.maps && viewItem == unimap.folder",
+          "group": "2_modification@3"
+        },
+        {
+          "command": "unimap.deleteFolder",
+          "when": "view == unimap.maps && viewItem == unimap.folder",
+          "group": "3_deletion"
+        },
+        {
+          "command": "unimap.cancelMove",
+          "when": "view == unimap.maps && viewItem == unimap.folder && unimap.hasMoveSource",
+          "group": "4_system@0"
+        },
+        {
+          "command": "unimap.newMapInFolder",
+          "when": "view == unimap.maps && viewItem == unimap.folder",
+          "group": "inline@1"
+        },
+        {
+          "command": "unimap.newFolder",
+          "when": "view == unimap.maps && viewItem == unimap.folder",
+          "group": "inline@2"
+        },
+        {
+          "command": "unimap.deleteFolder",
+          "when": "view == unimap.maps && viewItem == unimap.folder",
+          "group": "inline@3"
+        },
+        {
+          "command": "unimap.forkReadonlyMapToProject",
+          "when": "view == unimap.maps && viewItem == closureReadonlyRef",
+          "group": "1_closure@0"
+        },
+        {
+          "command": "unimap.unpinReadonlyMap",
+          "when": "view == unimap.maps && viewItem == closureReadonlyRef",
+          "group": "1_closure@1"
+        },
+        {
+          "command": "unimap.forkReadonlyMapToProject",
+          "when": "view == unimap.maps && viewItem == closureReadonlyRef",
+          "group": "inline@1"
+        },
+        {
+          "command": "unimap.unpinReadonlyMap",
+          "when": "view == unimap.maps && viewItem == closureReadonlyRef",
+          "group": "inline@2"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "unimap.openAsMap",
+          "when": "editorTextFocus && !inCustomEditor && (resourceLangId == 'unimap' || resourceExtname == '.um' || resourceExtname == '.olook')",
+          "group": "navigation@0"
+        },
+        {
+          "command": "unimap.openAsMermaidPreview",
+          "when": "editorTextFocus && !inCustomEditor && (resourceLangId == 'mermaid' || resourceExtname == '.mmd' || resourceExtname == '.mermaid')",
+          "group": "navigation@0"
+        }
+      ],
+      "unimap.exportSubmenu": [
+        {
+          "command": "unimap.exportPng"
+        },
+        {
+          "command": "unimap.exportSvg"
+        },
+        {
+          "command": "unimap.exportMarkdown"
+        },
+        {
+          "command": "unimap.exportJson"
+        },
+        {
+          "command": "unimap.exportXmind"
+        },
+        {
+          "command": "unimap.bakeProduct"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "unimap.splitNodeToFolder",
+        "key": "b",
+        "when": "activeCustomEditorId == 'unimap.editor' && unimap.editorActive && !editorTextFocus && !inputFocus && !unimap.textInputActive"
+      },
+      {
+        "command": "unimap.shelf.pasteChild",
+        "key": "p",
+        "when": "activeCustomEditorId == 'unimap.editor' && unimap.editorActive && !editorTextFocus && !inputFocus && !unimap.textInputActive"
+      },
+      {
+        "command": "unimap.shelf.pasteSibling",
+        "key": "shift+p",
+        "when": "activeCustomEditorId == 'unimap.editor' && unimap.editorActive && !editorTextFocus && !inputFocus && !unimap.textInputActive"
+      },
+      {
+        "command": "unimap.shelf.replace",
+        "key": "r",
+        "when": "activeCustomEditorId == 'unimap.editor' && unimap.editorActive && !editorTextFocus && !inputFocus && !unimap.textInputActive"
+      },
+      {
+        "command": "unimap.shelf.releaseSlot",
+        "key": "x",
+        "when": "activeCustomEditorId == 'unimap.editor' && unimap.editorActive && !editorTextFocus && !inputFocus && !unimap.textInputActive"
+      },
+      {
+        "command": "unimap.shelf.clearAll",
+        "key": "shift+x",
+        "when": "activeCustomEditorId == 'unimap.editor' && unimap.editorActive && !editorTextFocus && !inputFocus && !unimap.textInputActive"
+      },
+      {
+        "command": "unimap.shelf.prevSlot",
+        "key": "[",
+        "when": "activeCustomEditorId == 'unimap.editor' && unimap.editorActive && !editorTextFocus && !inputFocus && !unimap.textInputActive"
+      },
+      {
+        "command": "unimap.shelf.nextSlot",
+        "key": "]",
+        "when": "activeCustomEditorId == 'unimap.editor' && unimap.editorActive && !editorTextFocus && !inputFocus && !unimap.textInputActive"
+      },
+      {
+        "command": "unimap.selectForMove",
+        "key": "ctrl+x",
+        "mac": "cmd+x",
+        "when": "focusedView == unimap.maps"
+      },
+      {
+        "command": "unimap.moveToTargetFolder",
+        "key": "ctrl+v",
+        "mac": "cmd+v",
+        "when": "focusedView == unimap.maps && unimap.hasMoveSource"
+      },
+      {
+        "command": "unimap.cancelMove",
+        "key": "escape",
+        "when": "focusedView == unimap.maps && unimap.hasMoveSource"
+      },
+      {
+        "command": "unimap.quickOpenMap",
+        "key": "ctrl+alt+o",
+        "mac": "cmd+alt+o"
+      },
+      {
+        "command": "unimap.openBottomShelf",
+        "key": "ctrl+alt+b",
+        "mac": "cmd+alt+b"
+      }
+    ],
+    "customEditors": [
+      {
+        "viewType": "unimap.editor",
+        "displayName": "UniMap 导图编辑器",
+        "selector": [
+          {
+            "filenamePattern": "*.um"
+          },
+          {
+            "filenamePattern": "*.olook"
+          }
+        ],
+        "priority": "default"
+      },
+      {
+        "viewType": "unimap.mermaidEditor",
+        "displayName": "Mermaid 源码双栏预览",
+        "selector": [
+          {
+            "filenamePattern": "*.mmd"
+          },
+          {
+            "filenamePattern": "*.mermaid"
+          }
+        ],
+        "priority": "default"
+      }
+    ],
+    "configuration": {
+      "title": "UniMap",
+      "properties": {
+        "unimap.serverUrl": {
+          "type": "string",
+          "default": "auto",
+          "markdownDescription": "UniEngine Server 地址（`POST /rpc` + `WS /ws`）。默认 `auto`：自动发现活跃实例（环境变量 `UNI_SERVER_URL` → `~/.union/active-server.json` 健康探活自愈 → `http://127.0.0.1:47290` 兜底），`uni server use` 切换实例后免重连迁移；也可显式填写远端地址（如 `http://192.168.1.20:47290`）跨机访问同一 Vault。服务端启动方式：`uni server start`（或 `packages/uniengine` 下执行 `npm run serve`）。"
+        },
+        "unimap.serverToken": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "UniEngine Server Bearer Token 鉴权令牌（服务端未启用鉴权时留空；留空时自动回退读取环境变量 `UNION_GATEWAY_TOKEN`）。"
+        },
+        "unimap.theme": {
+          "type": "string",
+          "default": "auto",
+          "enum": [
+            "auto",
+            "light",
+            "dark",
+            "fresh"
+          ],
+          "enumDescriptions": [
+            "跟随 VSCode 颜色主题（暗色主题→暗色，亮色主题→亮色）",
+            "固定亮色主题",
+            "固定暗色主题",
+            "固定清新主题"
+          ],
+          "description": "导图界面主题。auto 时跟随 VSCode 的颜色主题自动切换。"
+        },
+        "unimap.defaultLayout": {
+          "type": "string",
+          "default": "mind",
+          "enum": [
+            "mind",
+            "tree",
+            "fishbone",
+            "org"
+          ],
+          "enumDescriptions": [
+            "思维导图（左右辐射）",
+            "树形（单侧展开）",
+            "鱼骨图",
+            "组织架构图"
+          ],
+          "description": "新建导图的默认布局。"
+        },
+        "unimap.connectionStyle": {
+          "type": "string",
+          "default": "curve",
+          "enum": [
+            "curve",
+            "straight",
+            "polyline"
+          ],
+          "enumDescriptions": [
+            "贝塞尔曲线",
+            "直线",
+            "折线"
+          ],
+          "description": "新建导图的默认连线样式。"
+        },
+        "unimap.rainbowBranch": {
+          "type": "boolean",
+          "default": false,
+          "description": "新建导图默认开启彩虹分支（主分支自动着色）。"
+        },
+        "unimap.typed.confirmNodeThreshold": {
+          "type": "number",
+          "default": 20,
+          "minimum": 1,
+          "description": "类型化或去类型化操作影响节点数超过该阈值时弹出确认提示"
+        },
+        "unimap.unikeys.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "启用 UniKeys 自定义按键模式与有界状态机（FSM）引擎。"
+        },
+        "unimap.unikeys.configPath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "自定义 `unikeys.json` 配置文件路径。留空时默认优先使用当前工作区下的 `.unimap/unikeys.json`，若不存在则读取全局 `~/.config/unimap/unikeys.json`。"
+        },
+        "unimap.unikeys.autoReload": {
+          "type": "boolean",
+          "default": true,
+          "description": "配置文件变动时自动热重载生效。"
+        },
+        "unimap.unikeys.defaultMode": {
+          "type": "string",
+          "default": "",
+          "description": "初始激活的默认按键模式 ID（留空时为标准浏览模式）。"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p . --noEmit && rm -rf out && node esbuild.mjs",
+    "test": "vitest run --config vitest.config.ts",
+    "watch": "node esbuild.mjs",
+    "check:webview": "node -e 'if (!require(\"fs\").existsSync(\"media/webview/index.html\")) throw new Error(\"Missing media/webview/index.html! Run pnpm build:vscode first.\")'",
+    "package": "npm run check:webview && npm run compile && npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@uni/gateway-client": "workspace:*",
+    "@uni/unimap-engine": "workspace:*",
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.85.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.6.0"
+  }
+}

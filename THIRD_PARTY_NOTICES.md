@@ -1,0 +1,21 @@
+# 源码来源与许可
+
+本表记录 Union 使用的上游源码、改写部分及构建时生成的第三方资源。完整的依赖版本见 [pnpm-lock.yaml](pnpm-lock.yaml)。各组件保留原有的源码头、版权和许可声明。
+
+| 来源 | 在 Union 中的用途 | 署名与许可 |
+| --- | --- | --- |
+| [OneLook](https://github.com/QingJ01/onelook) · [开发基线](https://github.com/QingJ01/onelook/commit/5d633b1f10ad8b3bee1b6fc35a4e7602fcffa34a) | [Web 应用](src)、[编辑器](src/components/editor)、[导入导出](src/services)、[资源](public)及配套文档沿用并扩展了上游实现。UniMap 的 Webview 使用这一前端。 | QingJ 与 Unimap Contributors · [MIT](LICENSE) |
+| [Pi v1.5.2](https://github.com/earendil-works/pi/tree/v1.5.2/packages) | [Union 集成的运行时](packages/pi-agent)使用 agent 循环、精简的 AI 流处理和 JSON Schema 校验。修改包括包内导入、类型解耦和默认流注入。[实现说明](packages/pi-agent/README.md)列明了各目录与上游的对应关系。 | Mario Zechner · [MIT](packages/pi-agent/LICENSE) |
+| [TypeBox](https://github.com/sinclairzx81/typebox) · [Pi 中的来源](https://github.com/earendil-works/pi/tree/v1.5.2/packages/schema/src) | Pi 校验器中的[格式检查](packages/pi-agent/src/schema/formats)与[类型转换](packages/pi-agent/src/schema/coerce.ts)沿用或改写了 TypeBox 1.3.27 的实现。构建工具参数时另用 npm 依赖 `typebox`。 | Haydn Paterson · [MIT](packages/pi-agent/THIRD_PARTY_NOTICES/typebox-LICENSE) |
+| [KityMinder 布局算法](https://github.com/fex-team/kityminder/tree/dev/src/layout) | [UniMap 布局模块](packages/unimap-engine/src/layout)将树形、文件树、鱼骨、思维导图和天盘布局改写为 TypeScript 纯函数。 | FEX, Baidu · [BSD-3-Clause](THIRD_PARTY_NOTICES/kityminder-LICENSE) |
+| [Mermaid](https://github.com/mermaid-js/mermaid) · [npm 12.3.0](https://www.npmjs.com/package/mermaid/v/12.3.0) | [UniMap 构建脚本](vscode-unimap/esbuild.mjs)从已安装的依赖复制浏览器运行时和许可，供 [Mermaid 编辑器](vscode-unimap/src/mermaidEditor.ts) 离线使用。打包文件含上游依赖声明。 | Knut Sveidqvist · [MIT](THIRD_PARTY_NOTICES/mermaid-LICENSE) |
+
+## 扩展的原有署名
+
+| 模块 | 许可文件 |
+| --- | --- |
+| Union 扩展包 | [Uni- Family Authors](vscode-union/LICENSE) |
+| UniDit | [Unidit Contributors](vscode-unidit/LICENSE) |
+| UniOffice | [Uni- Ecosystem](vscode-unidoc/LICENSE) |
+| UniMCP | [Kilo](vscode-unimcp/LICENSE) |
+| UniPapers | [Zotero Studio](vscode-unipapers/LICENSE) |

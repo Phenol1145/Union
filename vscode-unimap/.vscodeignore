@@ -1,0 +1,11 @@
+src/**
+test/**
+vitest.config.ts
+out/**
+!out/extension.js
+node_modules/**
+.vscode/**
+esbuild.mjs
+tsconfig.json
+.gitignore
+*.vsix

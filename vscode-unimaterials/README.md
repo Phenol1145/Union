@@ -1,0 +1,32 @@
+# UniStorage (VSCode Thin Client · `union.unistorage@0.2.0`)
+
+UniStorage 是 Union 生态的三域统一存储管理器（Triple-Directory Storage Hub）VSCode 薄客户端扩展，由原 UniMaterials 升级而来并保持向后兼容。
+
+## 架构定位
+
+- **零本地业务存储**：统筹管理全部三个绑定存储域，所有元数据、标签 DAG、工作区文件树、产物烘焙与血缘溯源均通过 `@uni/gateway-client` 调用 UniEngine `materials.*`、`vault.*`、`product.*` 与 `pointer.*` RPC。
+- **三目录绑定（Triple-Directory Binding）**：
+  - **Materials (`materialsRoot`)**：外部摄取与原始素材存放区（`materials://file/<relPath>`）
+  - **Workspace (`workspaceRoot`)**：受控创作与过渡态工作区（`vault://<relPath>`）
+  - **Product (`productRoot`)**：导出参考文献、Bake 静态产物与交付物输出区
+- **三域侧边栏导航 (`unistorage.nav`)**：
+  1. `Materials (原料域)`：Quick Filters（全部原料 / Inbox / 已整理 / 学术论文 / 图像与字体 / 网页快照 / 音视频）、Collections、Smart Collections、Tags DAG
+  2. `Workspace (工作区)`：基于 `vault.listEntries` 懒加载目录与文件树，支持新建文件夹、打开编辑（`.um` 优先 `unimap.open`）、Bake 至 Product、Reveal in OS
+  3. `Product (产物区)`：基于 `product.list` 懒加载产物树，支持工作台实时预览、Reveal in OS、提升回 Materials
+- **三域统一工作台（3-Space Unified Workbench）**：
+  - 顶部三域切换器（`Materials` | `Workspace` | `Product`）+ 三目录路径与计数条 + Server 状态徽标
+  - **Materials**：保留完整三栏复合原料工作台（分面检索、Grid/Masonry/List/Citation Table 四视图、元数据/标签/合集/附件/批注检查器、UniPapers 批注、BibTeX/RIS 导出）
+  - **Workspace**：面包屑导航、扩展名过滤、新建目录、重命名、删除、Pointer 血缘溯源（`pointer.resolvePointer` / `whereUsed`）与 Bake 固化至 Product（`markdown | html | json | mermaid`）
+  - **Product**：面包屑导航、产物分类过滤（`.apkg` / `.annotations` / `Design/SVG` / `Manager Reports` / `.xlsx` / `.ipynb` / `BibTeX/RIS`）、实时预览面板（转义文本 / JSON / 安全 SVG 预览）与一键提升回 Materials
+
+## 兼容说明
+
+- 完整保留所有 `unimaterials.*` 命令别名及 `unimaterials.serverUrl` 配置项（优先级：`unistorage.serverUrl` -> `unimaterials.serverUrl` -> `unimap.serverUrl` -> `'auto'`），确保 `UniPapers`、`UniData` 及既有快捷键无需改动即可继续工作。
+
+## 开发与验证
+
+```bash
+cd vscode-unimaterials
+npm test
+npm run package
+```

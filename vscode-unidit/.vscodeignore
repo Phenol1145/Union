@@ -1,0 +1,12 @@
+.vscode/**
+.vscode-test/**
+src/**
+tests/**
+node_modules/**
+tsconfig.json
+esbuild.mjs
+out/**
+!out/src/extension.js
+**/*.map
+*.vsix
+.DS_Store

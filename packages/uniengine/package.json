@@ -1,0 +1,181 @@
+{
+  "name": "@uni/uniengine",
+  "version": "0.1.0",
+  "description": "Union 统一生产力与智能体操作系统核心引擎（收敛导图内核、公共真理层、PTC执行与自主专家集群）",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./map": {
+      "types": "./dist/map/index.d.ts",
+      "import": "./dist/map/index.js",
+      "default": "./dist/map/index.js"
+    },
+    "./dataset": {
+      "types": "./dist/dataset/index.d.ts",
+      "import": "./dist/dataset/index.js",
+      "default": "./dist/dataset/index.js"
+    },
+    "./agents": {
+      "types": "./dist/agents/index.d.ts",
+      "import": "./dist/agents/index.js",
+      "default": "./dist/agents/index.js"
+    },
+    "./ptc": {
+      "types": "./dist/ptc/index.d.ts",
+      "import": "./dist/ptc/index.js",
+      "default": "./dist/ptc/index.js"
+    },
+    "./fsm": {
+      "types": "./dist/fsm/index.d.ts",
+      "import": "./dist/fsm/index.js",
+      "default": "./dist/fsm/index.js"
+    },
+    "./vault": {
+      "types": "./dist/vault/index.d.ts",
+      "import": "./dist/vault/index.js",
+      "default": "./dist/vault/index.js"
+    },
+    "./cards": {
+      "types": "./dist/cards/index.d.ts",
+      "import": "./dist/cards/index.js",
+      "default": "./dist/cards/index.js"
+    },
+    "./db": {
+      "types": "./dist/db/index.d.ts",
+      "import": "./dist/db/index.js",
+      "default": "./dist/db/index.js"
+    },
+    "./gateway": {
+      "types": "./dist/gateway/index.d.ts",
+      "import": "./dist/gateway/index.js",
+      "default": "./dist/gateway/index.js"
+    },
+    "./gateway/server": {
+      "types": "./dist/gateway/server.d.ts",
+      "import": "./dist/gateway/server.js",
+      "default": "./dist/gateway/server.js"
+    },
+    "./gateway/extend": {
+      "types": "./dist/gateway/extend.d.ts",
+      "import": "./dist/gateway/extend.js",
+      "default": "./dist/gateway/extend.js"
+    },
+    "./pointer": {
+      "types": "./dist/pointer/index.d.ts",
+      "import": "./dist/pointer/index.js",
+      "default": "./dist/pointer/index.js"
+    },
+    "./cache": {
+      "types": "./dist/cache/index.d.ts",
+      "import": "./dist/cache/index.js",
+      "default": "./dist/cache/index.js"
+    },
+    "./server": {
+      "types": "./dist/server/index.d.ts",
+      "import": "./dist/server/index.js",
+      "default": "./dist/server/index.js"
+    },
+    "./kernels": {
+      "types": "./dist/kernels/index.d.ts",
+      "import": "./dist/kernels/index.js",
+      "default": "./dist/kernels/index.js"
+    },
+    "./kernels/pointer": {
+      "types": "./dist/kernels/pointer/index.d.ts",
+      "import": "./dist/kernels/pointer/index.js",
+      "default": "./dist/kernels/pointer/index.js"
+    },
+    "./quote": {
+      "types": "./dist/quote/index.d.ts",
+      "import": "./dist/quote/index.js",
+      "default": "./dist/quote/index.js"
+    },
+    "./office": {
+      "types": "./dist/office/index.d.ts",
+      "import": "./dist/office/index.js",
+      "default": "./dist/office/index.js"
+    },
+    "./product": {
+      "types": "./dist/product/index.d.ts",
+      "import": "./dist/product/index.js",
+      "default": "./dist/product/index.js"
+    },
+    "./unidit": {
+      "types": "./dist/unidit/index.d.ts",
+      "import": "./dist/unidit/index.js",
+      "default": "./dist/unidit/index.js"
+    },
+    "./materials": {
+      "types": "./dist/materials/index.d.ts",
+      "import": "./dist/materials/index.js",
+      "default": "./dist/materials/index.js"
+    },
+    "./lab": {
+      "types": "./dist/lab/index.d.ts",
+      "import": "./dist/lab/index.js",
+      "default": "./dist/lab/index.js"
+    },
+    "./design": {
+      "types": "./dist/design/index.d.ts",
+      "import": "./dist/design/index.js",
+      "default": "./dist/design/index.js"
+    },
+    "./manager": {
+      "types": "./dist/manager/index.d.ts",
+      "import": "./dist/manager/index.js",
+      "default": "./dist/manager/index.js"
+    },
+    "./storage": {
+      "types": "./dist/storage/index.d.ts",
+      "import": "./dist/storage/index.js",
+      "default": "./dist/storage/index.js"
+    },
+    "./search": {
+      "types": "./dist/search/index.d.ts",
+      "import": "./dist/search/index.js",
+      "default": "./dist/search/index.js"
+    },
+    "./time": {
+      "types": "./dist/time/index.d.ts",
+      "import": "./dist/time/index.js",
+      "default": "./dist/time/index.js"
+    },
+    "./chem": {
+      "types": "./dist/chem/index.d.ts",
+      "import": "./dist/chem/index.js",
+      "default": "./dist/chem/index.js"
+    }
+  },
+  "bin": {
+    "uniengine-server": "./bin/uniengine-server.js"
+  },
+  "files": [
+    "dist",
+    "bin"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"const fs=require('node:fs');fs.mkdirSync('dist/cards',{recursive:true});fs.copyFileSync('src/cards/ankiWorker.py','dist/cards/ankiWorker.py');fs.mkdirSync('dist/ptc',{recursive:true});fs.copyFileSync('src/ptc/ipythonWorker.py','dist/ptc/ipythonWorker.py')\"",
+    "test": "node --test 'test/**/*.test.ts'",
+    "serve": "npm run build && node bin/uniengine-server.mjs"
+  },
+  "bin": {
+    "uniengine-server": "bin/uniengine-server.mjs"
+  },
+  "dependencies": {
+    "@uni/pi-agent": "workspace:*",
+    "@uni/unicards": "workspace:*",
+    "@uni/unimap-engine": "workspace:*",
+    "@uni/unidataset": "workspace:*",
+    "@uni/uniagents": "workspace:*",
+    "typescript": "^5.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0"
+  }
+}

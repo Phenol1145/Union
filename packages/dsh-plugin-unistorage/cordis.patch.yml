@@ -1,0 +1,3 @@
+- insert:
+    - id: tool-unistorage
+      name: '@union/dsh-plugin-unistorage'

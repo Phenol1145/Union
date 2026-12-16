@@ -1,0 +1,501 @@
+{
+  "name": "unianki",
+  "displayName": "UniAnki",
+  "description": "UniAnki 间隔重复记忆卡薄客户端（Lecture-First M:N 共享 + 自定义模板工坊 + FSRS-5）——全部经 UniEngine Gateway 远端存取（unianki.serverUrl 支持跨机）",
+  "version": "0.5.2",
+  "publisher": "union",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Phenol1145/Union.git",
+    "directory": "vscode-unicards"
+  },
+  "icon": "media/unicards-128.png",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Education"
+  ],
+  "keywords": [
+    "unianki",
+    "unicards",
+    "spaced repetition",
+    "fsrs",
+    "anki",
+    "apkg",
+    "flashcards",
+    "uniengine"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "unianki-template",
+        "aliases": [
+          "UniAnki Template (.uat)",
+          "unianki-template"
+        ],
+        "extensions": [
+          ".uat"
+        ],
+        "mimetypes": [
+          "application/json"
+        ]
+      },
+      {
+        "id": "unianki-preset",
+        "aliases": [
+          "UniAnki Preset (.uap)",
+          "unianki-preset"
+        ],
+        "extensions": [
+          ".uap"
+        ],
+        "mimetypes": [
+          "application/json"
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "command": "unianki.reviewDeck",
+        "title": "UniAnki: 开始复习 Lecture",
+        "icon": "$(play)"
+      },
+      {
+        "command": "unianki.createDeck",
+        "title": "UniAnki: 新建 Lecture",
+        "icon": "$(add)"
+      },
+      {
+        "command": "unianki.createSubDeck",
+        "title": "UniAnki: 新建子 Lecture",
+        "icon": "$(add)"
+      },
+      {
+        "command": "unianki.deleteDeck",
+        "title": "UniAnki: 删除 Lecture",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "unianki.createLecture",
+        "title": "UniAnki: 新建 Lecture",
+        "icon": "$(add)"
+      },
+      {
+        "command": "unianki.deleteLecture",
+        "title": "UniAnki: 删除 Lecture",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "unianki.manageTemplates",
+        "title": "UniAnki: 管理卡片模板",
+        "icon": "$(symbol-structure)"
+      },
+      {
+        "command": "unianki.newNote",
+        "title": "UniAnki: 新建记忆卡 / 笔记",
+        "icon": "$(note)"
+      },
+      {
+        "command": "unianki.openBrowser",
+        "title": "UniAnki: 打开卡片浏览器",
+        "icon": "$(search)"
+      },
+      {
+        "command": "unianki.openEditMode",
+        "title": "UniAnki: 打开编辑模式",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "unianki.openStats",
+        "title": "UniAnki: 查看学习统计",
+        "icon": "$(graph)"
+      },
+      {
+        "command": "unianki.inspectCardLineage",
+        "title": "UniAnki: 查看卡片跨模态血缘溯源 (Pointer Lineage)",
+        "icon": "$(references)"
+      },
+      {
+        "command": "unianki.seedDemo",
+        "title": "UniAnki: 导入演示牌组",
+        "icon": "$(gift)"
+      },
+      {
+        "command": "unianki.importApkg",
+        "title": "UniAnki: 导入 .apkg 牌组包",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "unianki.exportApkg",
+        "title": "UniAnki: 导出 .apkg 至交付产物区",
+        "icon": "$(export)"
+      },
+      {
+        "command": "unianki.backendInfo",
+        "title": "UniAnki: 查看 Anki 原生引擎状态",
+        "icon": "$(info)"
+      },
+      {
+        "command": "unianki.refresh",
+        "title": "UniAnki: 刷新 Lecture 列表",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "unianki.checkServer",
+        "title": "UniAnki: 重连 UniEngine Server",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "unianki.setServerUrl",
+        "title": "UniAnki: 配置 UniEngine Server 地址",
+        "icon": "$(cloud)"
+      },
+      {
+        "command": "unianki.focusCardStrip",
+        "title": "UniAnki: 聚焦底部卡片缩略条",
+        "icon": "$(list-flat)"
+      },
+      {
+        "command": "unianki.prevCard",
+        "title": "UniAnki: 上一张卡片",
+        "icon": "$(chevron-left)"
+      },
+      {
+        "command": "unianki.nextCard",
+        "title": "UniAnki: 下一张卡片",
+        "icon": "$(chevron-right)"
+      },
+      {
+        "command": "unianki.openTemplateStudio",
+        "title": "UniAnki: 打开模板与预设编辑器",
+        "icon": "$(symbol-structure)"
+      },
+      {
+        "command": "unianki.templates.create",
+        "title": "新建模板 (.uat)",
+        "icon": "$(new-file)"
+      },
+      {
+        "command": "unianki.presets.create",
+        "title": "新建预设 (.uap)",
+        "icon": "$(sliders)"
+      },
+      {
+        "command": "unianki.templates.importFromUnidit",
+        "title": "从 UniDit 标准型投影 (.ud -> .uat)",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "unianki.templates.refresh",
+        "title": "刷新模板与预设",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "unianki.templates.openEditor",
+        "title": "打开编辑页",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "unianki.templates.extractToUnidit",
+        "title": "提取为 UniDit 标准型 (.ud)",
+        "icon": "$(export)"
+      },
+      {
+        "command": "unianki.templates.openSource",
+        "title": "打开源文件",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "unianki.templates.deleteItem",
+        "title": "删除",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "unianki.selectWorkingDir",
+        "title": "UniAnki: 挂载 / 切换工作目录...",
+        "icon": "$(folder-opened)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "unianki.prevCard",
+        "key": "alt+[",
+        "when": "unianki.editorActive"
+      },
+      {
+        "command": "unianki.nextCard",
+        "key": "alt+]",
+        "when": "unianki.editorActive"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "unianki-sidebar",
+          "title": "UniAnki",
+          "icon": "media/unicards.svg"
+        }
+      ],
+      "panel": [
+        {
+          "id": "unianki-panel",
+          "title": "UniAnki 卡片条",
+          "icon": "media/unicards.svg"
+        }
+      ]
+    },
+    "views": {
+      "unianki-sidebar": [
+        {
+          "id": "unianki.decks",
+          "name": "UniAnki Lectures 与队列"
+        },
+        {
+          "id": "unianki.templates",
+          "name": "模板与预设"
+        }
+      ],
+      "unianki-panel": [
+        {
+          "id": "unianki.bottomCards",
+          "name": "卡片缩略导航",
+          "type": "webview"
+        }
+      ]
+    },
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "unianki.deleteDeck",
+          "when": "false"
+        },
+        {
+          "command": "unianki.reviewDeck",
+          "when": "false"
+        },
+        {
+          "command": "unianki.createSubDeck",
+          "when": "false"
+        },
+        {
+          "command": "unianki.createDeck",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "unianki.reviewDeck",
+          "when": "view == unianki.decks",
+          "group": "navigation@1"
+        },
+        {
+          "command": "unianki.openEditMode",
+          "when": "view == unianki.decks",
+          "group": "navigation@2"
+        },
+        {
+          "command": "unianki.createDeck",
+          "when": "view == unianki.decks",
+          "group": "navigation@3"
+        },
+        {
+          "command": "unianki.refresh",
+          "when": "view == unianki.decks",
+          "group": "navigation@4"
+        },
+        {
+          "command": "unianki.newNote",
+          "when": "view == unianki.decks",
+          "group": "1_actions@1"
+        },
+        {
+          "command": "unianki.openBrowser",
+          "when": "view == unianki.decks",
+          "group": "1_actions@2"
+        },
+        {
+          "command": "unianki.manageTemplates",
+          "when": "view == unianki.decks",
+          "group": "1_actions@3"
+        },
+        {
+          "command": "unianki.openStats",
+          "when": "view == unianki.decks",
+          "group": "1_actions@4"
+        },
+        {
+          "command": "unianki.inspectCardLineage",
+          "when": "view == unianki.decks",
+          "group": "1_actions@5"
+        },
+        {
+          "command": "unianki.seedDemo",
+          "when": "view == unianki.decks",
+          "group": "2_more@1"
+        },
+        {
+          "command": "unianki.importApkg",
+          "when": "view == unianki.decks",
+          "group": "2_more@2"
+        },
+        {
+          "command": "unianki.exportApkg",
+          "when": "view == unianki.decks",
+          "group": "2_more@3"
+        },
+        {
+          "command": "unianki.checkServer",
+          "when": "view == unianki.decks",
+          "group": "3_server@0"
+        },
+        {
+          "command": "unianki.setServerUrl",
+          "when": "view == unianki.decks",
+          "group": "3_server@1"
+        },
+        {
+          "command": "unianki.backendInfo",
+          "when": "view == unianki.decks",
+          "group": "3_server@2"
+        },
+        {
+          "command": "unianki.selectWorkingDir",
+          "when": "view == unianki.templates",
+          "group": "navigation@0"
+        },
+        {
+          "command": "unianki.templates.create",
+          "when": "view == unianki.templates",
+          "group": "navigation@1"
+        },
+        {
+          "command": "unianki.presets.create",
+          "when": "view == unianki.templates",
+          "group": "navigation@2"
+        },
+        {
+          "command": "unianki.templates.importFromUnidit",
+          "when": "view == unianki.templates",
+          "group": "navigation@3"
+        },
+        {
+          "command": "unianki.templates.refresh",
+          "when": "view == unianki.templates",
+          "group": "navigation@4"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "unianki.reviewDeck",
+          "when": "view == unianki.decks && viewItem == unianki.deck",
+          "group": "inline@1"
+        },
+        {
+          "command": "unianki.openEditMode",
+          "when": "view == unianki.decks && viewItem == unianki.deck",
+          "group": "1_edit@0"
+        },
+        {
+          "command": "unianki.openEditMode",
+          "when": "view == unianki.decks && viewItem == unianki.deckGroup",
+          "group": "1_edit@0"
+        },
+        {
+          "command": "unianki.exportApkg",
+          "when": "view == unianki.decks && viewItem == unianki.deck",
+          "group": "1_edit@1"
+        },
+        {
+          "command": "unianki.createSubDeck",
+          "when": "view == unianki.decks && viewItem == unianki.deck",
+          "group": "1_creation@0"
+        },
+        {
+          "command": "unianki.createSubDeck",
+          "when": "view == unianki.decks && viewItem == unianki.deckGroup",
+          "group": "1_creation@0"
+        },
+        {
+          "command": "unianki.newNote",
+          "when": "view == unianki.decks && viewItem == unianki.deck",
+          "group": "1_creation@1"
+        },
+        {
+          "command": "unianki.deleteDeck",
+          "when": "view == unianki.decks && viewItem == unianki.deck",
+          "group": "2_deletion"
+        },
+        {
+          "command": "unianki.templates.openEditor",
+          "when": "view == unianki.templates && viewItem == unianki.templateItem",
+          "group": "1_edit@1"
+        },
+        {
+          "command": "unianki.templates.extractToUnidit",
+          "when": "view == unianki.templates && viewItem == unianki.templateItem",
+          "group": "1_edit@2"
+        },
+        {
+          "command": "unianki.templates.openSource",
+          "when": "view == unianki.templates && viewItem == unianki.templateItem",
+          "group": "1_edit@3"
+        },
+        {
+          "command": "unianki.templates.deleteItem",
+          "when": "view == unianki.templates && viewItem == unianki.templateItem",
+          "group": "2_deletion@1"
+        },
+        {
+          "command": "unianki.templates.openEditor",
+          "when": "view == unianki.templates && viewItem == unianki.presetItem",
+          "group": "1_edit@1"
+        },
+        {
+          "command": "unianki.templates.openSource",
+          "when": "view == unianki.templates && viewItem == unianki.presetItem",
+          "group": "1_edit@2"
+        },
+        {
+          "command": "unianki.templates.deleteItem",
+          "when": "view == unianki.templates && viewItem == unianki.presetItem",
+          "group": "2_deletion@1"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "UniAnki",
+      "properties": {
+        "unianki.serverUrl": {
+          "type": "string",
+          "default": "auto",
+          "markdownDescription": "UniEngine Server 地址（`POST /rpc` + `WS /ws`）。默认 `auto`（回落顺序：`unianki.serverUrl` → `unicards.serverUrl` → `unimap.serverUrl` → `'auto'` 自动发现活跃实例：环境变量 `UNI_SERVER_URL` → `~/.union/active-server.json` 健康探活自愈 → `http://127.0.0.1:47290` 兜底）。也可显式填写远端地址（如 `http://192.168.1.20:47290`）跨机访问同一记忆卡库。服务端启动方式：`uni server start`。"
+        },
+        "unianki.workingDir": {
+          "type": "string",
+          "default": "",
+          "description": "UniAnki 工作目录（用于存放 .uat/.uap 模板与预设产物）"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p . --noEmit && node esbuild.mjs",
+    "watch": "node esbuild.mjs",
+    "package": "npm run compile && npx --yes @vscode/vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@uni/gateway-client": "workspace:*",
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.85.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  }
+}

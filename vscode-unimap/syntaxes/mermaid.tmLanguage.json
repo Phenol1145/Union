@@ -1,0 +1,77 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Mermaid",
+  "scopeName": "source.mermaid",
+  "fileTypes": [
+    "mmd",
+    "mermaid"
+  ],
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#hex-colors"
+    },
+    {
+      "include": "#arrows"
+    },
+    {
+      "include": "#diagram-keywords"
+    },
+    {
+      "include": "#control-keywords"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#brackets"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "name": "comment.line.percentage.mermaid",
+      "match": "%%[^\\n]*"
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.mermaid",
+          "match": "\"[^\"\\n]*\""
+        },
+        {
+          "name": "string.quoted.single.mermaid",
+          "match": "'[^'\\n]*'"
+        }
+      ]
+    },
+    "hex-colors": {
+      "name": "constant.other.color.rgb-value.mermaid",
+      "match": "#[0-9a-fA-F]{3,8}\\b"
+    },
+    "arrows": {
+      "name": "keyword.operator.arrow.mermaid",
+      "match": "-\\.- >|-->>|-\\.->|-->|---|==>|===|-\\.-|->>|x--|o--|:::|->|-\\."
+    },
+    "diagram-keywords": {
+      "name": "keyword.control.diagram.mermaid",
+      "match": "\\b(?:flowchart|graph|sequenceDiagram|classDiagram|stateDiagram-v2|stateDiagram|erDiagram|journey|gantt|pie|gitGraph|mindmap|unimap|timeline|quadrantChart|xychart-beta|sankey-beta|block-beta|packet-beta|kanban|architecture-beta|[Cc]4[Cc]ontext|requirementDiagram|ishikawa-beta|treemap-beta|radar-beta)\\b"
+    },
+    "control-keywords": {
+      "name": "keyword.other.mermaid",
+      "match": "\\b(?:subgraph|end|title|direction|TB|TD|BT|RL|LR|participant|actor|autonumber|loop|alt|else|opt|par|critical|break|rect|activate|deactivate|section|dateFormat|axis|classDef|class|style|click|callback|linkStyle|service|Person|System|Rel|columns|requirement|element|satisfies|effect)\\b"
+    },
+    "numbers": {
+      "name": "constant.numeric.mermaid",
+      "match": "\\b\\d+(?:\\.\\d+)?\\b"
+    },
+    "brackets": {
+      "name": "punctuation.definition.bracket.mermaid",
+      "match": "\\[\\[|\\]\\]|\\(\\(|\\)\\)|[\\[\\](){}]"
+    }
+  }
+}

@@ -1,0 +1,119 @@
+{
+  "name": "uniskills",
+  "displayName": "UniSkills",
+  "description": "UniSkills VSCode extension for managing SKILL.md skill packages backed by UniStorage Materials Vault and zero-copy external skill mounts",
+  "version": "0.1.0",
+  "publisher": "union",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "uniskills",
+    "union",
+    "unistorage",
+    "skills",
+    "skill-md",
+    "agents"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "uniskills",
+          "title": "UniSkills",
+          "icon": "media/uniskills.svg"
+        }
+      ]
+    },
+    "views": {
+      "uniskills": [
+        {
+          "id": "uniskills.tree",
+          "name": "Skills"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "uniskills.newSkill",
+        "title": "UniSkills: New Skill",
+        "icon": "$(add)"
+      },
+      {
+        "command": "uniskills.openBrowser",
+        "title": "UniSkills: Open Skills Browser",
+        "icon": "$(library)"
+      },
+      {
+        "command": "uniskills.mountExternalSkills",
+        "title": "UniSkills: Mount External Skills Folder",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "uniskills.refresh",
+        "title": "UniSkills: Refresh",
+        "icon": "$(refresh)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "uniskills.openBrowser",
+          "when": "view == uniskills.tree",
+          "group": "navigation@1"
+        },
+        {
+          "command": "uniskills.newSkill",
+          "when": "view == uniskills.tree",
+          "group": "navigation@2"
+        },
+        {
+          "command": "uniskills.mountExternalSkills",
+          "when": "view == uniskills.tree",
+          "group": "navigation@3"
+        },
+        {
+          "command": "uniskills.refresh",
+          "when": "view == uniskills.tree",
+          "group": "navigation@4"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "UniSkills",
+      "properties": {
+        "uniskills.serverUrl": {
+          "type": "string",
+          "default": "auto",
+          "markdownDescription": "UniEngine Gateway URL (`POST /rpc`). Defaults to `auto` (`uniskills.serverUrl` -> `unimap.serverUrl` -> `UNI_SERVER_URL` -> `~/.union/active-server.json` -> `http://127.0.0.1:47290`)."
+        },
+        "uniskills.rootOverride": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Optional explicit directory path for Skills root (overrides `<materialsRoot>/Skills`)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p . --noEmit && node esbuild.mjs",
+    "watch": "node esbuild.mjs",
+    "test": "npm run compile && node --test tests/*.test.mjs",
+    "package": "npm run compile && npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.85.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "name": "unimap",
+  "version": "0.4.1",
+  "description": "Unimap（一目）- 现代化开源思维导图工具",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "docs:dev": "vitepress dev docs",
+    "docs:build": "vitepress build docs",
+    "docs:preview": "vitepress preview docs",
+    "build:vercel": "pnpm run build",
+    "build:vscode": "UNIMAP_SIDEBAR=1 vite build --base=./ --outDir vscode-unimap/media/webview --emptyOutDir",
+    "verify:file-watcher": "tsx scripts/test-file-watcher.ts",
+    "verify:cli-discovery": "node scripts/test-cli-discovery.mjs"
+  },
+  "dependencies": {
+    "@uni/uniengine": "workspace:*",
+    "@uni/unimap-engine": "workspace:*",
+    "dexie": "^4.0.10",
+    "highlight.js": "^11.12.0",
+    "jszip": "^3.10.1",
+    "katex": "^0.16.27",
+    "lucide-vue-next": "^0.468.0",
+    "marked": "^17.0.1",
+    "mermaid": "^12.3.0",
+    "pinia": "^2.3.0",
+    "shiki": "^4.6.0",
+    "uuid": "^11.0.4",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/katex": "^0.16.8",
+    "@types/marked": "^6.0.0",
+    "@types/node": "^25.0.10",
+    "@types/uuid": "^10.0.0",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "tsx": "^4.23.15",
+    "typescript": "~5.6.3",
+    "vite": "^6.0.5",
+    "vitepress": "^1.6.4",
+    "vitest": "^5.1.0",
+    "vue": "^3.5.26",
+    "vue-tsc": "^2.2.0"
+  },
+  "keywords": [
+    "mindmap",
+    "思维导图",
+    "vue3",
+    "typescript"
+  ],
+  "author": "",
+  "license": "MIT"
+}

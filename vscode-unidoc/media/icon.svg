@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="100%" height="100%">
+  <defs>
+    <!-- Deep Velvet Night Substrate -->
+    <linearGradient id="unidoc-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#120A24" />
+      <stop offset="100%" stop-color="#1E0E38" />
+    </linearGradient>
+
+    <!-- U Monogram Gradient (Violet to Rose) -->
+    <linearGradient id="unidoc-u" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8B5CF6" />
+      <stop offset="60%" stop-color="#A855F7" />
+      <stop offset="100%" stop-color="#F43F5E" />
+    </linearGradient>
+
+    <!-- D Monogram Gradient (Cyan to Purple) -->
+    <linearGradient id="unidoc-d" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="50%" stop-color="#818CF8" />
+      <stop offset="100%" stop-color="#C084FC" />
+    </linearGradient>
+
+    <!-- Flowing Prose Stream Accent -->
+    <linearGradient id="unidoc-stream" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#F43F5E" stop-opacity="0.8" />
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.8" />
+    </linearGradient>
+
+    <filter id="unidoc-glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="3.5" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Deep Velvet Night Substrate -->
+  <rect x="12" y="12" width="104" height="104" rx="28" fill="url(#unidoc-bg)" stroke="#2D1254" stroke-width="1.6" />
+
+  <!-- Background Subtle Grid / Document Margin Guide -->
+  <path d="M 28 36 L 100 36 M 28 92 L 100 92" stroke="#4C1D95" stroke-width="1" stroke-dasharray="3 3" stroke-opacity="0.35" />
+
+  <!-- U + D Interlocking Monogram Geometry -->
+  <!-- U-Stem and Curve (Left Wing of Ligature) -->
+  <path d="M 34 32 L 34 68 C 34 82, 46 94, 60 94 C 66 94, 71 91, 75 87 L 75 75 C 72 79, 66 82, 60 82 C 52 82, 46 76, 46 68 L 46 32 Z"
+        fill="url(#unidoc-u)"
+        filter="url(#unidoc-glow)" />
+
+  <!-- D-Loop and Spine (Right Wing of Ligature) -->
+  <path d="M 68 32 L 68 94 L 79 94 L 79 84 C 84 89, 90 92, 96 92 C 106 92, 114 82, 114 63 C 114 44, 106 32, 94 32 Z M 79 44 L 92 44 C 99 44, 102 51, 102 63 C 102 75, 98 80, 92 80 L 79 80 Z"
+        fill="url(#unidoc-d)"
+        filter="url(#unidoc-glow)" />
+
+  <!-- Live Embedded Block Synaptic Stream Lines (Dynamic Prose Stream) -->
+  <rect x="34" y="24" width="22" height="3" rx="1.5" fill="#F43F5E" opacity="0.9" />
+  <rect x="62" y="24" width="34" height="3" rx="1.5" fill="#38BDF8" opacity="0.9" />
+  <rect x="52" y="102" width="24" height="3" rx="1.5" fill="url(#unidoc-stream)" />
+
+  <!-- Synaptic Live Anchors -->
+  <circle cx="34" cy="32" r="4" fill="#F43F5E" />
+  <circle cx="34" cy="32" r="1.8" fill="#FFFFFF" />
+
+  <circle cx="94" cy="32" r="4" fill="#38BDF8" />
+  <circle cx="94" cy="32" r="1.8" fill="#FFFFFF" />
+
+  <circle cx="68" cy="94" r="3.5" fill="#A855F7" />
+  <circle cx="68" cy="94" r="1.5" fill="#FFFFFF" />
+</svg>

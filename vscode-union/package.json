@@ -1,0 +1,86 @@
+{
+  "name": "union",
+  "displayName": "Union (Uni- Family Extension Pack)",
+  "description": "Uni- 家族官方整合扩展包：UniMap 知识导图、UniKeys 模态快捷键、UniAgents 控制台、UniOffice 办公中枢、UniStorage（融合 UniMaterials 与 UniData 数据表/图谱/查询控制台）统一三空间存储工作台、UniPapers PDF 批注、UniDit 强化输入、UniMCP 智能体伴侣、UniAnki 间隔重复记忆卡与 Lectures / 自定义模板工作台、UniLab IPython Notebook 与工具调用可观测工作台、UniDesign 0.1.1 开放设计工作台与实时 SVG / W3C Design Tokens 引擎、UniManager 项目与冲刺管理中枢、UniSearch 编辑器内研究浏览器与 Agent 检索观察面板。全家桶已重构为薄客户端：业务计算全部下沉 UniEngine Server，插件只做 UI / Webview / 按键捕获层，跨机即装即用。",
+  "version": "0.2.8",
+  "publisher": "union",
+  "icon": "media/union-128.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Extension Packs",
+    "Productivity"
+  ],
+  "keywords": [
+    "union",
+    "unimap",
+    "unikeys",
+    "uniagents",
+    "unimcp",
+    "unistorage",
+    "unimaterials",
+    "storage",
+    "unipapers",
+    "unidoc",
+    "unioffice",
+    "unidit",
+    "unidataset",
+    "unidata",
+    "unianki",
+    "lectures",
+    "templates",
+    "unilab",
+    "unidesign",
+    "design-tokens",
+    "svg",
+    "penpot",
+    "unimanager",
+    "unisearch",
+    "project-management",
+    "plane",
+    "kanban",
+    "ipython",
+    "notebook",
+    "observability",
+    "extension-pack",
+    "thin-client",
+    "uniengine",
+    "mindmap",
+    "modal-editing",
+    "mcp",
+    "materials",
+    "dam",
+    "zotero",
+    "dataset",
+    "spaced-repetition",
+    "productivity"
+  ],
+  "extensionPack": [
+    "union.unimap",
+    "union.unikeys",
+    "union.uniagents",
+    "union.unioffice",
+    "union.unistorage",
+    "union.unipapers",
+    "union.unidit",
+    "union.unimcp",
+    "union.unianki",
+    "union.unilab",
+    "union.unidesign",
+    "union.unimanager",
+    "union.unisearch"
+  ],
+  "scripts": {
+    "package": "vsce package --no-dependencies"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Phenol1145/Union.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Phenol1145/Union/issues"
+  },
+  "homepage": "https://github.com/Phenol1145/Union#readme",
+  "license": "MIT"
+}

@@ -1,0 +1,3 @@
+- insert:
+    - id: tool-unimanager
+      name: '@union/dsh-plugin-unimanager'

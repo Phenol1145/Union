@@ -1,0 +1,35 @@
+{
+  "name": "@uni/unidataset",
+  "version": "0.1.0",
+  "description": "Universal Shared Dataset Hub & Binding Protocol for the Uni- Ecosystem",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./shelf": {
+      "types": "./dist/shelf/index.d.ts",
+      "import": "./dist/shelf/index.js"
+    },
+    "./pointer": {
+      "types": "./dist/pointer/index.d.ts",
+      "import": "./dist/pointer/index.js"
+    }
+  },
+  "scripts": {
+    "test": "node --test 'test/**/*.test.ts'",
+    "build": "tsc -p tsconfig.json"
+  },
+  "keywords": [
+    "unidataset",
+    "unimap",
+    "unidoc",
+    "vault",
+    "reference-protocol",
+    "datasets"
+  ],
+  "license": "MIT"
+}

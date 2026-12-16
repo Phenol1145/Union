@@ -1,0 +1,3 @@
+- insert:
+    - id: tool-unioffice
+      name: '@union/dsh-plugin-unioffice'

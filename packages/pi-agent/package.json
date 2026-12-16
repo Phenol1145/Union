@@ -1,0 +1,63 @@
+{
+	"name": "@uni/pi-agent",
+	"version": "1.5.2",
+	"description": "Locally buildable pi agent runtime: adapted pi-agent-core runtime + lightweight pi-ai model layer + vendored pi-schema validator (from earendil-works/pi)",
+	"type": "module",
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		},
+		"./agent": {
+			"types": "./dist/agent/index.d.ts",
+			"import": "./dist/agent/index.js"
+		},
+		"./ai": {
+			"types": "./dist/ai/index.d.ts",
+			"import": "./dist/ai/index.js"
+		},
+		"./schema": {
+			"types": "./dist/schema/index.d.ts",
+			"import": "./dist/schema/index.js"
+		},
+		"./schema/formats": {
+			"types": "./dist/schema/formats/index.d.ts",
+			"import": "./dist/schema/formats/index.js"
+		},
+		"./package.json": "./package.json"
+	},
+	"files": [
+		"dist",
+		"README.md"
+	],
+	"scripts": {
+		"clean": "rm -rf dist",
+		"build": "tsc -p tsconfig.json",
+		"test": "npm run build && node --test 'test/**/*.test.ts'"
+	},
+	"dependencies": {
+		"partial-json": "0.1.7",
+		"typebox": "1.1.38"
+	},
+	"devDependencies": {
+		"@types/node": "^22.10.0",
+		"typescript": "^5.7.0"
+	},
+	"keywords": [
+		"ai",
+		"agent",
+		"llm",
+		"transport",
+		"state-management"
+	],
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/earendil-works/pi.git"
+	},
+	"engines": {
+		"node": ">=22.19.0"
+	}
+}

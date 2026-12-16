@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="100%" height="100%">
+  <style>
+    path, rect, circle, polygon { fill: currentColor; }
+    :root { color: #0F172A; }
+    @media (prefers-color-scheme: dark) {
+      :root { color: #F8FAFC; }
+    }
+  </style>
+  <!-- Outer Aperture Ring with Right Communication Gap -->
+  <path fill-rule="evenodd" d="M 111.15 55 A 48 48 0 1 0 111.15 73 A 9.27 9.27 0 0 1 92.62 73 A 30 30 0 1 1 92.62 55 A 9.27 9.27 0 0 1 111.15 55 Z" />
+  <!-- Central Observation Core Eye -->
+  <circle cx="64" cy="64" r="16" />
+</svg>

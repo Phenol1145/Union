@@ -1,0 +1,8 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "UniDit Cluster JSON",
+  "scopeName": "source.json.unidit-cluster",
+  "patterns": [
+    { "include": "source.json.unidit" }
+  ]
+}

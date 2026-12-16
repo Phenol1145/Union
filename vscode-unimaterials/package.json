@@ -1,0 +1,647 @@
+{
+  "name": "unistorage",
+  "displayName": "UniStorage",
+  "description": "UniStorage 三域统一存储与结构化数据管理器薄客户端——统筹 Materials ($M_dir$)、Workspace ($W$)、Product ($P$) 与 TableDB/GraphDB 数据集及 SQL/Cypher 查询控制台",
+  "version": "0.6.5",
+  "publisher": "union",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Phenol1145/Union.git",
+    "directory": "vscode-unimaterials"
+  },
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Education",
+    "Data Science"
+  ],
+  "keywords": [
+    "unistorage",
+    "unimaterials",
+    "workspace",
+    "product",
+    "triple-directory",
+    "materials",
+    "dam",
+    "literature",
+    "zotero",
+    "bibtex",
+    "uniengine"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "unistorage-view",
+        "aliases": [
+          "UniStorage View",
+          "USV"
+        ],
+        "extensions": [
+          ".usv"
+        ],
+        "mimetypes": [
+          "application/json"
+        ],
+        "configuration": "./unistorage-view-language-configuration.json"
+      },
+      {
+        "id": "unistorage-table-db",
+        "aliases": [
+          "UniStorage Table Database (.ustd)",
+          "USTD"
+        ],
+        "extensions": [
+          ".ustd"
+        ],
+        "mimetypes": [
+          "application/json"
+        ],
+        "configuration": "./unistorage-view-language-configuration.json"
+      },
+      {
+        "id": "unistorage-graph-db",
+        "aliases": [
+          "UniStorage Graph Database (.usgd)",
+          "USGD"
+        ],
+        "extensions": [
+          ".usgd"
+        ],
+        "mimetypes": [
+          "application/json"
+        ],
+        "configuration": "./unistorage-view-language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "unistorage-view",
+        "scopeName": "source.json.unistorage-view",
+        "path": "./syntaxes/unistorage-view.tmLanguage.json"
+      },
+      {
+        "language": "unistorage-table-db",
+        "scopeName": "source.json.unistorage-table-db",
+        "path": "./syntaxes/unistorage-table-db.tmLanguage.json"
+      },
+      {
+        "language": "unistorage-graph-db",
+        "scopeName": "source.json.unistorage-graph-db",
+        "path": "./syntaxes/unistorage-graph-db.tmLanguage.json"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "unistorage",
+          "title": "UniStorage",
+          "icon": "media/unimaterials.svg"
+        }
+      ],
+      "panel": [
+        {
+          "id": "unistorage-panel",
+          "title": "UniStorage 快照与属性",
+          "icon": "media/unimaterials.svg"
+        }
+      ]
+    },
+    "views": {
+      "unistorage": [
+        {
+          "id": "unistorage.nav",
+          "name": "三域存储导航 (Materials / Workspace / Product)"
+        },
+        {
+          "id": "unistorage.datasets",
+          "name": "数据表与图谱"
+        }
+      ],
+      "unistorage-panel": [
+        {
+          "id": "unistorage.bottomInspector",
+          "name": "文件快照与属性",
+          "type": "webview"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "unistorage.openWorkbench",
+        "title": "UniStorage: 打开三域统一存储工作台",
+        "icon": "$(layout)"
+      },
+      {
+        "command": "unistorage.openSpace",
+        "title": "UniStorage: 打开指定存储域 (Materials / Workspace / Product)",
+        "icon": "$(folder-library)"
+      },
+      {
+        "command": "unistorage.views.create",
+        "title": "UniStorage: 新建逻辑视图",
+        "icon": "$(add)"
+      },
+      {
+        "command": "unistorage.views.delete",
+        "title": "UniStorage: 删除逻辑视图",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "unistorage.views.openSourceFile",
+        "title": "打开 .usv 源文件",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "unistorage.mounts.declare",
+        "title": "UniStorage: 声明物理文件夹归属...",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "unistorage.mounts.remove",
+        "title": "取消文件夹归属声明",
+        "icon": "$(close)"
+      },
+      {
+        "command": "unistorage.focusBottomInspector",
+        "title": "UniStorage: 聚焦底部快照与属性面板",
+        "icon": "$(inspect)"
+      },
+      {
+        "command": "unistorage.refresh",
+        "title": "UniStorage: 刷新三域存储导航与工作台",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "unistorage.ensurePluginZones",
+        "title": "UniStorage: 补齐插件空分区",
+        "icon": "$(folder-library)"
+      },
+      {
+        "command": "unistorage.createWorkspaceFolder",
+        "title": "UniStorage: 在 Workspace 新建文件夹",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "unistorage.bakeWorkspaceFile",
+        "title": "UniStorage: 固化 Workspace 文件至 Product (Bake)",
+        "icon": "$(export)"
+      },
+      {
+        "command": "unistorage.promoteProductToMaterial",
+        "title": "UniStorage: 提升 Product 产物至 Materials",
+        "icon": "$(arrow-up)"
+      },
+      {
+        "command": "unistorage.revealInOs",
+        "title": "UniStorage: 在系统文件管理器中显示 (Reveal in OS)",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "unistorage.setServerUrl",
+        "title": "UniStorage: 配置 UniEngine Server 地址",
+        "icon": "$(cloud)"
+      },
+      {
+        "command": "unistorage.checkServer",
+        "title": "UniStorage: 重连 UniEngine Server",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "unistorage.openQueryConsole",
+        "title": "UniStorage: 打开 SQL / openCypher 查询控制台",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "unistorage.newDataset",
+        "title": "UniStorage: 新建数据表 / 图谱",
+        "icon": "$(add)"
+      },
+      {
+        "command": "unistorage.openSystemTable",
+        "title": "UniStorage: 打开系统表 (只读+追加)",
+        "icon": "$(table)"
+      },
+      {
+        "command": "unistorage.syncDbFiles",
+        "title": "UniStorage: 同步数据表与图谱文件 (.ustd / .usgd)",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "unistorage.openDbSourceFile",
+        "title": "打开 .ustd / .usgd 源文件",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "unidataset.openDataset",
+        "title": "UniData: 打开数据集...",
+        "icon": "$(table)"
+      },
+      {
+        "command": "unidataset.openQueryConsole",
+        "title": "UniData: 打开 SQL / openCypher 查询控制台",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "unidataset.newDataset",
+        "title": "UniData: 新建数据集...",
+        "icon": "$(add)"
+      },
+      {
+        "command": "unidataset.createDatasetItem",
+        "title": "UniData: 新建数据集项...",
+        "icon": "$(add)"
+      },
+      {
+        "command": "unidataset.refresh",
+        "title": "UniData: 刷新数据表与图谱",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "unidataset.openDynamics",
+        "title": "UniData: 打开动力学模拟视图 (Graph)",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "unidataset.renameDatasetItem",
+        "title": "UniData: 重命名数据集",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "unidataset.deleteDatasetItem",
+        "title": "UniData: 删除数据集",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "unidataset.saveDatasetItem",
+        "title": "UniData: 保存当前数据集",
+        "icon": "$(save)"
+      },
+      {
+        "command": "unidataset.reloadDatasetItem",
+        "title": "UniData: 重载当前数据集",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "unidataset.exportTableToUniOffice",
+        "title": "UniData: 导出为 UniOffice 表格 (.xlsx) / 复制活块引用",
+        "icon": "$(file-symlink-file)"
+      },
+      {
+        "command": "unimaterials.openWorkbench",
+        "title": "UniMaterials: 打开三栏复合原料工作台",
+        "icon": "$(layout)"
+      },
+      {
+        "command": "unimaterials.refresh",
+        "title": "UniMaterials: 刷新原料库与目录状态",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "unimaterials.ingestByIdentifier",
+        "title": "UniMaterials: 通过 DOI / arXiv 入库论文",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "unimaterials.importFile",
+        "title": "UniMaterials: 导入本地文件 / PDF 入库 (写入 materialsRoot)",
+        "icon": "$(file-add)"
+      },
+      {
+        "command": "unimaterials.importBibtex",
+        "title": "UniMaterials: 导入 BibTeX / RIS 文献",
+        "icon": "$(book)"
+      },
+      {
+        "command": "unimaterials.importFolder",
+        "title": "UniMaterials: 导入文件夹至原料库",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "unimaterials.syncZotero",
+        "title": "UniMaterials: 从 Zotero 同步文献至原料库",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "unimaterials.exportBibliography",
+        "title": "UniMaterials: 导出参考文献至 Product 区 (BibTeX / CSL-JSON / RIS / MD)",
+        "icon": "$(export)"
+      },
+      {
+        "command": "unimaterials.openInUniPapers",
+        "title": "UniMaterials: 在 UniPapers 中打开批注 (PDF)",
+        "icon": "$(file-pdf)"
+      },
+      {
+        "command": "unimaterials.migrateLegacyDatasets",
+        "title": "UniMaterials: 从旧 Unidataset 桶迁移文献与素材",
+        "icon": "$(archive)"
+      },
+      {
+        "command": "unimaterials.setServerUrl",
+        "title": "UniMaterials: 配置 UniEngine Server 地址",
+        "icon": "$(cloud)"
+      },
+      {
+        "command": "unimaterials.checkServer",
+        "title": "UniMaterials: 重连 UniEngine Server",
+        "icon": "$(plug)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "unistorage.openWorkbench",
+          "when": "view == unistorage.nav",
+          "group": "navigation@1"
+        },
+        {
+          "command": "unimaterials.ingestByIdentifier",
+          "when": "view == unistorage.nav",
+          "group": "navigation@2"
+        },
+        {
+          "command": "unimaterials.importFile",
+          "when": "view == unistorage.nav",
+          "group": "navigation@3"
+        },
+        {
+          "command": "unistorage.refresh",
+          "when": "view == unistorage.nav",
+          "group": "navigation@4"
+        },
+        {
+          "command": "unistorage.views.create",
+          "when": "view == unistorage.nav",
+          "group": "0_views@1"
+        },
+        {
+          "command": "unistorage.mounts.declare",
+          "when": "view == unistorage.nav",
+          "group": "0_mounts@1"
+        },
+        {
+          "command": "unistorage.createWorkspaceFolder",
+          "when": "view == unistorage.nav",
+          "group": "0_workspace@1"
+        },
+        {
+          "command": "unistorage.ensurePluginZones",
+          "when": "view == unistorage.nav",
+          "group": "0_workspace@2"
+        },
+        {
+          "command": "unimaterials.importBibtex",
+          "when": "view == unistorage.nav",
+          "group": "1_ingest@1"
+        },
+        {
+          "command": "unimaterials.importFolder",
+          "when": "view == unistorage.nav",
+          "group": "1_ingest@2"
+        },
+        {
+          "command": "unimaterials.syncZotero",
+          "when": "view == unistorage.nav",
+          "group": "1_ingest@3"
+        },
+        {
+          "command": "unimaterials.exportBibliography",
+          "when": "view == unistorage.nav",
+          "group": "2_export@1"
+        },
+        {
+          "command": "unimaterials.migrateLegacyDatasets",
+          "when": "view == unistorage.nav",
+          "group": "2_export@2"
+        },
+        {
+          "command": "unistorage.checkServer",
+          "when": "view == unistorage.nav",
+          "group": "3_server@1"
+        },
+        {
+          "command": "unistorage.setServerUrl",
+          "when": "view == unistorage.nav",
+          "group": "3_server@2"
+        },
+        {
+          "command": "unistorage.openQueryConsole",
+          "when": "view == unistorage.datasets",
+          "group": "navigation@0"
+        },
+        {
+          "command": "unistorage.newDataset",
+          "when": "view == unistorage.datasets",
+          "group": "navigation@1"
+        },
+        {
+          "command": "unistorage.syncDbFiles",
+          "when": "view == unistorage.datasets",
+          "group": "navigation@2"
+        },
+        {
+          "command": "unidataset.refresh",
+          "when": "view == unistorage.datasets",
+          "group": "navigation@3"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "unistorage.openQueryConsole",
+          "when": "activeCustomEditorId == 'unidataset.dataset-editor'",
+          "group": "navigation@0"
+        },
+        {
+          "command": "unidataset.exportTableToUniOffice",
+          "when": "activeCustomEditorId == 'unidataset.dataset-editor' && unidataset.activeKind == 'table'",
+          "group": "navigation@1"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "unistorage.views.create",
+          "when": "view == unistorage.nav && viewItem == unistorage.basesRoot",
+          "group": "inline@1"
+        },
+        {
+          "command": "unistorage.views.openSourceFile",
+          "when": "view == unistorage.nav && viewItem == unistorage.baseView.custom",
+          "group": "inline@1"
+        },
+        {
+          "command": "unistorage.views.delete",
+          "when": "view == unistorage.nav && viewItem == unistorage.baseView.custom",
+          "group": "inline@2"
+        },
+        {
+          "command": "unistorage.openSpace",
+          "when": "view == unistorage.nav && viewItem =~ /^(unistorage\\.space\\.(materials|workspace|product)|unistorage\\.zone)$/",
+          "group": "inline@1"
+        },
+        {
+          "command": "unistorage.mounts.declare",
+          "when": "view == unistorage.nav && viewItem =~ /^(unistorage\\.space\\.(materials|workspace|product)|unistorage\\.mountsGroup)$/",
+          "group": "inline@2"
+        },
+        {
+          "command": "unistorage.mounts.remove",
+          "when": "view == unistorage.nav && viewItem == unistorage.mount.custom",
+          "group": "inline@1"
+        },
+        {
+          "command": "unistorage.createWorkspaceFolder",
+          "when": "view == unistorage.nav && viewItem =~ /^(unistorage\\.space\\.workspace|unistorage\\.workspace\\.dir)$/",
+          "group": "1_workspace@1"
+        },
+        {
+          "command": "unistorage.openSpace",
+          "when": "view == unistorage.nav && viewItem =~ /^unistorage\\.workspace\\.(dir|file)$/",
+          "group": "1_workspace@2"
+        },
+        {
+          "command": "unistorage.bakeWorkspaceFile",
+          "when": "view == unistorage.nav && viewItem == unistorage.workspace.file",
+          "group": "inline@1"
+        },
+        {
+          "command": "unistorage.revealInOs",
+          "when": "view == unistorage.nav && viewItem =~ /^(unistorage\\.(workspace|product|materials)\\.(dir|file)|unistorage\\.zone|unistorage\\.mount\\.(builtin|custom))$/",
+          "group": "2_os@1"
+        },
+        {
+          "command": "unistorage.promoteProductToMaterial",
+          "when": "view == unistorage.nav && viewItem == unistorage.product.file",
+          "group": "inline@1"
+        },
+        {
+          "command": "unistorage.openSpace",
+          "when": "view == unistorage.nav && viewItem =~ /^unistorage\\.product\\.(dir|file)$/",
+          "group": "1_product@1"
+        },
+        {
+          "command": "unistorage.openWorkbench",
+          "when": "view == unistorage.nav && viewItem =~ /^unimaterials\\.(filter|collection|smartCollection|tag)$/",
+          "group": "inline@1"
+        },
+        {
+          "command": "unimaterials.exportBibliography",
+          "when": "view == unistorage.nav && viewItem == unimaterials.collection",
+          "group": "1_export@1"
+        },
+        {
+          "command": "unistorage.syncDbFiles",
+          "when": "view == unistorage.datasets && viewItem == unidataset.systemTablesGroup",
+          "group": "inline@1"
+        },
+        {
+          "command": "unistorage.openSystemTable",
+          "when": "view == unistorage.datasets && viewItem == unidataset.systemTable",
+          "group": "inline@1"
+        },
+        {
+          "command": "unistorage.openDbSourceFile",
+          "when": "view == unistorage.datasets && viewItem == unidataset.systemTable",
+          "group": "inline@2"
+        },
+        {
+          "command": "unistorage.newDataset",
+          "when": "view == unistorage.datasets && viewItem == unidataset.category",
+          "group": "inline@1"
+        },
+        {
+          "command": "unistorage.openDbSourceFile",
+          "when": "view == unistorage.datasets && (viewItem == unidataset.item || viewItem == unidataset.graphItem || viewItem == unidataset.virtualFolderItem || viewItem == unidataset.systemTable)",
+          "group": "0_source@1"
+        },
+        {
+          "command": "unidataset.exportTableToUniOffice",
+          "when": "view == unistorage.datasets && viewItem == unidataset.item",
+          "group": "inline@1"
+        },
+        {
+          "command": "unidataset.openDynamics",
+          "when": "view == unistorage.datasets && viewItem == unidataset.graphItem",
+          "group": "inline@1"
+        },
+        {
+          "command": "unidataset.renameDatasetItem",
+          "when": "view == unistorage.datasets && (viewItem == unidataset.item || viewItem == unidataset.graphItem)",
+          "group": "1_modification@1"
+        },
+        {
+          "command": "unidataset.deleteDatasetItem",
+          "when": "view == unistorage.datasets && (viewItem == unidataset.item || viewItem == unidataset.graphItem)",
+          "group": "inline@2"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "unidataset.saveDatasetItem",
+        "key": "ctrl+s",
+        "mac": "cmd+s",
+        "when": "activeCustomEditorId == 'unidataset.dataset-editor'"
+      }
+    ],
+    "customEditors": [
+      {
+        "viewType": "unidataset.dataset-editor",
+        "displayName": "UniStorage 数据文档",
+        "selector": [
+          {
+            "filenamePattern": "*.unidataset"
+          }
+        ],
+        "priority": "default"
+      }
+    ],
+    "configuration": {
+      "title": "UniStorage",
+      "properties": {
+        "unistorage.serverUrl": {
+          "type": "string",
+          "default": "auto",
+          "markdownDescription": "UniEngine Server 地址（`POST /rpc` + `WS /ws`）。默认 `auto`（回落顺序：`unistorage.serverUrl` -> `unimaterials.serverUrl` -> `unimap.serverUrl` -> `'auto'` 自动发现活跃实例：环境变量 `UNI_SERVER_URL` -> `~/.union/active-server.json` 健康探活自愈 -> `http://127.0.0.1:47290` 兜底）。也可显式填写远端地址（如 `http://192.168.1.20:47290`）跨机访问三域存储。"
+        },
+        "unimaterials.serverUrl": {
+          "type": "string",
+          "default": "auto",
+          "markdownDescription": "兼容配置：UniMaterials 服务端地址（当 `unistorage.serverUrl` 为 `auto` 时按 `unistorage.serverUrl` -> `unimaterials.serverUrl` -> `unimap.serverUrl` -> `'auto'` 顺序生效）。"
+        },
+        "unidataset.autoSync": {
+          "type": "boolean",
+          "default": true,
+          "description": "编辑多维表格、图谱及动力学参数时，自动防抖同步到远端 UniEngine Server。"
+        },
+        "unidataset.autoSyncDelayMs": {
+          "type": "number",
+          "default": 500,
+          "minimum": 150,
+          "maximum": 10000,
+          "description": "自动同步防抖延迟（毫秒），默认 500ms。"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p . --noEmit && node esbuild.mjs",
+    "watch": "node esbuild.mjs",
+    "test": "npm run compile && node scripts/verify-html.mjs && node --test tests/*.test.mjs",
+    "package": "npm run compile && npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@uni/gateway-client": "workspace:*",
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.85.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  }
+}

@@ -1,0 +1,144 @@
+{
+  "name": "unichem",
+  "displayName": "UniChem (VESTA-Style Crystal & Chem Studio)",
+  "description": "VESTA-style 3D crystal structure viewer, geometry analyzer, lattice plane visualizer, XRD/RDF inspector, and structure editor for VSCode",
+  "version": "0.1.0",
+  "publisher": "union",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "unichem",
+    "union",
+    "uniengine",
+    "vesta",
+    "crystal",
+    "cif",
+    "poscar",
+    "vasp",
+    "xyz",
+    "xrd",
+    "materials"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "unichem.structureEditor",
+        "displayName": "UniChem 3D 晶体工作台",
+        "selector": [
+          {
+            "filenamePattern": "*.cif"
+          },
+          {
+            "filenamePattern": "*.vasp"
+          },
+          {
+            "filenamePattern": "*.xyz"
+          },
+          {
+            "filenamePattern": "POSCAR"
+          },
+          {
+            "filenamePattern": "CONTCAR"
+          }
+        ],
+        "priority": "default"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "unichem-sidebar",
+          "title": "UniChem",
+          "icon": "media/unichem.svg"
+        }
+      ]
+    },
+    "views": {
+      "unichem-sidebar": [
+        {
+          "id": "unichem.explorer",
+          "name": "晶体与样例库"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "unichem.openWorkbench",
+        "title": "UniChem: 打开晶体工作台",
+        "icon": "$(globe)"
+      },
+      {
+        "command": "unichem.openSample",
+        "title": "UniChem: 打开示例晶体",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "unichem.openFile",
+        "title": "UniChem: 打开本地晶体文件 (.cif/.vasp/.xyz/POSCAR)",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "unichem.exportStructure",
+        "title": "UniChem: 跨格式导出晶体结构 (CIF/POSCAR/XYZ)",
+        "icon": "$(export)"
+      },
+      {
+        "command": "unichem.refresh",
+        "title": "UniChem: 刷新",
+        "icon": "$(refresh)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "unichem.openWorkbench",
+          "when": "view == unichem.explorer",
+          "group": "navigation@1"
+        },
+        {
+          "command": "unichem.openFile",
+          "when": "view == unichem.explorer",
+          "group": "navigation@2"
+        },
+        {
+          "command": "unichem.refresh",
+          "when": "view == unichem.explorer",
+          "group": "navigation@3"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "UniChem",
+      "properties": {
+        "unichem.serverUrl": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "UniEngine Gateway URL (`POST /rpc`). When empty, falls back to `unimap.serverUrl`, then `UNI_SERVER_URL`, then `~/.union/active-server.json`, then `http://127.0.0.1:47290`."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p . --noEmit && node esbuild.mjs",
+    "watch": "node esbuild.mjs",
+    "test": "npm run compile && node --test tests/*.test.mjs",
+    "package": "npm run compile && npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.85.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  }
+}

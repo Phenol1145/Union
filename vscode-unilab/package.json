@@ -1,0 +1,144 @@
+{
+  "name": "unilab",
+  "displayName": "UniLab",
+  "description": "UniLab thin-client VSCode extension for tool-call observability, analytics charts, and persistent IPython notebook & variable inspection via UniEngine Gateway",
+  "version": "0.2.4",
+  "publisher": "union",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Phenol1145/Union.git",
+    "directory": "vscode-unilab"
+  },
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Data Science",
+    "Debuggers"
+  ],
+  "keywords": [
+    "unilab",
+    "uniengine",
+    "ipython",
+    "notebook",
+    "ptc",
+    "observability",
+    "analytics"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "unilab",
+          "title": "UniLab",
+          "icon": "media/unilab.svg"
+        }
+      ]
+    },
+    "views": {
+      "unilab": [
+        {
+          "id": "unilab.sidebar",
+          "name": "UniLab",
+          "type": "webview"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "unilab.openWorkbench",
+        "title": "UniLab: Open Workbench",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "unilab.refresh",
+        "title": "UniLab: Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "unilab.exportTracesNotebook",
+        "title": "UniLab: Export Traces as Notebook",
+        "icon": "$(export)"
+      },
+      {
+        "command": "unilab.resetSession",
+        "title": "UniLab: Reset IPython PTC Session",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "unilab.setServerUrl",
+        "title": "UniLab: Configure UniEngine Server URL",
+        "icon": "$(cloud)"
+      },
+      {
+        "command": "unilab.checkServer",
+        "title": "UniLab: Reconnect UniEngine Server",
+        "icon": "$(plug)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "unilab.openWorkbench",
+          "when": "view == unilab.sidebar",
+          "group": "navigation@1"
+        },
+        {
+          "command": "unilab.exportTracesNotebook",
+          "when": "view == unilab.sidebar",
+          "group": "navigation@2"
+        },
+        {
+          "command": "unilab.resetSession",
+          "when": "view == unilab.sidebar",
+          "group": "navigation@3"
+        },
+        {
+          "command": "unilab.refresh",
+          "when": "view == unilab.sidebar",
+          "group": "navigation@4"
+        },
+        {
+          "command": "unilab.checkServer",
+          "when": "view == unilab.sidebar",
+          "group": "1_server@1"
+        },
+        {
+          "command": "unilab.setServerUrl",
+          "when": "view == unilab.sidebar",
+          "group": "1_server@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "UniLab",
+      "properties": {
+        "unilab.serverUrl": {
+          "type": "string",
+          "default": "auto",
+          "markdownDescription": "UniEngine Server URL (`POST /rpc` + `WS /ws`). Defaults to `auto` (falls back through `unilab.serverUrl` -> `unimap.serverUrl` -> active server discovery `~/.union/active-server.json` -> `http://127.0.0.1:47290`)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p . --noEmit && node esbuild.mjs",
+    "watch": "node esbuild.mjs",
+    "test": "npm run compile && node scripts/verify-html.mjs && node --test tests/*.test.mjs",
+    "package": "npm run compile && npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@uni/gateway-client": "workspace:*",
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.85.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  }
+}

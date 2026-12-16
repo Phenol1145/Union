@@ -1,0 +1,839 @@
+{
+  "name": "unikeys",
+  "displayName": "UniKeys",
+  "description": "UniKeys 原生命令与快捷键 Studio 薄客户端——纯按键捕获与全键盘状态机层",
+  "version": "0.4.2",
+  "publisher": "union",
+  "license": "MIT",
+  "private": true,
+  "icon": "media/unikeys-128.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Keymaps",
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/unikeys/src/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "unikeys.openStudio",
+        "title": "UniKeys: Shortcuts 配置工坊与命令浏览器"
+      },
+      {
+        "command": "unikeys.hintJump",
+        "title": "UniKeys: 字母飞梭跳转 (Hint Jump Navigation)",
+        "icon": "$(zap)"
+      },
+      {
+        "command": "unikeys.hintExit",
+        "title": "UniKeys: 退出字母飞梭模式"
+      },
+      {
+        "command": "unikeys.toggleStudio",
+        "title": "UniKeys: 切换打开/收起 Shortcuts Studio"
+      },
+      {
+        "command": "unikeys.openEditor",
+        "title": "UniKeys: Shortcuts 配置工坊与命令浏览器"
+      },
+      {
+        "command": "unikeys.quickBind",
+        "title": "UniKeys: 快速绑定快捷键"
+      },
+      {
+        "command": "unikeys.recordKeybinding",
+        "title": "UniKeys: 快速录制命令快捷键"
+      },
+      {
+        "command": "unikeys.setCommandAlias",
+        "title": "UniKeys: 设置/修改命令中文别名"
+      },
+      {
+        "command": "unikeys.switchProfile",
+        "title": "UniKeys: 快速切换快捷键方案 (Switch Profile)"
+      },
+      {
+        "command": "unikeys.applyProfile",
+        "title": "UniKeys: 切换并应用快捷键方案"
+      },
+      {
+        "command": "unikeys.unapplyProfile",
+        "title": "UniKeys: 解除方案应用（恢复纯净 VSCode 原生键位）"
+      },
+      {
+        "command": "unikeys.newProfile",
+        "title": "UniKeys: 新建快捷键方案 (New Profile)"
+      },
+      {
+        "command": "unikeys.restoreBackup",
+        "title": "UniKeys: 还原 keybindings.json 备份"
+      },
+      {
+        "command": "unikeys.cleanKeybindings",
+        "title": "UniKeys: 清除全部 UniKeys 快捷键"
+      },
+      {
+        "command": "unikeys.openProjectConfig",
+        "title": "UniKeys: 打开项目级 unikeys.json（Vault）"
+      },
+      {
+        "command": "unikeys.openGlobalConfig",
+        "title": "UniKeys: 打开全局 unikeys.json（~/.config/unimap）"
+      },
+      {
+        "command": "unikeys.reloadConfig",
+        "title": "UniKeys: 重载配置（设置 + unikeys.json）"
+      },
+      {
+        "command": "unikeys.enterNormalMode",
+        "title": "UniKeys: 进入 Normal 模式"
+      },
+      {
+        "command": "unikeys.enterInsertMode",
+        "title": "UniKeys: 进入 Insert 模式"
+      },
+      {
+        "command": "unikeys.toggleEditorMode",
+        "title": "UniKeys: 切换编辑器 Normal/Insert 模式"
+      },
+      {
+        "command": "unikeys.sidebarNavDown",
+        "title": "UniKeys: 侧边栏大纲向下导航"
+      },
+      {
+        "command": "unikeys.sidebarNavUp",
+        "title": "UniKeys: 侧边栏大纲向上导航"
+      },
+      {
+        "command": "unikeys.sidebarNavCollapse",
+        "title": "UniKeys: 侧边栏大纲折叠"
+      },
+      {
+        "command": "unikeys.sidebarNavExpand",
+        "title": "UniKeys: 侧边栏大纲展开/选中"
+      },
+      {
+        "command": "unikeys.mindmapNavLeft",
+        "title": "UniKeys: 导图向左(父节点)导航"
+      },
+      {
+        "command": "unikeys.mindmapNavRight",
+        "title": "UniKeys: 导图向右(子节点)导航"
+      },
+      {
+        "command": "unikeys.mindmapNavUp",
+        "title": "UniKeys: 导图向上(上同级)导航"
+      },
+      {
+        "command": "unikeys.mindmapNavDown",
+        "title": "UniKeys: 导图向下(下同级)导航"
+      },
+      {
+        "command": "unikeys.mindmapAddChild",
+        "title": "UniKeys: 导图新增子节点"
+      },
+      {
+        "command": "unikeys.mindmapAddSibling",
+        "title": "UniKeys: 导图新增同级节点"
+      },
+      {
+        "command": "unikeys.mindmapEditNode",
+        "title": "UniKeys: 导图编辑选中节点"
+      },
+      {
+        "command": "unikeys.getVectorState",
+        "title": "UniKeys: 获取当前视窗状态向量"
+      },
+      {
+        "command": "unikeys.setVectorState",
+        "title": "UniKeys: 注入视窗状态向量"
+      },
+      {
+        "command": "unikeys.reportComponentState",
+        "title": "UniKeys: 汇报视窗组件可见/聚焦态"
+      },
+      {
+        "command": "unikeys.browse.left",
+        "title": "UniKeys: 视窗向左穿梭焦点 (h)"
+      },
+      {
+        "command": "unikeys.browse.right",
+        "title": "UniKeys: 视窗向右穿梭焦点 (l)"
+      },
+      {
+        "command": "unikeys.browse.down",
+        "title": "UniKeys: 视窗向下穿梭焦点到终端 (j)"
+      },
+      {
+        "command": "unikeys.browse.up",
+        "title": "UniKeys: 视窗向上穿梭焦点回编辑区 (k)"
+      },
+      {
+        "command": "unikeys.browse.toggleSidebar",
+        "title": "UniKeys: 开闭主侧边栏 (Shift+H)"
+      },
+      {
+        "command": "unikeys.browse.togglePanel",
+        "title": "UniKeys: 开闭底部终端面板 (Shift+J)"
+      },
+      {
+        "command": "unikeys.browse.toggleAuxbar",
+        "title": "UniKeys: 开闭辅助右侧栏 (Shift+L)"
+      },
+      {
+        "command": "unikeys.browse.zen",
+        "title": "UniKeys: Zen 纯净全屏沉浸切换 (z)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "unikeys-sidebar",
+          "title": "UniKeys",
+          "icon": "media/unikeys.svg"
+        }
+      ]
+    },
+    "views": {
+      "unikeys-sidebar": [
+        {
+          "id": "unikeys.overview",
+          "name": "快捷键"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "unikeys.openStudio",
+          "when": "view == unikeys.overview",
+          "group": "navigation@1"
+        },
+        {
+          "command": "unikeys.reloadConfig",
+          "when": "view == unikeys.overview",
+          "group": "navigation@2"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "unikeys.enterNormalMode",
+        "key": "escape",
+        "when": "editorTextFocus && (unikeys.w1 == 2 || unikeys.w2 == 2) && unikeys.mode == 'insert' && !unikeys.active && !terminalFocus && unikeys.w5 != 2 && !unikeys.hintModeActive"
+      },
+      {
+        "command": "unikeys.enterInsertMode",
+        "key": "i",
+        "when": "editorTextFocus && (unikeys.w1 == 2 || unikeys.w2 == 2) && unikeys.mode == 'normal' && !unikeys.active && !terminalFocus && unikeys.w5 != 2"
+      },
+      {
+        "command": "unikeys.sidebarNavDown",
+        "key": "j",
+        "when": "unikeys.w3 == 2 && !editorTextFocus && !unikeys.active && !terminalFocus && unikeys.w5 != 2"
+      },
+      {
+        "command": "unikeys.sidebarNavUp",
+        "key": "k",
+        "when": "unikeys.w3 == 2 && !editorTextFocus && !unikeys.active && !terminalFocus && unikeys.w5 != 2"
+      },
+      {
+        "command": "unikeys.sidebarNavCollapse",
+        "key": "h",
+        "when": "unikeys.w3 == 2 && !editorTextFocus && !unikeys.active && !terminalFocus && unikeys.w5 != 2"
+      },
+      {
+        "command": "unikeys.sidebarNavExpand",
+        "key": "l",
+        "when": "unikeys.w3 == 2 && !editorTextFocus && !unikeys.active && !terminalFocus && unikeys.w5 != 2"
+      },
+      {
+        "command": "unikeys.mindmapNavLeft",
+        "key": "h",
+        "when": "unikeys.w7 == 2 && !editorTextFocus && !unikeys.active && !terminalFocus && unikeys.w5 != 2"
+      },
+      {
+        "command": "unikeys.mindmapNavDown",
+        "key": "j",
+        "when": "unikeys.w7 == 2 && !editorTextFocus && !unikeys.active && !terminalFocus && unikeys.w5 != 2"
+      },
+      {
+        "command": "unikeys.mindmapNavUp",
+        "key": "k",
+        "when": "unikeys.w7 == 2 && !editorTextFocus && !unikeys.active && !terminalFocus && unikeys.w5 != 2"
+      },
+      {
+        "command": "unikeys.mindmapNavRight",
+        "key": "l",
+        "when": "unikeys.w7 == 2 && !editorTextFocus && !unikeys.active && !terminalFocus && unikeys.w5 != 2"
+      },
+      {
+        "command": "unikeys.mindmapAddChild",
+        "key": "tab",
+        "when": "unikeys.w7 == 2 && !editorTextFocus && !unikeys.active && !terminalFocus && unikeys.w5 != 2"
+      },
+      {
+        "command": "unikeys.mindmapAddSibling",
+        "key": "enter",
+        "when": "unikeys.w7 == 2 && !editorTextFocus && !unikeys.active && !terminalFocus && unikeys.w5 != 2"
+      },
+      {
+        "command": "unikeys.mindmapEditNode",
+        "key": "space",
+        "when": "unikeys.w7 == 2 && !editorTextFocus && !unikeys.active && !terminalFocus && unikeys.w5 != 2"
+      },
+      {
+        "command": "unikeys.hintJump",
+        "key": "alt+j",
+        "mac": "alt+j",
+        "when": "editorTextFocus && !unikeys.hintModeActive"
+      },
+      {
+        "command": "unikeys.hintExit",
+        "key": "escape",
+        "when": "unikeys.hintModeActive"
+      },
+      {
+        "command": "unikeys.leader",
+        "key": "alt+u",
+        "when": "!unikeys.active"
+      },
+      {
+        "command": "unikeys.cancel",
+        "key": "escape",
+        "when": "unikeys.active && !unikeys.hintModeActive"
+      },
+      {
+        "command": "unikeys._key",
+        "key": "enter",
+        "when": "unikeys.active && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "enter"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "tab",
+        "when": "unikeys.active && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "tab"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "space",
+        "when": "unikeys.active && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "space"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "backspace",
+        "when": "unikeys.active && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "backspace"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "delete",
+        "when": "unikeys.active && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "delete"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "up",
+        "when": "unikeys.active && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "up"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "down",
+        "when": "unikeys.active && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "down"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "left",
+        "when": "unikeys.active && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "left"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "right",
+        "when": "unikeys.active && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "right"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "home",
+        "when": "unikeys.active && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "home"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "end",
+        "when": "unikeys.active && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "end"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "pageup",
+        "when": "unikeys.active && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "pageup"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "pagedown",
+        "when": "unikeys.active && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "pagedown"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "a",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "a"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "b",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "b"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "c",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "c"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "d",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "d"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "e",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "e"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "f",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "f"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "g",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "g"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "h",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "h"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "i",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "i"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "j",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "j"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "k",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "k"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "l",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "l"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "m",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "m"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "n",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "n"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "o",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "o"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "p",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "p"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "q",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "q"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "r",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "r"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "s",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "s"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "t",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "t"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "u",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "u"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "v",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "v"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "w",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "w"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "x",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "x"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "y",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "y"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "z",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "z"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "0",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "0"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "1",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "1"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "2",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "2"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "3",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "3"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "4",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "4"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "5",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "5"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "6",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "6"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "7",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "7"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "8",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "8"
+        }
+      },
+      {
+        "command": "unikeys._key",
+        "key": "9",
+        "when": "unikeys.active && !editorTextFocus && !terminalFocus && unikeys.w5 != 2",
+        "args": {
+          "key": "9"
+        }
+      }
+    ],
+    "configuration": {
+      "title": "UniKeys",
+      "properties": {
+        "unikeys.keymap": {
+          "type": "object",
+          "default": {},
+          "markdownDescription": "键位状态机（树形）：每层键是一次状态转移，`command` 使节点成为可执行终态。推荐用 **UniKeys: 键位状态机编辑器** 可视化编辑，手工示例：`{\"g\": {\"children\": {\"d\": {\"command\": \"editor.action.revealDefinition\"}}}}`。与 `unikeys.sequences` 合并生效，冲突时后者覆盖。",
+          "additionalProperties": true
+        },
+        "unikeys.sequences": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "keys",
+              "command"
+            ],
+            "properties": {
+              "keys": {
+                "type": "string",
+                "description": "空格分隔的按键序列，如 'g d'、't enter'。token：单字符（a-z 0-9）或 enter/tab/space/escape/backspace/delete/up/down/left/right/home/end/pageup/pagedown"
+              },
+              "command": {
+                "type": "string",
+                "description": "命中的 VSCode 命令 id（任意命令：workbench.*、unimap.*、其他扩展……）"
+              },
+              "args": {
+                "description": "传给命令的参数（可选）"
+              },
+              "label": {
+                "type": "string",
+                "description": "说明（状态栏提示，可选）"
+              }
+            }
+          },
+          "default": [
+            {
+              "keys": "k k",
+              "command": "workbench.action.showCommands",
+              "label": "命令面板"
+            },
+            {
+              "keys": "f f",
+              "command": "workbench.action.quickOpen",
+              "label": "快速打开"
+            },
+            {
+              "keys": "w w",
+              "command": "workbench.action.closeActiveEditor",
+              "label": "关闭编辑器"
+            },
+            {
+              "keys": "u o",
+              "command": "unimap.open",
+              "label": "打开 UniMap 面板"
+            },
+            {
+              "keys": "u n",
+              "command": "unimap.newMap",
+              "label": "新建导图"
+            },
+            {
+              "keys": "h",
+              "command": "unikeys.browse.left",
+              "label": "向左穿梭视窗"
+            },
+            {
+              "keys": "l",
+              "command": "unikeys.browse.right",
+              "label": "向右穿梭视窗"
+            },
+            {
+              "keys": "j",
+              "command": "unikeys.browse.down",
+              "label": "向下跳到终端"
+            },
+            {
+              "keys": "k",
+              "command": "unikeys.browse.up",
+              "label": "向上回到代码"
+            },
+            {
+              "keys": "H",
+              "command": "unikeys.browse.toggleSidebar",
+              "label": "开关主侧边栏"
+            },
+            {
+              "keys": "J",
+              "command": "unikeys.browse.togglePanel",
+              "label": "开关底部终端"
+            },
+            {
+              "keys": "L",
+              "command": "unikeys.browse.toggleAuxbar",
+              "label": "开关辅助右侧栏"
+            },
+            {
+              "keys": "z",
+              "command": "unikeys.browse.zen",
+              "label": "Zen 纯净沉浸"
+            }
+          ],
+          "description": "前缀序列键绑定。按 leader（默认 Alt+U）后依次键入序列即执行命令；Esc/超时/失配自动退出。leader 键可在键盘快捷方式里改绑 unikeys.leader。"
+        },
+        "unikeys.timeoutMs": {
+          "type": "number",
+          "default": 2000,
+          "minimum": 200,
+          "maximum": 10000,
+          "description": "序列捕获超时（毫秒），超时自动退出。"
+        },
+        "unikeys.enableHintJump": {
+          "type": "boolean",
+          "default": true,
+          "description": "启用微观字母飞梭跳跃导航（Hint Jump Navigation，Alt+J 触发）。"
+        },
+        "unikeys.hintAlphabet": {
+          "type": "string",
+          "default": "asdfghjklqwertyuiopzxcvbnm",
+          "description": "字母飞梭标签的生成字母候选集（默认双手 Homerow 优先）。"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "watch": "tsc -p . --watch",
+    "test": "node --test \"out/unikeys/tests/**/*.test.js\"",
+    "package": "vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.6.0"
+  }
+}

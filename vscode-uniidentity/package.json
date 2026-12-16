@@ -1,0 +1,119 @@
+{
+  "name": "uniidentity",
+  "displayName": "UniIdentity",
+  "description": "UniIdentity VSCode extension for managing SOUL.md, WORLD.md, SYSTEM.md, and custom identity prompt fragments backed by UniStorage Materials Vault",
+  "version": "0.1.0",
+  "publisher": "union",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "uniidentity",
+    "union",
+    "unistorage",
+    "soul",
+    "system-prompt",
+    "identity"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "uniidentity",
+          "title": "UniIdentity",
+          "icon": "media/uniidentity.svg"
+        }
+      ]
+    },
+    "views": {
+      "uniidentity": [
+        {
+          "id": "uniidentity.tree",
+          "name": "Identities"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "uniidentity.newIdentity",
+        "title": "UniIdentity: New Identity",
+        "icon": "$(add)"
+      },
+      {
+        "command": "uniidentity.openStudio",
+        "title": "UniIdentity: Open Studio",
+        "icon": "$(preview)"
+      },
+      {
+        "command": "uniidentity.mountFolder",
+        "title": "UniIdentity: Mount Identity Folder",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "uniidentity.refresh",
+        "title": "UniIdentity: Refresh",
+        "icon": "$(refresh)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "uniidentity.openStudio",
+          "when": "view == uniidentity.tree",
+          "group": "navigation@1"
+        },
+        {
+          "command": "uniidentity.newIdentity",
+          "when": "view == uniidentity.tree",
+          "group": "navigation@2"
+        },
+        {
+          "command": "uniidentity.mountFolder",
+          "when": "view == uniidentity.tree",
+          "group": "navigation@3"
+        },
+        {
+          "command": "uniidentity.refresh",
+          "when": "view == uniidentity.tree",
+          "group": "navigation@4"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "UniIdentity",
+      "properties": {
+        "uniidentity.serverUrl": {
+          "type": "string",
+          "default": "auto",
+          "markdownDescription": "UniEngine Gateway URL (`POST /rpc`). Defaults to `auto` (`uniidentity.serverUrl` -> `unimap.serverUrl` -> `UNI_SERVER_URL` -> `~/.union/active-server.json` -> `http://127.0.0.1:47290`)."
+        },
+        "uniidentity.rootOverride": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Optional explicit directory path for Identities root (overrides `<materialsRoot>/Identities`)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p . --noEmit && node esbuild.mjs",
+    "watch": "node esbuild.mjs",
+    "test": "npm run compile && node --test tests/*.test.mjs",
+    "package": "npm run compile && npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.85.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  }
+}

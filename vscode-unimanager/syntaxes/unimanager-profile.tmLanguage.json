@@ -1,0 +1,13 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "UniManager Project Profile",
+  "scopeName": "source.json.unimanager-profile",
+  "fileTypes": [
+    "umpp"
+  ],
+  "patterns": [
+    {
+      "include": "source.json"
+    }
+  ]
+}

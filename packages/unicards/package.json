@@ -1,0 +1,30 @@
+{
+  "name": "@uni/unicards",
+  "version": "0.1.0",
+  "description": "Unicards 间隔重复记忆卡领域内核（对标 Anki）：FSRS-5 调度器、Cloze/模板渲染引擎、Anki 风格检索 DSL 与演示数据，纯 TypeScript 零原生/DOM 依赖",
+  "type": "module",
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js",
+      "default": "./dist/src/index.js"
+    }
+  },
+  "files": [
+    "dist/src"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test dist/test/*.test.js"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0",
+    "@types/node": "^22.10.0"
+  },
+  "dependencies": {
+    "katex": "^0.16.27"
+  },
+  "license": "MIT"
+}

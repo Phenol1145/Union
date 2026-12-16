@@ -1,0 +1,3 @@
+- insert:
+    - id: tool-unilab
+      name: '@union/dsh-plugin-unilab'

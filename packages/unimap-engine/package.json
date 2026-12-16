@@ -1,0 +1,47 @@
+{
+  "name": "@uni/unimap-engine",
+  "version": "0.1.0",
+  "description": "Universal pure TypeScript engine for Unimap: AST model, mind-map layouts, radar geometry, and .um/.olook codecs",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./model": {
+      "types": "./dist/model/index.d.ts",
+      "default": "./dist/model/index.js"
+    },
+    "./layout": {
+      "types": "./dist/layout/index.d.ts",
+      "default": "./dist/layout/index.js"
+    },
+    "./geometry": {
+      "types": "./dist/geometry/index.d.ts",
+      "default": "./dist/geometry/index.js"
+    },
+    "./codec": {
+      "types": "./dist/codec/index.d.ts",
+      "default": "./dist/codec/index.js"
+    },
+    "./sdk": {
+      "types": "./dist/sdk/index.d.ts",
+      "default": "./dist/sdk/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsc -p tsconfig.json && node --test 'test/**/*.test.ts'",
+    "clean": "rm -rf dist"
+  },
+  "keywords": [
+    "unimap",
+    "mindmap",
+    "layout",
+    "engine",
+    "codec"
+  ],
+  "license": "MIT"
+}

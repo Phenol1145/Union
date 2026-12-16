@@ -1,0 +1,3 @@
+- insert:
+    - id: tool-unimap
+      name: '@union/dsh-plugin-unimap'

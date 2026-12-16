@@ -1,0 +1,187 @@
+{
+  "name": "unimanager",
+  "displayName": "UniManager",
+  "description": "UniManager thin-client VSCode extension for Plane-compatible project management, Kanban boards, cycles, roadmaps, UniAgents dispatch, and UniEngine Gateway sync",
+  "version": "0.4.0",
+  "publisher": "union",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Phenol1145/Union.git",
+    "directory": "vscode-unimanager"
+  },
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Visualization"
+  ],
+  "keywords": [
+    "unimanager",
+    "uniengine",
+    "kanban",
+    "plane",
+    "cycles",
+    "roadmap",
+    "uniagents"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "unimanager-profile",
+        "aliases": [
+          "UniManager Project Profile",
+          "UniManager Project Profile (.umpp)",
+          "unimanager-profile"
+        ],
+        "extensions": [
+          ".umpp"
+        ],
+        "mimetypes": [
+          "application/json"
+        ],
+        "configuration": "./unimanager-profile-language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "unimanager-profile",
+        "scopeName": "source.json.unimanager-profile",
+        "path": "./syntaxes/unimanager-profile.tmLanguage.json"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "unimanager",
+          "title": "UniManager",
+          "icon": "media/unimanager.svg"
+        }
+      ]
+    },
+    "views": {
+      "unimanager": [
+        {
+          "id": "unimanager.sidebar",
+          "name": "UniManager",
+          "type": "webview"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "unimanager.openWorkbench",
+        "title": "UniManager: Open Workbench",
+        "icon": "$(project)"
+      },
+      {
+        "command": "unimanager.refresh",
+        "title": "UniManager: Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "unimanager.createProject",
+        "title": "UniManager: Create Project",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "unimanager.createIssue",
+        "title": "UniManager: Create Issue",
+        "icon": "$(add)"
+      },
+      {
+        "command": "unimanager.bakeProduct",
+        "title": "UniManager: Bake Product Report",
+        "icon": "$(file-text)"
+      },
+      {
+        "command": "unimanager.openProfileFile",
+        "title": "UniManager: 打开项目档案 (.umpp)",
+        "icon": "$(json)"
+      },
+      {
+        "command": "unimanager.linkWorkspaceFolder",
+        "title": "UniManager: 挂载文件夹 (UniStorage / 外部)",
+        "icon": "$(folder-library)"
+      },
+      {
+        "command": "unimanager.setServerUrl",
+        "title": "UniManager: Configure UniEngine Server URL",
+        "icon": "$(cloud)"
+      },
+      {
+        "command": "unimanager.checkServer",
+        "title": "UniManager: Reconnect UniEngine Server",
+        "icon": "$(plug)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "unimanager.openWorkbench",
+          "when": "view == unimanager.sidebar",
+          "group": "navigation@1"
+        },
+        {
+          "command": "unimanager.createProject",
+          "when": "view == unimanager.sidebar",
+          "group": "navigation@2"
+        },
+        {
+          "command": "unimanager.createIssue",
+          "when": "view == unimanager.sidebar",
+          "group": "navigation@3"
+        },
+        {
+          "command": "unimanager.bakeProduct",
+          "when": "view == unimanager.sidebar",
+          "group": "navigation@4"
+        },
+        {
+          "command": "unimanager.refresh",
+          "when": "view == unimanager.sidebar",
+          "group": "navigation@5"
+        },
+        {
+          "command": "unimanager.checkServer",
+          "when": "view == unimanager.sidebar",
+          "group": "1_server@1"
+        },
+        {
+          "command": "unimanager.setServerUrl",
+          "when": "view == unimanager.sidebar",
+          "group": "1_server@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "UniManager",
+      "properties": {
+        "unimanager.serverUrl": {
+          "type": "string",
+          "default": "auto",
+          "markdownDescription": "UniEngine Server URL (`POST /rpc` + `WS /ws`). Defaults to `auto` (falls back through `unimanager.serverUrl` -> `unimap.serverUrl` -> active server discovery `~/.union/active-server.json` -> `http://127.0.0.1:47290`)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p . --noEmit && node esbuild.mjs",
+    "watch": "node esbuild.mjs",
+    "test": "npm run compile && node scripts/verify-html.mjs && node --test tests/*.test.mjs",
+    "package": "npm run compile && npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@uni/gateway-client": "workspace:*",
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.85.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  }
+}
