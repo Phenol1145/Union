@@ -3405,6 +3405,24 @@ function mountDefaultNamespaces(gateway: UniGateway): void {
       return kernels.pointer.resolve(idOrAlias);
     });
 
+    // UniPapers only needs pointer identities. Keep the query literal and never
+    // expose node properties, contents, or a caller-provided SQL expression.
+    gateway.registerMethod('pointer', 'search', async (p) => {
+      const query = requireString(p, 'query').trim();
+      const kind = optionalString(p, 'kind') ?? null;
+      const limit = optionalNumber(p, 'limit') ?? 20;
+      if (!query || query.length > 512 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+        throw GatewayError.invalidParams('Expected a query of 1–512 characters and a limit of 1–100');
+      }
+      const matches = gateway.services.kernels!.db.sqlQuery(
+        `SELECT id, kind, label FROM nodes
+         WHERE (? IS NULL OR kind = ?) AND (id = ? OR instr(lower(label), lower(?)) > 0)
+         ORDER BY label, id LIMIT ?`,
+        [kind, kind, query, query, limit]
+      );
+      return { matches };
+    });
+
     gateway.registerMethod('pointer', 'compose', async (p) => {
       const kernels = gateway.services.kernels!;
       if (!Array.isArray(p.members)) {

@@ -14,6 +14,8 @@ import {
   type WebTransport,
 } from '../dist/kernels/index.js';
 import { ProductExportService } from '../dist/product/index.js';
+import { UniGateway } from '../dist/gateway/index.js';
+import { mountManagerNamespace } from '../dist/gateway/designManagerNamespaces.js';
 import {
   MANAGER_BLOCKS_REL,
   MANAGER_CYCLE_KIND,
@@ -146,6 +148,56 @@ describe('UniManager Engine (ManagerSubengine)', () => {
     }
     const testSrc = await fs.readFile(THIS_TEST_FILE, 'utf8');
     assert.equal(EMOJI_RE.test(testSrc), false, 'test file must not contain colored Unicode emojis');
+  });
+
+  it('guarded issue creation requires both the internal project ID and its exact key', () => {
+    const project = manager.createProject({ key: 'FLOW_A', name: 'Scoped', planeProjectId: 'external-id' });
+    // These all resolve to the right key but are not the approved internal ID.
+    for (const target of [project.key, project.pointerId, 'external-id', 'manager://project/FLOW_A']) {
+      assert.equal(manager.getProject(target)?.id, project.id);
+      assert.throws(() => manager.createIssue({
+        projectIdOrKey: target, expectedProjectKey: project.key, title: 'Rejected',
+      }), /project identity conflict/i);
+    }
+    assert.throws(() => manager.createIssue({
+      projectIdOrKey: project.id, expectedProjectKey: 'FLOW_B', title: 'Rejected',
+    }), /project identity conflict/i);
+    assert.deepEqual(manager.listIssues(), []);
+    assert.deepEqual(manager.getProject(project.id), project);
+    assert.ok(!kernels.pointer.resolve('manager://issue/FLOW_A-1'));
+    const issue = manager.createIssue({
+      projectIdOrKey: project.id, expectedProjectKey: project.key, title: 'Approved',
+    });
+    assert.equal(issue.identifier, 'FLOW_A-1');
+    assert.equal(manager.createIssue({ projectIdOrKey: project.key, title: 'Legacy' }).identifier, 'FLOW_A-2');
+  });
+
+  it('manager.issueCreate rejects malformed and mismatched guards without writes or events', async () => {
+    const project = manager.createProject({ key: 'FLOW', name: 'Scoped' });
+    const gateway = new UniGateway({ services: { manager } });
+    mountManagerNamespace(gateway);
+    const events: Record<string, unknown>[] = [];
+    const unsubscribe = gateway.onGatewayEvent(event => events.push(event));
+    const create = (projectIdOrKey: string, expectedProjectKey: unknown) => gateway.handle({
+      ns: 'manager', method: 'issueCreate', params: { projectIdOrKey, expectedProjectKey, title: 'Example' },
+    });
+    try {
+      for (const invalid of ['', ' ', 'FLOW ', 'flow', '9', 'ABC-DEF', 'A'.repeat(17), null, false, [], 0]) {
+        const result = await create(project.id, invalid);
+        assert.equal(result.error?.code, 'INVALID_PARAMS');
+      }
+      assert.equal((await create(project.id, 'OTHER')).error?.code, 'CONFLICT');
+      assert.equal((await create(project.key, project.key)).error?.code, 'CONFLICT');
+      assert.deepEqual(manager.listIssues(), []);
+      assert.deepEqual(manager.getProject(project.id), project);
+      assert.deepEqual(events, []);
+      assert.equal((await create(project.id, project.key)).ok, true);
+      assert.equal(manager.listIssues()[0]?.identifier, 'FLOW-1');
+      assert.equal(events.length, 1);
+    } finally {
+      unsubscribe();
+      await gateway.dispose();
+    }
   });
 
   it('1. registers all 5 pointer kinds, aliases, and sequential KEY-N numbering per project', () => {

@@ -907,6 +907,13 @@ export function mountManagerNamespace(gateway: UniGateway): void {
         planeIssueId: optNullableStr(p, 'planeIssueId'),
         completedAt: optNullableNum(p, 'completedAt'),
       };
+      // optStr would discard null and empty guards. Never downgrade an explicit guard.
+      if (Object.hasOwn(p, 'expectedProjectKey')) {
+        if (typeof p.expectedProjectKey !== 'string' || p.projectIdOrKey !== input.projectIdOrKey) {
+          throw GatewayError.invalidParams('Guarded issue creation requires projectIdOrKey and expectedProjectKey');
+        }
+        input.expectedProjectKey = p.expectedProjectKey;
+      }
       try {
         const issue = requireManager().createIssue(input);
         emitManagerUpdated('issue.created', {

@@ -59,7 +59,7 @@ $$\text{Artifact}_A \;\xrightarrow{\;\mathrm{Lift}_A\;}\; \text{Typed IR} \;\xri
 |  - External Agent Bridges: `@uni/uni-mcp` (MCP stdio) & DSH Tool Plugins     |
 |  - Transport SDK: `@uni/gateway-client` (Zero-Config Discovery + Rebinding)  |
 +------------------------------------------------------------------------------+
-                      |  HTTP JSON-RPC 2.0 (/rpc) + WS (/ws)
+                      |  UniEngine JSON (POST /rpc) + WS (/ws)
                       v
 +------------------------------------------------------------------------------+
 |  Layer 3: Typed IR Kernel (`UniEngine` @ 127.0.0.1:47290)                    |
@@ -211,15 +211,20 @@ ue dsh switch slot-b
 ue dsh rollback
 ```
 
-### 5.3 网关协议与零配置发现链
+### 5.3 网关协议与实例发现
 
-- **传输端点**：
-  - `GET /health`：轻量健康探针（返回实例版本、三空间路径、已注册 RPC 方法数与耗时）；
-  - `POST /rpc`：标准 JSON-RPC 2.0 请求通道，承载全部 Typed IR 读写算子；
-  - `WS /ws`：全双工事件总线，向所有薄客户端广播变更事件（如 `unidit.types.updated`、`design.updated`、`manager.updated`、`search.event`、`lab.trace.recorded` 等）。
-- **客户端自动发现优先级（`@uni/gateway-client`）**：
-  1. 显式传入的 `serverUrl` 参数；
-  2. 环境变量 `UNI_SERVER_URL`（或 `UNION_GATEWAY_URL`）；
-  3. 活跃实例指针文件 `~/.union/active-server.json`（由 `ue use` 原子更新，支持客户端动态热重连）；
-  4. 本地默认兜底地址 `http://127.0.0.1:47290`。
-- **外部 Agent 协议入口**：独立无 VSCode 依赖的 `@uni/uni-mcp`（stdio JSON-RPC 2.0）与 `packages/dsh-plugin-*` 工具桥，经由同一 Gateway 边界与策略守卫访问 Typed IR 算子。
+**UniEngine 网关**用 `POST /rpc` 收发 JSON 对象。`ns` 是命名空间，`method` 是方法名。调用 `storage.views.list` 时，`storage.views` 整体作为命名空间传入。`params` 可以省略，提供时必须是对象。
+
+```json
+{"id":"demo-1","ns":"storage.views","method":"list","params":{},"client":"dsh"}
+```
+
+客户端发送字符串 `id` 并核对响应的 `id`、`ns` 和 `method`。只有 HTTP 请求成功且响应含 `ok: true`、没有 `error` 字段时，才可以解包 `result`。业务失败可能返回 HTTP 200 和 `ok: false`，此时应检查 `error.code`。
+
+启用网关令牌后，`POST /rpc` 同时检查 `Authorization: Bearer …` 和请求体里的 `auth.token`。两处使用同一个令牌。请求头和请求体都需要脱敏。`GET /health` 会返回版本、可用空间路径、方法数和时间戳。`WS /ws` 实时广播 RPC 事件和 Vault 切换通知，不提供历史重放。健康探针和事件通道均不受该令牌保护，服务应限制在回环地址或受控网络内。
+
+**客户端与工具入口**
+
+- `@uni/gateway-client` 优先使用显式 `serverUrl`。省略或配置为 `auto` 时，依次查找 `UNI_SERVER_URL`、`~/.union/active-server.json` 和本地健康实例，最后回落至 `http://127.0.0.1:47290`。`UNI_STATE_DIR` 可替换默认状态目录 `~/.union`。
+- 九个 `packages/dsh-plugin-*` 插件直接调用 `POST /rpc`。它们依次使用 `config.serverUrl`、`UNI_SERVER_URL`、活跃实例文件和默认地址，不扫描备选实例。`config.token` 优先于 `UNION_GATEWAY_TOKEN`。插件拒绝跟随 HTTP 重定向。见 [DSH 网关集成测试](../../scripts/workflow/dsh-gateway.test.mjs)。
+- `@uni/uni-mcp` 通过 stdio 对外提供 MCP JSON-RPC 2.0。它把工具调用转换为上述 UniEngine 网关请求。网关地址优先使用 `--url`，其次使用 `UNION_GATEWAY_URL`，再按客户端的自动发现顺序解析。

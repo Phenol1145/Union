@@ -390,6 +390,8 @@ export interface UpdateProjectInput {
 
 export interface CreateIssueInput {
   projectIdOrKey: string;
+  /** When supplied, projectIdOrKey must be the exact internal ID of the project with this key. */
+  expectedProjectKey?: string;
   title: string;
   descriptionMd?: string;
   stateGroup?: ManagerStateGroup;

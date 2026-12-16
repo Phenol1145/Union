@@ -783,7 +783,7 @@ export class GatewayRemoteClient {
     }
   }
 
-  /** 原始请求：返回完整网关响应（不抛错；auto 模式网络失败自愈重试一次） */
+  /** 原始请求保留业务错误响应。传输失败或协议错误时抛出 GatewayClientError。 */
   public async request(
     ns: string,
     method: string,
@@ -853,7 +853,17 @@ export class GatewayRemoteClient {
     try {
       body = (await res.json()) as GatewayResponse;
     } catch {
-      throw new GatewayClientError('NETWORK_ERROR', `网关响应不可解析 (${request.ns}.${request.method})`);
+      // 已收到响应，原请求可能已生效。协议错误不能触发切换实例后重放。
+      throw new GatewayClientError('INTERNAL', `网关响应不可解析 (${request.ns}.${request.method})`);
+    }
+    if (
+      !body || typeof body !== 'object' || Array.isArray(body) ||
+      typeof body.ok !== 'boolean' || body.id !== request.id ||
+      body.ns !== request.ns || body.method !== request.method ||
+      (body.error !== undefined &&
+        (body.ok || !body.error || typeof body.error.code !== 'string' || typeof body.error.message !== 'string'))
+    ) {
+      throw new GatewayClientError('INTERNAL', `网关响应无效或不匹配 (${request.ns}.${request.method})`);
     }
     return body;
   }
@@ -865,7 +875,7 @@ export class GatewayRemoteClient {
     params?: Record<string, unknown>
   ): Promise<T> {
     const response = await this.request(ns, method, params);
-    if (!response.ok) {
+    if (response.ok !== true) {
       throw new GatewayClientError(
         response.error?.code ?? 'INTERNAL',
         response.error?.message ?? '网关调用失败',

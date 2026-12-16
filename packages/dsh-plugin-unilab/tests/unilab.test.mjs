@@ -69,7 +69,10 @@ async function startMockRpcServer(handler) {
       const response = handler(body, req);
       const statusCode = response.statusCode ?? 200;
       res.writeHead(statusCode, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(response.payload));
+      res.end(JSON.stringify({
+        id: body.id, ns: body.ns, method: body.method, ok: !response.payload.error,
+        ...response.payload,
+      }));
     });
   });
 
@@ -150,40 +153,27 @@ test('Gateway URL and Bearer token resolution priority', () => {
   }
 });
 
-test('UniLab tools invoke UniEngine JSON-RPC methods with exact params and render cleanly', async () => {
+test('UniLab tools invoke UniEngine Gateway RPC methods with exact params and render cleanly', async () => {
   const rpcServer = await startMockRpcServer((body) => {
-    if (body.method === 'lab.ptc.exec') {
-      return {
-        payload: {
-          jsonrpc: '2.0',
-          id: body.id,
-          result: { stdout: '42\n', stderr: '', status: 'ok', sessionId: body.params.sessionId ?? 'default' },
-        },
-      };
+    if (body.ns === 'lab.ptc' && body.method === 'exec') {
+      return { payload: { result: { stdout: '42\n', stderr: '', status: 'ok', sessionId: body.params.sessionId } } };
     }
-    if (body.method === 'lab.traces.list') {
-      return {
-        payload: {
-          jsonrpc: '2.0',
-          id: body.id,
-          result: { traces: [{ id: 'tr-1', code: 'print(42)' }] },
-        },
-      };
+    if (body.ns === 'lab' && body.method === 'listTraces') {
+      return { payload: { result: { traces: [{ id: 'tr-1', code: 'print(42)' }] } } };
     }
-    if (body.method === 'lab.notebooks.run') {
-      return {
-        payload: {
-          jsonrpc: '2.0',
-          id: body.id,
-          result: { path: body.params.path, cellIndex: body.params.cellIndex, executed: 1 },
-        },
-      };
+    if (body.ns === 'lab' && body.method === 'openNotebook') {
+      return { payload: { result: { cells: [
+        { cellType: 'markdown', source: 'Intro' },
+        { cellType: 'code', source: 'print(1)' },
+        { cellType: 'code', source: 'print(2)' },
+      ] } } };
+    }
+    if (body.ns === 'lab' && body.method === 'executeCell') {
+      return { payload: { result: { ok: true, cellIndex: body.params.cellIndex } } };
     }
     return {
       payload: {
-        jsonrpc: '2.0',
-        id: body.id,
-        error: { code: -32601, message: `Unknown method ${body.method}` },
+        error: { code: 'METHOD_NOT_FOUND', message: `Unknown method ${body.method}` },
       },
     };
   });
@@ -202,25 +192,36 @@ test('UniLab tools invoke UniEngine JSON-RPC methods with exact params and rende
 
     const tracesTool = harness.registered.get('unilab_traces');
     const tracesOut = await tracesTool.execute({ limit: 10 });
-    assert.equal(tracesOut.method, 'lab.traces.list');
+    assert.equal(tracesOut.method, 'lab.listTraces');
     assert.equal(tracesOut.result.traces.length, 1);
 
     const nbTool = harness.registered.get('unilab_notebook_run');
     const nbOut = await nbTool.execute({ path: 'notebooks/demo.ipynb', cellIndex: 2 });
-    assert.equal(nbOut.method, 'lab.notebooks.run');
+    assert.equal(nbOut.method, 'lab.executeCell');
     assert.equal(nbOut.result.cellIndex, 2);
 
-    assert.equal(rpcServer.requests.length, 3);
+    assert.equal(rpcServer.requests.length, 4);
     assert.equal(rpcServer.requests[0].url, '/rpc');
     assert.equal(rpcServer.requests[0].headers.authorization, 'Bearer secret-lab-token');
-    assert.equal(rpcServer.requests[0].body.method, 'lab.ptc.exec');
+    assert.equal(rpcServer.requests[0].body.ns, 'lab.ptc');
+    assert.equal(rpcServer.requests[0].body.method, 'exec');
+    assert.equal(rpcServer.requests[0].body.auth.token, 'secret-lab-token');
     assert.deepEqual(rpcServer.requests[0].body.params, { code: 'print(42)', sessionId: 'sess-1', timeoutMs: 5000 });
 
-    assert.equal(rpcServer.requests[1].body.method, 'lab.traces.list');
+    assert.equal(rpcServer.requests[1].body.method, 'listTraces');
     assert.deepEqual(rpcServer.requests[1].body.params, { limit: 10 });
 
-    assert.equal(rpcServer.requests[2].body.method, 'lab.notebooks.run');
-    assert.deepEqual(rpcServer.requests[2].body.params, { path: 'notebooks/demo.ipynb', cellIndex: 2 });
+    assert.equal(rpcServer.requests[2].body.method, 'openNotebook');
+    assert.deepEqual(rpcServer.requests[2].body.params, { relPath: 'notebooks/demo.ipynb' });
+    assert.equal(rpcServer.requests[3].body.method, 'executeCell');
+    assert.deepEqual(rpcServer.requests[3].body.params, {
+      sessionId: 'nb:notebooks/demo.ipynb', code: 'print(2)', language: 'python', cellIndex: 2,
+    });
+    const full = await nbTool.execute({ path: 'notebooks/demo.ipynb' });
+    assert.deepEqual(full.result.outputs.map(o => o.cellIndex), [1, 2]);
+    await assert.rejects(nbTool.execute({ path: 'notebooks/demo.ipynb', cellIndex: 0 }), /No executable/);
+    await assert.rejects(nbTool.execute({ path: '../demo.ipynb' }), /Vault-relative/);
+    assert.equal(rpcServer.requests.filter(r => r.body.method === 'executeCell').length, 3);
 
     harness.teardown();
   } finally {
@@ -228,12 +229,35 @@ test('UniLab tools invoke UniEngine JSON-RPC methods with exact params and rende
   }
 });
 
-test('UniLab tools surface JSON-RPC and validation errors cleanly', async () => {
+test('UniLab stops before any later code cell on failed or malformed execution', async () => {
+  let result;
+  const rpcServer = await startMockRpcServer(body => ({
+    payload: { result: body.method === 'openNotebook' ? {
+      cells: ['first', 'second'].map(source => ({ cellType: 'code', source })),
+    } : result },
+  }));
+  const harness = createMockCordisContext();
+  try {
+    apply(harness.ctx, { serverUrl: rpcServer.baseUrl });
+    const run = () => harness.registered.get('unilab_notebook_run').execute({ path: 'demo.ipynb' });
+    result = { ok: false };
+    assert.equal((await run()).result.ok, false);
+    result = { ok: 'false' };
+    await assert.rejects(run(), /Invalid UniLab cell response/);
+    result = null;
+    await assert.rejects(run(), /Invalid UniLab cell response/);
+    const calls = rpcServer.requests.filter(r => r.body.method === 'executeCell');
+    assert.deepEqual(calls.map(r => r.body.params.code), ['first', 'first', 'first']);
+  } finally {
+    harness.teardown();
+    await rpcServer.close();
+  }
+});
+
+test('UniLab tools surface Gateway RPC and validation errors cleanly', async () => {
   const rpcServer = await startMockRpcServer((body) => ({
     payload: {
-      jsonrpc: '2.0',
-      id: body.id,
-      error: { code: -32000, message: 'Kernel busy' },
+      error: { code: 'CONFLICT', message: 'Kernel busy' },
     },
   }));
 
@@ -242,7 +266,7 @@ test('UniLab tools surface JSON-RPC and validation errors cleanly', async () => 
     apply(harness.ctx, { serverUrl: rpcServer.baseUrl });
 
     const evalTool = harness.registered.get('unilab_eval');
-    await assert.rejects(() => evalTool.execute({ code: '1/0' }), /Kernel busy/);
+    await assert.rejects(() => evalTool.execute({ code: '1/0' }), /HTTP 200, CONFLICT/);
     await assert.rejects(() => evalTool.execute({ code: '   ' }), /non-empty string "code"/);
 
     const nbTool = harness.registered.get('unilab_notebook_run');

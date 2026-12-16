@@ -69,7 +69,10 @@ async function startMockRpcServer(handler) {
       const response = handler(body, req);
       const statusCode = response.statusCode ?? 200;
       res.writeHead(statusCode, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(response.payload));
+      res.end(JSON.stringify({
+        id: body.id, ns: body.ns, method: body.method, ok: !response.payload.error,
+        ...response.payload,
+      }));
     });
   });
 
@@ -155,38 +158,30 @@ test('UniSearch tools tag actor=agent and agentSlotId and invoke exact RPC metho
   process.env.UNION_DSH_SLOT_ID = 'slot-alpha';
 
   const rpcServer = await startMockRpcServer((body) => {
-    if (body.method === 'search.query') {
+    if (body.ns === 'search' && body.method === 'query') {
       return {
         payload: {
-          jsonrpc: '2.0',
-          id: body.id,
           result: { items: [{ title: 'DeepSeek Harness', url: 'https://example.com/dsh' }] },
         },
       };
     }
-    if (body.method === 'search.fetch') {
+    if (body.ns === 'search' && body.method === 'fetch') {
       return {
         payload: {
-          jsonrpc: '2.0',
-          id: body.id,
           result: { url: body.params.url, markdown: '# Heading\nBody text' },
         },
       };
     }
-    if (body.method === 'search.clip') {
+    if (body.ns === 'search' && body.method === 'clip') {
       return {
         payload: {
-          jsonrpc: '2.0',
-          id: body.id,
           result: { clipped: true, materialId: 'mat-123' },
         },
       };
     }
     return {
       payload: {
-        jsonrpc: '2.0',
-        id: body.id,
-        error: { code: -32601, message: `Unknown method ${body.method}` },
+        error: { code: 'METHOD_NOT_FOUND', message: `Unknown method ${body.method}` },
       },
     };
   });
@@ -220,7 +215,8 @@ test('UniSearch tools tag actor=agent and agentSlotId and invoke exact RPC metho
 
     assert.equal(rpcServer.requests.length, 3);
     assert.equal(rpcServer.requests[0].headers.authorization, 'Bearer secret-search-token');
-    assert.equal(rpcServer.requests[0].body.method, 'search.query');
+    assert.equal(rpcServer.requests[0].body.auth.token, 'secret-search-token');
+    assert.equal(rpcServer.requests[0].body.method, 'query');
     assert.deepEqual(rpcServer.requests[0].body.params, {
       q: 'cordis plugin',
       limit: 5,
@@ -228,7 +224,7 @@ test('UniSearch tools tag actor=agent and agentSlotId and invoke exact RPC metho
       agentSlotId: 'slot-alpha',
     });
 
-    assert.equal(rpcServer.requests[1].body.method, 'search.fetch');
+    assert.equal(rpcServer.requests[1].body.method, 'fetch');
     assert.deepEqual(rpcServer.requests[1].body.params, {
       url: 'https://example.com/dsh',
       mode: 'markdown',
@@ -237,7 +233,7 @@ test('UniSearch tools tag actor=agent and agentSlotId and invoke exact RPC metho
       agentSlotId: 'slot-alpha',
     });
 
-    assert.equal(rpcServer.requests[2].body.method, 'search.clip');
+    assert.equal(rpcServer.requests[2].body.method, 'clip');
     assert.deepEqual(rpcServer.requests[2].body.params, {
       url: 'https://example.com/dsh',
       title: 'DSH Architecture',
@@ -268,8 +264,6 @@ test('UniSearch tools fall back to config.agentSlotId and handle errors cleanly'
     }
     return {
       payload: {
-        jsonrpc: '2.0',
-        id: body.id,
         result: { items: [] },
       },
     };
@@ -284,7 +278,7 @@ test('UniSearch tools fall back to config.agentSlotId and handle errors cleanly'
     assert.equal(rpcServer.requests[0].body.params.actor, 'agent');
     assert.equal(rpcServer.requests[0].body.params.agentSlotId, 'slot-from-config');
 
-    await assert.rejects(() => webTool.execute({ q: 'fail-me' }), /Upstream search unavailable/);
+    await assert.rejects(() => webTool.execute({ q: 'fail-me' }), /HTTP 502/);
     await assert.rejects(() => webTool.execute({ q: '' }), /non-empty string "q"/);
 
     const clipTool = harness.registered.get('unisearch_clip');

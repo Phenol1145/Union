@@ -5311,6 +5311,8 @@ export interface ManagerApi {
   }): Promise<ManagerProject>;
   issueCreate(params: {
     projectIdOrKey: string;
+    /** When supplied, projectIdOrKey must be the exact internal ID of the project with this key. */
+    expectedProjectKey?: string;
     title: string;
     descriptionMd?: string;
     stateGroup?: ManagerStateGroup;

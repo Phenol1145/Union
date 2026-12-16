@@ -197,6 +197,44 @@ t('错误响应转为 GatewayClientError 携带错误码', async () => {
   await new Promise(r => server.close(r));
 });
 
+t('只解包与请求一致的网关响应，保留 false、null 和无返回值', async () => {
+  let respond;
+  const client = createGatewayRemoteClient({
+    serverUrl: 'http://127.0.0.1:1',
+    fetchFn: async (_url, init) => {
+      const { id, ns, method } = JSON.parse(init.body);
+      return respond({ id, ns, method, ok: true });
+    },
+  });
+  try {
+    for (const result of [false, null, undefined]) {
+      respond = req => Response.json({ ...req, result });
+      assert.equal(await client.call('vault', 'info'), result);
+    }
+    for (const invalid of [
+      () => new Response('bad JSON'),
+      () => Response.json(null),
+      () => Response.json([]),
+      req => Response.json({ ...req, ok: 'false' }),
+      req => Response.json({ ...req, ok: undefined }),
+      req => Response.json({ ...req, id: 'other' }),
+      req => Response.json({ ...req, ns: 'other' }),
+      req => Response.json({ ...req, method: 'other' }),
+      req => Response.json({ ...req, error: null }),
+      req => Response.json({ ...req, error: { code: 'INTERNAL', message: 'bad' } }),
+      req => Response.json({ ...req, ok: false, error: { code: 42 } }),
+    ]) {
+      respond = invalid;
+      await assert.rejects(
+        client.request('vault', 'info'),
+        err => err instanceof GatewayClientError && err.code === 'INTERNAL'
+      );
+    }
+  } finally {
+    client.dispose();
+  }
+});
+
 t('服务端不可达时抛 NETWORK_ERROR', async () => {
   const client = createGatewayRemoteClient({ serverUrl: 'http://127.0.0.1:1', timeoutMs: 1500 });
   await assert.rejects(

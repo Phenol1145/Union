@@ -24,7 +24,7 @@ export interface GatewayServerOptions {
   gateway: UniGateway;
   host?: string;
   port?: number;
-  /** 鉴权令牌；设置后 /rpc 与 /ws 均要求携带 */
+  /** 设置后 /rpc 同时验证 Bearer 请求头和 auth.token。/health 与 /ws 不受此令牌保护。 */
   token?: string;
   /** 请求体大小上限（字节） */
   maxBodyBytes?: number;
@@ -269,6 +269,14 @@ export async function startGatewayServer(options: GatewayServerOptions): Promise
         request = JSON.parse(raw) as GatewayRequest;
       } catch {
         sendJson(res, 400, { ok: false, error: { code: 'INVALID_PARAMS', message: '请求体不是合法 JSON' } });
+        return;
+      }
+      if (
+        !request || typeof request !== 'object' || Array.isArray(request) ||
+        (request.params !== undefined &&
+          (!request.params || typeof request.params !== 'object' || Array.isArray(request.params)))
+      ) {
+        sendJson(res, 400, { ok: false, error: { code: 'INVALID_PARAMS', message: '请求体和 params 必须为 JSON 对象' } });
         return;
       }
       if (options.token) {

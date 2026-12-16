@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -5,7 +6,12 @@ import { join } from 'node:path';
 export const DEFAULT_GATEWAY_URL = 'http://127.0.0.1:47290';
 export const DEFAULT_TIMEOUT_MS = 30_000;
 
-let rpcRequestSeq = 0;
+// These clients ship as standalone, zero-dependency DSH packages. Keep their
+// transports in sync with scripts/dsh-plugin-matrix.test.mjs.
+const ERROR_CODES = new Set([
+  'UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND', 'METHOD_NOT_FOUND',
+  'INVALID_PARAMS', 'CONFLICT', 'TIMEOUT', 'INTERNAL',
+]);
 
 function trimNonEmpty(value) {
   if (typeof value !== 'string') return undefined;
@@ -75,106 +81,78 @@ export function toLosslessJson(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
-/**
- * Invoke a JSON-RPC 2.0 method on UniEngine Gateway (`POST ${url}/rpc`).
- *
- * @param {string} method
- * @param {Record<string, unknown>} params
- * @param {object} [options]
- * @returns {Promise<unknown>}
- */
-export async function callGatewayRpc(method, params = {}, options = {}) {
+/** Preserve the public qualified-name helper, including multi-part namespaces. */
+export async function callGatewayRpc(qualified, params = {}, options = {}) {
+  const dot = typeof qualified === 'string' ? qualified.lastIndexOf('.') : -1;
+  if (dot < 1) throw new TypeError('Expected a qualified UniEngine method');
+  return rpcCall(qualified.slice(0, dot), qualified.slice(dot + 1), params, options);
+}
+
+/** Native UniEngine POST /rpc. Never follow redirects with auth in the body. */
+export async function rpcCall(ns, method, params = {}, options = {}) {
+  if (!ns || !method || typeof ns !== 'string' || typeof method !== 'string') {
+    throw new TypeError('Expected a UniEngine namespace and method');
+  }
+  if (!params || typeof params !== 'object' || Array.isArray(params)) {
+    throw new TypeError('Expected a UniEngine params object');
+  }
   const config = options.config ?? {};
   const env = options.env ?? process.env;
   const baseUrl = resolveGatewayUrl(config, env);
+  let target;
+  try {
+    target = new URL(baseUrl);
+  } catch {
+    throw new TypeError('Invalid UniEngine URL');
+  }
+  if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password ||
+      target.search || target.hash) {
+    throw new TypeError('Invalid UniEngine URL');
+  }
   const token = resolveGatewayToken(config, env);
   const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
     ? options.timeoutMs
     : (Number.isFinite(config.timeoutMs) && config.timeoutMs > 0 ? config.timeoutMs : DEFAULT_TIMEOUT_MS);
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-
-  const id = ++rpcRequestSeq;
-  const controller = new AbortController();
-  let timedOut = false;
-
-  const onExternalAbort = () => {
-    controller.abort(options.signal?.reason ?? new Error(`RPC "${method}" aborted`));
-  };
-  if (options.signal) {
-    if (options.signal.aborted) {
-      onExternalAbort();
-    } else {
-      options.signal.addEventListener('abort', onExternalAbort, { once: true });
-    }
-  }
-
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort(new Error(`UniEngine RPC "${method}" timed out after ${timeoutMs}ms`));
-  }, timeoutMs);
-
-  const headers = {
-    'Content-Type': 'application/json',
-  };
+  const id = randomUUID();
+  const headers = { 'Content-Type': 'application/json' };
+  const request = { id, ns, method, params, client: 'dsh' };
   if (token) {
-    headers.Authorization = `Bearer ${token}`;
+    headers.Authorization = 'Bearer ' + token;
+    request.auth = { token };
   }
-
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  if (options.signal?.aborted) cancel();
+  else options.signal?.addEventListener('abort', cancel, { once: true });
+  const timer = setTimeout(cancel, timeoutMs);
+  let response;
+  let payload;
   try {
-    const response = await fetchImpl(`${baseUrl}/rpc`, {
+    response = await fetchImpl(baseUrl + '/rpc', {
       method: 'POST',
       headers,
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id,
-        method,
-        params,
-      }),
+      body: JSON.stringify(request),
       signal: controller.signal,
+      redirect: 'error',
     });
-
-    const text = await response.text();
-    let payload;
-    try {
-      payload = text.length > 0 ? JSON.parse(text) : {};
-    } catch {
-      throw new Error(`UniEngine RPC "${method}" returned non-JSON response (HTTP ${response.status}): ${text.slice(0, 200)}`);
-    }
-
-    if (!response.ok) {
-      const errMsg = payload?.error?.message || response.statusText || `HTTP ${response.status}`;
-      throw new Error(`UniEngine RPC "${method}" failed (HTTP ${response.status}): ${errMsg}`);
-    }
-
-    if (payload && typeof payload === 'object' && payload.error) {
-      const code = payload.error.code !== undefined ? ` [${payload.error.code}]` : '';
-      const message = payload.error.message || 'Unknown JSON-RPC error';
-      throw new Error(`UniEngine RPC "${method}" error${code}: ${message}`);
-    }
-
-    return toLosslessJson(payload?.result ?? null);
-  } catch (error) {
-    if (timedOut) {
-      throw new Error(`UniEngine RPC "${method}" timed out after ${timeoutMs}ms`);
-    }
-    throw error;
+    payload = JSON.parse(await response.text());
+  } catch {
+    // Transport errors and untrusted response text may contain credentials.
+    if (options.signal?.aborted) throw new Error('UniEngine RPC aborted');
+    if (controller.signal.aborted) throw new Error('UniEngine RPC timed out after ' + timeoutMs + 'ms');
+    if (response) throw new Error('Invalid UniEngine response (HTTP ' + response.status + ')');
+    throw new Error('UniEngine RPC transport failed');
   } finally {
     clearTimeout(timer);
-    if (options.signal) {
-      options.signal.removeEventListener('abort', onExternalAbort);
-    }
+    options.signal?.removeEventListener('abort', cancel);
   }
-}
-
-/**
- * Convenience helper to invoke a namespaced UniEngine RPC method (`${ns}.${method}`).
- *
- * @param {string} ns
- * @param {string} method
- * @param {Record<string, unknown>} [params]
- * @param {object} [options]
- * @returns {Promise<unknown>}
- */
-export function rpcCall(ns, method, params = {}, options = {}) {
-  return callGatewayRpc(`${ns}.${method}`, params, options);
+  if (!response.ok || payload?.ok !== true || payload.error !== undefined) {
+    const code = ERROR_CODES.has(payload?.error?.code) ? payload.error.code : 'RPC_ERROR';
+    throw new Error('UniEngine RPC failed (HTTP ' + response.status + ', ' + code + ')');
+  }
+  if (payload.id !== id || payload.ns !== ns || payload.method !== method) {
+    throw new Error('Mismatched UniEngine response');
+  }
+  return toLosslessJson(payload.result);
 }

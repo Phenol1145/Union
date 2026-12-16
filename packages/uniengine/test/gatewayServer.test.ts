@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { startGatewayServer } from '../dist/gateway/server.js';
 import { mountThinClientNamespaces } from '../dist/gateway/extend.js';
+import { CANONICAL_PLUGIN_ZONES } from '../dist/storage/index.js';
 import { UniGateway } from '../dist/index.js';
 import { GatewayRemoteClient } from '../../gateway-client/dist/index.js';
 
@@ -72,12 +73,17 @@ describe('UniEngine Gateway 网络服务（HTTP RPC + WS 事件 + 薄客户端�
     const maps = await clientA!.vault.list({});
     assert.deepEqual(maps.sort(), ['docs/笔记.um', '欢迎使用.um']);
     const entries = await clientA!.vault.listEntries({});
-    // 11 个规范插件分区目录 + docs + 欢迎使用.um
-    assert.equal(entries.length, 13);
-    const folder = entries.find(e => e.kind === 'folder' && e.path === 'docs');
+    // UniTime 在初始化时写入内置时间表，目录独立于 UniStorage 的规范分区。
+    const folders = [...CANONICAL_PLUGIN_ZONES.map(zone => zone.name), 'UniTime', 'docs']
+      .sort((a, b) => a.localeCompare(b));
+    assert.deepEqual(
+      entries.map(({ kind, name, path }) => ({ kind, name, path })),
+      [
+        ...folders.map(name => ({ kind: 'folder', name, path: name })),
+        { kind: 'map', name: '欢迎使用.um', path: '欢迎使用.um' },
+      ]
+    );
     const mapEntry = entries.find(e => e.kind === 'map');
-    assert.equal(folder?.path, 'docs');
-    assert.equal(mapEntry?.name, '欢迎使用.um');
     assert.ok((mapEntry?.mtimeMs ?? 0) > 0);
   });
 

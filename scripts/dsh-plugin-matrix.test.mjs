@@ -200,6 +200,11 @@ test('All 9 @union/dsh-plugin-* packages have valid manifests, JS syntax, Cordis
     const pkgDir = join(packagesDir, `dsh-plugin-${spec.key}`);
     assert.equal(existsSync(pkgDir), true, `missing package directory ${pkgDir}`);
 
+    // Installed standalone packages must contain the same native RPC client.
+    const reference = readFileSync(join(packagesDir, 'dsh-plugin-unimap', 'src', 'rpc.js'), 'utf8');
+    for (const dir of ['src', 'lib']) {
+      assert.equal(readFileSync(join(pkgDir, dir, 'rpc.js'), 'utf8'), reference, spec.pkgName);
+    }
     const manifestPath = join(pkgDir, 'package.json');
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
     assert.equal(manifest.name, spec.pkgName);
@@ -261,9 +266,11 @@ test('All 9 @union/dsh-plugin-* packages have valid manifests, JS syntax, Cordis
 test('All 7 new DSH plugins invoke expected UniEngine RPC methods over POST /rpc', async () => {
   const rpcServer = await startMockRpcServer((body) => ({
     payload: {
-      jsonrpc: '2.0',
+      ok: true,
+      ns: body.ns,
+      method: body.method,
       id: body.id,
-      result: { echoedMethod: body.method, echoedParams: body.params },
+      result: { echoedMethod: body.ns + '.' + body.method, echoedParams: body.params },
     },
   }));
 
@@ -326,7 +333,14 @@ test('All 7 new DSH plugins invoke expected UniEngine RPC methods over POST /rpc
     }
 
     assert.equal(rpcServer.requests.length, cases.length);
-    for (const req of rpcServer.requests) {
+    for (const [i, req] of rpcServer.requests.entries()) {
+      const method = cases[i].expectedMethod;
+      const dot = method.lastIndexOf('.');
+      assert.equal(req.method, 'POST');
+      assert.equal(req.body.ns, method.slice(0, dot));
+      assert.equal(req.body.method, method.slice(dot + 1));
+      assert.equal(typeof req.body.id, 'string');
+      assert.equal(req.body.auth.token, 'matrix-test-token');
       assert.equal(req.url, '/rpc');
       assert.equal(req.headers.authorization, 'Bearer matrix-test-token');
     }
@@ -336,5 +350,45 @@ test('All 7 new DSH plugins invoke expected UniEngine RPC methods over POST /rpc
     }
   } finally {
     await rpcServer.close();
+  }
+});
+
+test('All nine clients reject unsuccessful, redirected or mismatched responses without echoing credentials', async () => {
+  for (const { key } of ALL_PLUGINS) {
+    const { callGatewayRpc } = await import(pathToFileURL(join(packagesDir, 'dsh-plugin-' + key, 'lib/index.js')).href);
+    const token = 'sentinel-' + key;
+    const call = (respond) => callGatewayRpc('storage.views.list', {}, {
+      config: { serverUrl: 'http://127.0.0.1:1', token },
+      fetchImpl: async (_url, init) => {
+        assert.equal(init.redirect, 'error');
+        const { id, ns, method, auth } = JSON.parse(init.body);
+        assert.equal(ns, 'storage.views');
+        assert.equal(method, 'list');
+        assert.ok(auth.token === token && init.headers.Authorization === 'Bearer ' + token);
+        return respond({ id, ns, method, ok: true });
+      },
+    });
+    for (const params of [null, [], 0, false, 'bad']) {
+      await assert.rejects(callGatewayRpc('vault.info', params, {
+        fetchImpl: () => assert.fail('invalid params must not leave the client'),
+      }), /params object/);
+    }
+    assert.equal(await call(req => Response.json({ ...req, result: false })), false);
+    for (const bad of [
+      () => new Response(token, { status: 502 }),
+      () => Response.json({ ok: false, error: { code: 'FORBIDDEN', message: token } }),
+      () => Response.json(null),
+      req => Response.json({ ...req, ok: 'false' }),
+      req => Response.json({ ...req, error: 0 }),
+      req => Response.json({ ...req, error: null }),
+      req => Response.json({ ...req, ok: false }),
+      req => Response.json({ ...req, method: 'wrong' }),
+      req => Response.json({ ...req, ns: 'wrong' }),
+      req => Response.json({ ...req, id: 'wrong' }),
+      () => Response.json({ result: 'missing ok' }),
+      () => { throw new Error(token); },
+    ]) {
+      await assert.rejects(call(bad), error => !error.message.includes(token), key);
+    }
   }
 });

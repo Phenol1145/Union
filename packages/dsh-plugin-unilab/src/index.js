@@ -101,7 +101,7 @@ function createTracesTool(config) {
         type: 'object',
         properties: {
           method: { type: 'string' },
-          result: { description: 'UniLab lab.traces.list canonical JSON result.' },
+          result: { description: 'UniLab lab.listTraces canonical JSON result.' },
         },
         required: ['method', 'result'],
         additionalProperties: false,
@@ -124,12 +124,12 @@ function createTracesTool(config) {
         }
         params.limit = input.limit;
       }
-      const result = await callGatewayRpc('lab.traces.list', params, {
+      const result = await callGatewayRpc('lab.listTraces', params, {
         config,
         timeoutMs: 30_000,
         signal: exec?.signal,
       });
-      return { method: 'lab.traces.list', result };
+      return { method: 'lab.listTraces', result };
     },
   };
 }
@@ -137,13 +137,13 @@ function createTracesTool(config) {
 function createNotebookRunTool(config) {
   return {
     name: 'unilab_notebook_run',
-    description: 'Run a Jupyter/UniLab notebook or a single cell via UniLab and return execution outputs.',
+    description: 'Run a Python notebook or one code cell via UniLab. Return the outputs without rewriting the notebook file.',
     parameters: {
       type: 'object',
       properties: {
         path: {
           type: 'string',
-          description: 'Workspace-relative or absolute path to the notebook file.',
+          description: 'Vault-relative notebook path.',
         },
         cellIndex: {
           type: 'integer',
@@ -158,7 +158,7 @@ function createNotebookRunTool(config) {
         type: 'object',
         properties: {
           method: { type: 'string' },
-          result: { description: 'UniLab lab.notebooks.run canonical JSON result.' },
+          result: { description: 'UniLab lab.executeCell outputs in notebook order.' },
         },
         required: ['method', 'result'],
         additionalProperties: false,
@@ -177,19 +177,41 @@ function createNotebookRunTool(config) {
       if (typeof input.path !== 'string' || input.path.trim().length === 0) {
         throw new Error('unilab_notebook_run requires a non-empty string "path" parameter');
       }
-      const params = { path: input.path };
-      if (input.cellIndex !== undefined) {
-        if (typeof input.cellIndex !== 'number' || !Number.isInteger(input.cellIndex) || input.cellIndex < 0) {
-          throw new Error('unilab_notebook_run "cellIndex" must be a non-negative integer');
-        }
-        params.cellIndex = input.cellIndex;
+      const { path, cellIndex } = input;
+      if (cellIndex !== undefined && (!Number.isInteger(cellIndex) || cellIndex < 0)) {
+        throw new Error('unilab_notebook_run "cellIndex" must be a non-negative integer');
       }
-      const result = await callGatewayRpc('lab.notebooks.run', params, {
-        config,
-        timeoutMs: 120_000,
-        signal: exec?.signal,
+      if (/^(?:[a-z]:|[/\\])/i.test(path) || path.split(/[/\\]/).includes('..')) {
+        throw new Error('Expected a Vault-relative notebook path');
+      }
+
+      const options = { config, timeoutMs: 120_000, signal: exec?.signal };
+      const notebook = await callGatewayRpc('lab.openNotebook', { relPath: path }, options);
+      if (!Array.isArray(notebook?.cells)) throw new Error('Invalid UniLab notebook response');
+      const language = notebook.metadata?.kernelspec?.language ?? notebook.metadata?.language_info?.name;
+      if (language && !/^python[0-9.]*$/i.test(language)) {
+        throw new Error('UniLab notebook requires a Python kernel');
+      }
+      const cells = notebook.cells.flatMap((cell, index) => {
+        if (cellIndex !== undefined && cellIndex !== index) return [];
+        return cell.cellType === 'code' && cell.source.trim() ? [{ index, code: cell.source }] : [];
       });
-      return { method: 'lab.notebooks.run', result };
+      if (!cells.length) throw new Error('No executable notebook cell at the requested selection');
+
+      const outputs = [];
+      for (const { index, code } of cells) {
+        // Providing relPath to executeCell would overwrite the source notebook.
+        const result = await callGatewayRpc('lab.executeCell', {
+          code, language: 'python', sessionId: 'nb:' + path, cellIndex: index,
+        }, options);
+        if (typeof result?.ok !== 'boolean') throw new Error('Invalid UniLab cell response');
+        outputs.push(result);
+        if (!result.ok) break;
+      }
+      return {
+        method: 'lab.executeCell',
+        result: { path, cellIndex, executed: outputs.length, outputs, ok: outputs.every(o => o.ok) },
+      };
     },
   };
 }

@@ -88,9 +88,11 @@ export function milestoneAlias(projectKey: string, milestoneId: string): string 
   return `manager://milestone/${projectKey.trim().toUpperCase()}/${milestoneId}`;
 }
 
+const PROJECT_KEY_PATTERN = /^[A-Z][A-Z0-9_]{0,15}$/;
+
 export function normalizeProjectKey(raw: string): string {
   const clean = raw.trim().toUpperCase();
-  if (!/^[A-Z][A-Z0-9_]{0,15}$/.test(clean)) {
+  if (!PROJECT_KEY_PATTERN.test(clean)) {
     throw new Error(
       `Invalid project key "${raw}": must start with A-Z and contain 1-16 uppercase alphanumeric or '_' chars`
     );
@@ -1052,7 +1054,16 @@ export class ManagerStore {
   // ---------- Issue CRUD ----------
 
   public createIssue(input: CreateIssueInput): ManagerIssue {
+    const guarded = Object.hasOwn(input, 'expectedProjectKey');
+    const expectedKey = input.expectedProjectKey;
+    if (guarded && (typeof expectedKey !== 'string' || !PROJECT_KEY_PATTERN.test(expectedKey))) {
+      throw new Error('Invalid expectedProjectKey');
+    }
     const project = this.getProject(input.projectIdOrKey);
+    // The normal lookup also accepts aliases, pointer IDs and external project IDs.
+    if (guarded && (project?.id !== input.projectIdOrKey || project?.key !== expectedKey)) {
+      throw new Error('Project identity conflict');
+    }
     if (!project) {
       throw new Error(`Project not found: ${input.projectIdOrKey}`);
     }
@@ -1117,10 +1128,12 @@ export class ManagerStore {
       }
 
       // Transactional sequential KEY-N numbering
-      const seqRows = this.kernels.db.sqlQuery<{ issue_seq_counter: number }>(
-        'SELECT issue_seq_counter FROM manager_projects WHERE id = ? LIMIT 1',
+      const seqRows = this.kernels.db.sqlQuery<{ issue_seq_counter: number; key: string }>(
+        'SELECT issue_seq_counter, key FROM manager_projects WHERE id = ? LIMIT 1',
         [project.id]
       );
+      // Recheck the bound target in the numbering transaction before any writes.
+      if (guarded && seqRows[0]?.key !== expectedKey) throw new Error('Project identity conflict');
       const nextSeq = Number(seqRows[0]?.issue_seq_counter ?? 0) + 1;
       const identifier = `${project.key}-${nextSeq}`;
 
