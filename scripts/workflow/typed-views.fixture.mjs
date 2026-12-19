@@ -28,6 +28,19 @@ function measurementSnapshot(selected) {
   }
 }
 
+// I1 seeds every crystal before the gateway filters by role, permission and target.
+export function buildPilotInputs() {
+  const candidates = source.candidates.map(item => measurementSnapshot(candidate(item)))
+  const twin = measurementSnapshot(candidate(source.sameValue))
+  const selected = candidates.find(item => item.origin.target.id === source.selection.measurement.id)
+  const replacement = measurementSnapshot({
+    target: { ...selected.origin.target, revision: '2' },
+    crystal: selected.dependencies[0],
+    hundredths: 1234,
+  })
+  return { candidates, twin, replacement }
+}
+
 function tableSnapshot() {
   const { columns, types, row, selectedColumns } = source.table
   const cells = selectedColumns.map(id => {

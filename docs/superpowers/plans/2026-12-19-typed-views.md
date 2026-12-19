@@ -407,25 +407,27 @@ assert.deepEqual(await listBytes(copy),beforeInspection)
 
 **前置**　[T2](#t2) [#28](https://github.com/Phenol1145/Union/issues/28)、[V3](#v3) [#32](https://github.com/Phenol1145/Union/issues/32)
 
+**分支验收**　6 项联调测试通过。关闭宿主并移走源库后，禁网、禁脚本的 Chromium 读回报告和问答卡的四份文件。见[使用指南](../../guide/typed-views-demo.md)。
+
 让 GraphDB 提供候选、Lean 完成目标、Vue 生成两份视图。验证同一对象复用、错误反馈与断源重开，作为第一项可演示成果。
 
 **文件**　新增 `scripts/workflow/typed-views.mjs`，接入 `scripts/workflow/typed-views.fixture.mjs`，接入 `packages/uniengine/src/chem/geometry.ts`。新增测试 `scripts/workflow/typed-views.test.mjs`。
 
-- [ ] 准备样例并加入以下关键断言。
+- [x] 准备样例并加入以下关键断言。
 
 ```ts
 assert.deepEqual((await runPilot()).accepted,["M1"])
 ```
 
-- [ ] 执行 `node --test scripts/workflow/typed-views.test.mjs`，确认当前路径无法满足上述断言。
-- [ ] 实现 `runPilot(): Promise<PilotReport>`，串联 G2/G3、T2 和 V3。分别检查图身份和语义值，清理临时源库后用独立读取器断言制品内容。
-- [ ] 重建改动的包后重跑同一命令，核对以下结果。
+- [x] 执行 `node --test scripts/workflow/typed-views.test.mjs`，确认当前路径无法满足上述断言。
+- [x] 实现 `runPilot(): Promise<PilotReport>`，串联 G2/G3、T2 和 V3。分别检查图身份和语义值，清理临时源库后用独立读取器断言制品内容。
+- [x] 重建改动的包后重跑同一命令，核对以下结果。
 
   - 按晶体 7 查询只返回获准候选。第 1 版与 181° 被区分拒绝，缺项产生目标，第 2 版 −45° 可填入。
   - 报告和卡片共享同一固定修订且可反查两处，切换主题、升级一处或重命名别名不改旧制品。
   - 关闭 SQLite、Lean 进程和宿主后，HTML 与 SVG 均可读出约定值、单位和顺序。提供一条可重复的无界面命令。
 
-- [ ] 运行相关基线回归并独立提交，提交信息引用 #35。在议题记录证据、失败边界与回退办法。
+- [x] 运行相关基线回归并独立提交，提交信息引用 #35。在议题记录证据、失败边界与回退办法。
 
 <a id="i2"></a>
 
