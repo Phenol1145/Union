@@ -8,7 +8,13 @@
  * - 保留 `'sorry'` 作为全局隐式逃生边角色，禁止在任何模板中显式声明；
  * - 支持全量类型（含内置与自定义模板）的检索、结构化 CRUD、删除以及按需恢复缺失内置模板。
  */
-import type { EngineKernels } from '../kernels/index.js';
+import { isDeepStrictEqual as equal } from 'node:util';
+import type { Evidence } from '@uni/type-kernel';
+import type { Medium, Pin, Snapshot } from '@uni/unidataset/medium';
+import type { EngineKernels, TypedGraph } from '../kernels/index.js';
+import type { IDbKernel } from '../kernels/db/index.js';
+import { proposeType, replayCases, type Choices, type Proposal } from './abstract.js';
+import { expectedEvidence, fail } from './construction.js';
 import { UNIDIT_TYPES_DIR, serializeCanonicalUd } from './projection.js';
 import type {
   UniditDeleteTypeResult,
@@ -482,5 +488,79 @@ export class UniditTypeRegistry {
       ok,
       id: normalizedId,
     };
+  }
+}
+
+export type TypeDestination = { definition: Pin; method: Pin };
+
+function typeRecords({ definition, method }: TypeDestination, proposal: Proposal) {
+  const text = (value: string) => ({ v: 1, kind: 'value', type: 'text', value } as const);
+  const record = (id: string, fields: Extract<Medium, { kind: 'record' }>['fields']): Medium => ({
+    v: 1, kind: 'record', schema: { workspace: definition.workspace, id, revision: '1' }, fields,
+  });
+  const roles = proposal.roles.map(({ roleId, choice, samples }, order) => {
+    const input: Medium = choice === 'reference'
+      ? { v: 1, kind: 'ref', target: proposal.examples[0], selection: { kind: 'object' } }
+      : text(choice === 'keep' ? JSON.stringify(samples[0]) : roleId);
+    return { occurrenceId: roleId, roleId: choice, order, input };
+  });
+  const args = proposal.parameters.map((name, order) => ({
+    occurrenceId: name, roleId: 'parameter', order, input: text(name),
+  }));
+  return [
+    { pin: definition, expectedHead: null, content: record('TypeDefinition', roles), dependencies: proposal.examples },
+    { pin: method, expectedHead: null, content: record('Constructor', [
+      ...args, { occurrenceId: 'result', roleId: 'measurement', order: args.length, input: text('Torsion@1 crystal') },
+    ]), dependencies: [definition] },
+  ];
+}
+
+/** Separate from the legacy registry. No builtin seeding or automatic .ud projection. */
+export class CheckedTypeRegistry {
+  constructor(private readonly db: IDbKernel, private readonly graph: TypedGraph) {
+    db.sqlExec(`CREATE TABLE IF NOT EXISTS typed_constructors (
+      workspace TEXT NOT NULL, object_id TEXT NOT NULL, revision TEXT NOT NULL, proof_json TEXT NOT NULL,
+      PRIMARY KEY(workspace, object_id, revision),
+      FOREIGN KEY(workspace, object_id, revision) REFERENCES typed_revisions
+    )`);
+  }
+
+  register(target: TypeDestination, proposal: Proposal, evidence: readonly Evidence[]) {
+    const { method } = target;
+    const [definition, constructor] = typeRecords(target, proposal);
+    this.graph.compose([definition, constructor]);
+    this.db.sqlExec('INSERT INTO typed_constructors VALUES (?, ?, ?, ?)', [
+      method.workspace, method.id, method.revision,
+      JSON.stringify({ ...target, bindings: definition.content, evidence, counterexamples: proposal.counterexamples }),
+    ]);
+  }
+
+  /** Authorize each pin before reading it, including examples behind reference bindings. */
+  resolve(method: Pin, read: (pin: Pin) => Snapshot, sample: (pin: Pin) => Snapshot): {
+    definition: Pin; proposal: Proposal; examples: Snapshot[]; template: Snapshot;
+  } {
+    const constructor = read(method);
+    const [row] = this.db.sqlQuery<{ proof_json: string }>(
+      'SELECT proof_json FROM typed_constructors WHERE workspace=? AND object_id=? AND revision=?',
+      [method.workspace, method.id, method.revision],
+    );
+    if (!row || constructor.dependencies.length !== 1) fail('UNCHECKED');
+    const definition = constructor.dependencies[0];
+    const type = read(definition);
+    if (type.content.kind !== 'record') fail('EVIDENCE_MISMATCH');
+    const choices = Object.fromEntries(type.content.fields.map(f => [f.occurrenceId, f.roleId])) as Choices;
+    // G3 also includes transitive reference dependencies. Only direct, ordered examples form the input set.
+    const examples = this.graph.dependenciesOf(definition).map(sample);
+    const proposal = proposeType(examples, choices);
+    const [a, b] = typeRecords({ definition, method }, proposal);
+    const { positive } = replayCases(proposal, examples);
+    const binding = {
+      definition, method, bindings: a.content, evidence: positive.map(expectedEvidence), counterexamples: proposal.counterexamples,
+    };
+    let stored: unknown;
+    try { stored = JSON.parse(row.proof_json); } catch { fail('EVIDENCE_MISMATCH'); }
+    if (!equal(this.graph.read(definition), a.content) || !equal(constructor.content, b.content) ||
+        !equal(stored, binding)) fail('EVIDENCE_MISMATCH');
+    return { definition, proposal, examples, template: positive[0] };
   }
 }

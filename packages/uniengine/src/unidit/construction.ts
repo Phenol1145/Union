@@ -1,6 +1,6 @@
 import { isDeepStrictEqual as equal } from 'node:util';
-import { readMedium, readPin, type Pin } from '@uni/unidataset/medium';
-import type { CheckRequest, CheckResult } from '@uni/type-kernel';
+import { readMedium, readPin, type Pin, type Snapshot } from '@uni/unidataset/medium';
+import { checkInputDigest, kernel, policyDigest, type CheckRequest, type CheckResult, type Evidence } from '@uni/type-kernel';
 
 export interface ConstructionDraft {
   id: string;
@@ -58,4 +58,12 @@ export function describeCandidate(draft: ConstructionDraft, pin: Pin, label: str
     kind: 'instance' as const, pin, label, roleId: draft.roleId, reason, status: result.status,
     diagnostics: result.diagnostics.map(locate), goals: result.goals.map(locate),
   };
+}
+
+/** Recompute the binding, never a proof of successful validation on its own. */
+export function expectedEvidence(snapshot: Snapshot): Evidence {
+  const { schema, origin, dependencies } = snapshot;
+  if (dependencies.length !== 1) fail('EVIDENCE_MISMATCH');
+  const expected = { schema, crystal: dependencies[0] };
+  return { ...kernel, policyDigest, expected, origin, dependencies, inputDigest: checkInputDigest(expected, snapshot) };
 }

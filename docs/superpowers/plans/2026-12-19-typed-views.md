@@ -231,25 +231,27 @@ assert.equal((await registerChecked(staleReply)).code,"STALE_INPUT")
 
 **前置**　[T2](#t2) [#28](https://github.com/Phenol1145/Union/issues/28)
 
+**分支验收**　22 项定向测试通过。用授权样例对齐角色、区分缺项与空值，重放正反例后登记定义和构造方法，第三条观测复用成功。见[使用指南](../../guide/typed-abstraction.md)。
+
 允许从一条或多条具体记录开始，将共同角色与可变参数提取为可编辑建议。让已有实例成为定义类型的参考。
 
 **文件**　新增 `packages/uniengine/src/unidit/abstract.ts`，接入 `packages/uniengine/src/unidit/typeRegistry.ts`。新增测试 `packages/uniengine/test/abstract.test.ts`。
 
-- [ ] 准备样例并加入以下关键断言。
+- [x] 准备样例并加入以下关键断言。
 
 ```ts
 assert.equal(proposeType([m1,m2]).parameters.includes("crystal"),true)
 ```
 
-- [ ] 执行 `node --test packages/uniengine/test/abstract.test.ts`，确认当前路径无法满足上述断言。
-- [ ] 实现 `proposeType(examples: Snapshot[]): Proposal`。按稳定角色对齐样本并保留依赖，返回差异和需人确认的参数。确认时使用 T2 登记新定义，再回放三条样本。
-- [ ] 重建改动的包后重跑同一命令，核对以下结果。
+- [x] 执行 `node --test packages/uniengine/test/abstract.test.ts`，确认当前路径无法满足上述断言。
+- [x] 实现 `proposeType(examples: Snapshot[]): Proposal`。按稳定角色对齐样本并保留依赖，返回差异和需人确认的参数。确认时使用 T2 登记新定义，再回放三条样本。
+- [x] 重建改动的包后重跑同一命令，核对以下结果。
 
   - 比较两条观测后列出固定字段、参数和依赖，能把晶体修订提为参数并保留测量对修订的依赖。
   - 预览、拒绝或取消时数据库零新增。确认后生成独立修订并用原样例和反例重新检查。
   - 第三条实例可复用构造方法，原实例与其他视图不被改写。
 
-- [ ] 运行相关基线回归并独立提交，提交信息引用 #29。在议题记录证据、失败边界与回退办法。
+- [x] 运行相关基线回归并独立提交，提交信息引用 #29。在议题记录证据、失败边界与回退办法。
 
 ## V · 用 Vue 组合类型化视图，生成自足的 Unic 制品　[#22](https://github.com/Phenol1145/Union/issues/22)
 

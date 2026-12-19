@@ -1,18 +1,23 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual as equal } from 'node:util';
 import {
-  check, checkInputDigest, kernel, policyDigest,
+  check, kernel,
   type CheckOptions, type CheckRequest, type CheckResult, type Evidence,
 } from '@uni/type-kernel';
 import { readMedium, readPin, readSnapshot, type Pin, type Snapshot } from '@uni/unidataset/medium';
 import type { IDbKernel } from '../kernels/db/index.js';
-import { TypedGraph, type TypedAlias, type Use } from '../kernels/pointer/typedGraph.js';
+import { TypedGraph, type Use } from '../kernels/pointer/typedGraph.js';
 import {
-  describeCandidate, fail, matchesGoal, openGoal, readDraft, type ConstructionDraft,
+  describeCandidate, expectedEvidence, fail, matchesGoal, openGoal, readDraft, type ConstructionDraft,
 } from '../unidit/construction.js';
+import {
+  dataList, instantiate, proposeType, replayCases, type Arguments, type Choices, type Proposal,
+} from '../unidit/abstract.js';
+import { CheckedTypeRegistry, type TypeDestination } from '../unidit/typeRegistry.js';
 import { freezeSelection, SelectionError, type Scope, type SelectionGrant } from './typedSelection.js';
 
-export type { ConstructionDraft };
+export { proposeType };
+export type { ConstructionDraft, Arguments as ConstructorArguments, Choices, Proposal, TypeDestination };
 export type ConstructionGrant = SelectionGrant & { label?: string; roleId?: string };
 export interface ConstructionHost {
   scope: Pick<Scope, 'generation' | 'currentGeneration'> & { grants: readonly ConstructionGrant[] };
@@ -34,23 +39,47 @@ type Pending = {
   draft: ConstructionDraft;
   generation: number;
   source: Pin;
-  alias?: TypedAlias;
   destination?: Destination;
-  heads: (Pin | undefined)[];
+  current(): boolean;
   request: Request;
   result: CheckResult;
 };
+
+type Preview = {
+  requestId: string;
+  draft: ConstructionDraft;
+  generation: number;
+  proposal: Proposal;
+  examples: Snapshot[];
+  current(): boolean;
+  confirming: boolean;
+};
+
+type Valid = Extract<CheckResult, { status: 'valid' }>;
+export type TypeReceipt =
+  | Exclude<Receipt, { status: 'committed' }>
+  | { status: 'invalid' | 'incomplete' | 'unavailable'; diagnostics: CheckResult['diagnostics'] }
+  | (TypeDestination & { status: 'committed'; requestId: string; examples: Valid[]; counterexamples: CheckResult[] });
 
 const origin = (target: Pin) => ({ target, selection: { kind: 'object' as const } });
 const key = (pin: Pin) => [pin.workspace, pin.id, pin.revision];
 const denied = Object.freeze({ status: 'denied', code: 'ACCESS_DENIED' } as const);
 const stale = Object.freeze({ status: 'stale', code: 'STALE_INPUT' } as const);
 
+function refusal(error: unknown) {
+  const code = (error as { code?: string }).code;
+  if (code === 'STALE_HEAD' || code === 'REVISION_EXISTS' || code === 'STALE_INPUT') return stale;
+  if (error instanceof SelectionError || code === 'ACCESS_REVOKED' || code === 'ACCESS_DENIED') return denied;
+  throw error;
+}
+
 /** One trusted host session per editor. No credentials or grant decisions come from RPC. */
 export class TypedConstruction {
   readonly #db: IDbKernel;
   readonly #graph: TypedGraph;
   readonly #host: ConstructionHost;
+  readonly #registry: CheckedTypeRegistry;
+  readonly #previews = new WeakMap<Proposal, Preview>();
   readonly #pending = new WeakMap<CheckReply, Pending>();
   #latest = '';
 
@@ -58,6 +87,7 @@ export class TypedConstruction {
     this.#db = db;
     this.#graph = new TypedGraph(db);
     this.#host = host;
+    this.#registry = new CheckedTypeRegistry(db, this.#graph);
     db.sqlExec(`CREATE TABLE IF NOT EXISTS typed_checks (
       workspace TEXT NOT NULL, object_id TEXT NOT NULL, revision TEXT NOT NULL,
       request_id TEXT PRIMARY KEY, proof_json TEXT NOT NULL,
@@ -75,18 +105,24 @@ export class TypedConstruction {
     fail('ACCESS_REVOKED');
   }
 
-  #grant(pin: Pin, draft?: ConstructionDraft) {
+  #grant(pin: Pin, accepts: (grant: ConstructionGrant) => boolean = () => true) {
     this.#active();
-    return this.#host.scope.grants.find(g => g.operation === 'read' && equal(g.origin, origin(pin)) &&
-      (!draft || matchesGoal(draft, g.schema, g.dependencies, g.roleId)));
+    return this.#host.scope.grants.find(g => g.operation === 'read' && equal(g.origin, origin(pin)) && accepts(g));
   }
 
-  #snapshot(pin: Pin, draft?: ConstructionDraft): Snapshot {
-    const grant = this.#grant(pin, draft);
-    if (!grant || (draft && pin.workspace !== draft.document.workspace)) fail('ACCESS_DENIED');
+  #snapshot(pin: Pin, draft?: ConstructionDraft, use: 'candidate' | 'example' | 'registry' = 'candidate'): Snapshot {
+    if (draft && pin.workspace !== draft.document.workspace) fail('ACCESS_DENIED');
+    // Abstraction varies the crystal but still requires a read grant for the exact role and schema.
+    const exampleGrant = (g: ConstructionGrant) => draft && g.roleId === draft.roleId &&
+      equal(g.schema, draft.expected.schema) && g.dependencies.length === 1 &&
+      g.dependencies[0].workspace === draft.document.workspace;
+    const grant = this.#grant(pin, g => !draft || use === 'registry' || (use === 'example'
+      ? !!exampleGrant(g) : matchesGoal(draft, g.schema, g.dependencies, g.roleId)));
+    if (!grant) fail('ACCESS_DENIED');
     const scope = this.#host.scope;
+    const nested = !draft ? scope.grants : use === 'registry' ? scope.grants.filter(exampleGrant) : [];
     return freezeSelection(origin(pin), {
-      grants: draft ? [grant] : [grant, ...scope.grants],
+      grants: [grant, ...nested],
       generation: scope.generation, currentGeneration: () => scope.currentGeneration(),
       read: selected => {
         if (!('target' in selected) || selected.selection.kind !== 'object') return null;
@@ -130,10 +166,10 @@ export class TypedConstruction {
     return rows;
   }
 
-  #heads(document: Pin, source: Pin, snapshot: Snapshot, destination?: Destination) {
-    const pins = [document, source, snapshot.schema, ...snapshot.dependencies];
-    if (destination) pins.push(destination.pin);
-    return pins.map(p => this.#graph.head(p));
+  #watch(pins: Pin[]) {
+    const heads = () => pins.map(p => this.#graph.head(p));
+    const before = heads();
+    return () => equal(before, heads());
   }
 
   async check(input: Pin, options: Options = {}): Promise<CheckReply> {
@@ -150,14 +186,24 @@ export class TypedConstruction {
     if (destination && destination.pin.workspace !== source.workspace) fail('ACCESS_DENIED');
     if (destination) this.#write(destination.pin);
     const snapshot = destination ? readSnapshot({ ...selected, origin: origin(destination.pin) }) : selected;
-    const heads = this.#heads(draft.document, source, snapshot, destination);
+    const unchanged = this.#watch([draft.document, source, snapshot.schema, ...snapshot.dependencies,
+      ...(destination ? [destination.pin] : [])]);
+    const current = () => {
+      if (!unchanged() || (alias && !equal(alias, this.#graph.resolveAlias(source.workspace, alias.name)))) return false;
+      return equal({ ...this.#snapshot(source, draft), origin: snapshot.origin }, snapshot);
+    };
+    return this.#check({ draft, generation, source, destination, current }, snapshot, options);
+  }
+
+  async #check(context: Omit<Pending, 'request' | 'result'>, snapshot: Snapshot, options: CheckOptions): Promise<CheckReply> {
+    const { draft, generation } = context;
     const requestId = this.#latest = randomUUID();
     const request = { requestId, kernel, snapshot, expected: draft.expected };
     // Lean only sees the immutable request. No SQLite transaction spans this await.
     const result = await check(request, options);
     try { this.#active(generation); } catch { return { requestId, result: null }; }
     const reply = { requestId, result: structuredClone(result) };
-    this.#pending.set(reply, { draft, generation, source, alias, destination, heads, request, result });
+    this.#pending.set(reply, { ...context, request, result });
     return reply;
   }
 
@@ -165,7 +211,7 @@ export class TypedConstruction {
     const pending = this.#pending.get(reply);
     if (!pending) return denied;
     this.#pending.delete(reply);
-    const { request, result, draft, source, alias, destination, generation, heads } = pending;
+    const { request, result, draft, source, destination, generation, current } = pending;
     const { requestId, snapshot } = request;
     const pin = destination?.pin ?? source;
     if (result.status !== 'valid' || result.goals.length || result.diagnostics.length ||
@@ -176,10 +222,7 @@ export class TypedConstruction {
         this.#write(pin);
         if (this.#latest !== requestId || !equal(draft, this.#host.currentDraft()) ||
             !equal(draft.document, this.#graph.head(draft.document)) ||
-            !equal(heads, this.#heads(draft.document, source, snapshot, destination)) ||
-            (alias && !equal(alias, this.#graph.resolveAlias(source.workspace, alias.name)))) return stale;
-        const selected = this.#snapshot(source, draft);
-        if (!equal({ ...selected, origin: snapshot.origin }, snapshot)) return stale;
+            !current()) return stale;
         if (destination) {
           this.#graph.compose({ ...destination, content: snapshot.content, dependencies: snapshot.dependencies });
         }
@@ -191,11 +234,101 @@ export class TypedConstruction {
         return { status: 'committed', pin, requestId, inputDigest: result.evidence.inputDigest };
       });
     } catch (error) {
-      const code = (error as { code?: string }).code;
-      if (code === 'STALE_HEAD' || code === 'REVISION_EXISTS') return stale;
-      if (code === 'ACCESS_REVOKED' || code === 'ACCESS_DENIED') return denied;
-      throw error;
+      return refusal(error);
     }
+  }
+
+  proposeType(inputs: readonly Pin[], choices: Choices = {}): Proposal {
+    const { generation } = this.#host.scope;
+    this.#active(generation);
+    const draft = readDraft(this.#host.currentDraft());
+    if (!dataList(inputs)) fail('INVALID_EXAMPLE');
+    const examples = inputs.map(pin => this.#snapshot(readPin(pin), draft, 'example'));
+    const proposal = proposeType(examples, choices);
+    const current = this.#watch([draft.document, draft.expected.schema, draft.expected.crystal,
+      ...proposal.examples, ...examples.flatMap(e => e.dependencies)]);
+    const preview = structuredClone(proposal);
+    this.#previews.set(preview, {
+      requestId: this.#latest = randomUUID(), draft, generation, proposal, examples, current, confirming: false,
+    });
+    return preview;
+  }
+
+  discardType(preview: Proposal) {
+    this.#previews.delete(preview);
+  }
+
+  /** Only the server-issued preview can be confirmed once. A new edit requires a fresh preview. */
+  async confirmType(preview: Proposal, output: TypeDestination, options: CheckOptions = {}): Promise<TypeReceipt> {
+    const pending = this.#previews.get(preview);
+    if (!pending || pending.confirming) return denied;
+    pending.confirming = true;
+    const { requestId, draft, generation, proposal, examples } = pending;
+    try {
+      const definition = readPin(output.definition);
+      const method = readPin(output.method);
+      if (definition.workspace !== draft.document.workspace || method.workspace !== draft.document.workspace ||
+          definition.id === method.id) return denied;
+      const verify = () => {
+        this.#active(generation);
+        if (!this.#previews.has(preview) || !equal(preview, proposal)) fail('ACCESS_DENIED');
+        this.#write(definition);
+        this.#write(method);
+        if (this.#latest !== requestId || !equal(draft, this.#host.currentDraft()) ||
+            !equal(draft.document, this.#graph.head(draft.document)) || !pending.current() ||
+            this.#graph.head(definition) || this.#graph.head(method)) fail('STALE_INPUT');
+        if (!equal(examples, proposal.examples.map(pin => this.#snapshot(pin, draft, 'example')))) fail('STALE_INPUT');
+      };
+      verify();
+      const { positive, negative } = replayCases(proposal, examples);
+      const accepted: Valid[] = [];
+      const rejected: CheckResult[] = [];
+      for (const [index, snapshot] of [...positive, ...negative].entries()) {
+        const expected = { schema: draft.expected.schema, crystal: snapshot.dependencies[0] };
+        const result = await check({ requestId: randomUUID(), kernel, expected, snapshot }, options);
+        verify();
+        if (result.status === 'unavailable') return result;
+        if (index < positive.length) {
+          if (result.status !== 'valid') return result;
+          accepted.push(result);
+        } else {
+          const counter = proposal.counterexamples[index - positive.length];
+          if (result.status !== 'invalid' || result.diagnostics[0]?.code !== counter.code) return denied;
+          rejected.push(result);
+        }
+      }
+      return this.#db.transaction(() => {
+        verify();
+        this.#registry.register({ definition, method }, proposal, accepted.map(result => result.evidence));
+        this.#active(generation);
+        return { status: 'committed', definition, method, requestId, examples: accepted, counterexamples: rejected };
+      });
+    } catch (error) {
+      return refusal(error);
+    } finally {
+      this.discardType(preview);
+    }
+  }
+
+  /** A method prepares a new measurement. Its own Lean reply must pass registerChecked. */
+  async construct(input: Pin, args: Arguments, output: Pin, options: CheckOptions = {}): Promise<CheckReply> {
+    const { generation } = this.#host.scope;
+    this.#active(generation);
+    const draft = readDraft(this.#host.currentDraft());
+    const method = readPin(input);
+    const pin = readPin(output);
+    if (method.workspace !== draft.document.workspace || pin.workspace !== method.workspace) fail('ACCESS_DENIED');
+    this.#write(pin);
+    const resolve = () => this.#registry.resolve(method,
+      p => this.#snapshot(p, draft, 'registry'), p => this.#snapshot(p, draft, 'example'));
+    const binding = resolve();
+    const { definition, proposal, examples, template } = binding;
+    const snapshot = instantiate(proposal, template, args, pin);
+    const unchanged = this.#watch([draft.document, method, definition, pin, draft.expected.schema, draft.expected.crystal,
+      ...proposal.examples, ...examples.flatMap(e => e.dependencies)]);
+    const current = () => unchanged() && equal(binding, resolve());
+    return this.#check({ draft, generation, source: method, destination: { pin, expectedHead: null }, current },
+      snapshot, options);
   }
 
   #proof(pin: Pin): Proof {
@@ -205,13 +338,8 @@ export class TypedConstruction {
        ORDER BY rowid DESC LIMIT 1`, key(pin),
     )[0];
     if (!row) fail('UNCHECKED');
-    const { schema, origin, dependencies } = snapshot;
-    if (dependencies.length !== 1) fail('EVIDENCE_MISMATCH');
-    const expected = { schema, crystal: dependencies[0] };
-    const proof: Proof = {
-      request: { requestId: row.request_id, expected, kernel, snapshot },
-      evidence: { ...kernel, policyDigest, expected, origin, dependencies, inputDigest: checkInputDigest(expected, snapshot) },
-    };
+    const evidence = expectedEvidence(snapshot);
+    const proof: Proof = { request: { requestId: row.request_id, expected: evidence.expected, kernel, snapshot }, evidence };
     let stored: unknown;
     try { stored = JSON.parse(row.proof_json); } catch { fail('EVIDENCE_MISMATCH'); }
     if (!equal(stored, proof)) fail('EVIDENCE_MISMATCH');
