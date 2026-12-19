@@ -463,25 +463,27 @@ expect(await openFromMap(typeId)).toBe(await openFromDit(typeId))
 
 **前置**　[I1](#i1) [#35](https://github.com/Phenol1145/Union/issues/35)、[V2](#v2) [#31](https://github.com/Phenol1145/Union/issues/31)
 
+**分支验收**　10 项双向工作流测试通过，使用独立进程读回回执与生成的任务。另在临时库中通过 2 项旧接口直连测试。公开回归使用合成的 #11 方法。见[使用指南](../../guide/typed-roundtrip.md)。
+
 在 #9–#11、#14、#15 的流程边界验证类型化快照与独立制品。支持从无摄入历史的外来文件开始生产。
 
 **文件**　新增 `scripts/workflow/typed-roundtrip.mjs`，接入 `packages/uniengine/src/gateway/typedConstruction.ts`，接入 `scripts/workflow/README.md`。新增测试 `scripts/workflow/typed-roundtrip.test.mjs`。
 
-- [ ] 准备样例并加入以下关键断言。
+- [x] 准备样例并加入以下关键断言。
 
 ```ts
 assert.equal((await deliverTwice(sameOperation)).newRecords,1)
 ```
 
-- [ ] 执行 `node --test scripts/workflow/typed-roundtrip.test.mjs`，确认当前路径无法满足上述断言。
-- [ ] 实现 `deliverTwice(op: ConfirmedWrite): Promise<WriteReport>` 的集成夹具，使用目标修订、操作 ID 与载荷摘要复验服务回执。再接 #11 真实接口，记录重启后的读回结果。
-- [ ] 重建改动的包后重跑同一命令，核对以下结果。
+- [x] 执行 `node --test scripts/workflow/typed-roundtrip.test.mjs`，确认当前路径无法满足上述断言。
+- [x] 实现 `deliverTwice(op: ConfirmedWrite): Promise<WriteReport>` 的集成夹具，使用目标修订、操作 ID 与载荷摘要复验服务回执。再接 #11 真实接口，记录重启后的读回结果。
+- [x] 重建改动的包后重跑同一命令，核对以下结果。
 
   - 检索选区 → Medium → 独立制品与外来制品 → 新选择 → 目标集合分别可复验。未知来源不会被猜成原对象。
   - 预览列出差异、损失和目标修订，取消零写入。相同操作重投仅写一次，异载荷复用操作号或并发冲突均拒绝。
   - 在 #11、#14、#15 的真实路径可用后完成无 VS Code 运行、重启对账和重新检索。HTTP 成功但业务失败时不得报告完成。
 
-- [ ] 运行相关基线回归并独立提交，提交信息引用 #37。在议题记录证据、失败边界与回退办法。
+- [x] 运行相关基线回归并独立提交，提交信息引用 #37。在议题记录证据、失败边界与回退办法。
 
 <a id="i4"></a>
 
