@@ -457,7 +457,8 @@ describe('Union Engine Phase 1 — 四大 Kernel 单元测试', () => {
       try {
         // 在 vault 写入一个普通文件并同步
         fs.writeFileSync(path.join(vaultDir, 'hello.md'), '# Hello Gateway Kernels\n', 'utf8');
-        const syncRes = await client.vault.syncPointers!();
+        // 隔离网关预置的 UniTime 示例，仍要求只同步本测试写入的文件。
+        const syncRes = await client.vault.syncPointers!({ ignore: ['UniTime'] });
         assert.equal(syncRes.filesSynced, 1);
 
         const fileNode = await client.pointer.resolvePointer!({ idOrAlias: 'vault://hello.md' });
