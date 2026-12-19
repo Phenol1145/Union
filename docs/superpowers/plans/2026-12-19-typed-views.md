@@ -359,13 +359,13 @@ assert.deepEqual(openDocx(bake(report,"docx")).tables[0].dataRows[0].cells.map(c
 
 ### I0 · 只读盘点旧格式并验证备份还原　[#34](https://github.com/Phenol1145/Union/issues/34)
 
-**前置**　无，可立即开始
+**分支验收**　14 项盘点与备份还原测试通过，见[兼容矩阵和恢复说明](../../guide/legacy-inventory.md)。
 
 在合成副本建立迁移前基线，明确何处存储语义、样式和插件专有设置。记录歧义与需要人工选择的差异。
 
-**文件**　新增 `scripts/workflow/inspect-legacy.mjs`，接入 `packages/uniengine/src/unidit/projection.ts`，接入 `packages/uniengine/src/unidit/index.ts`。新增测试 `scripts/workflow/inspect-legacy.test.mjs`。
+**文件**　新增 `scripts/workflow/inspect-legacy.mjs` 和 `scripts/workflow/inspect-legacy-copy.mjs`，读取投影常量。仅在还原件上通过旧入口复验。新增测试 `scripts/workflow/inspect-legacy.test.mjs`。
 
-- [ ] 准备样例并加入以下关键断言。
+- [x] 准备样例并加入以下关键断言。
 
 ```ts
 const beforeInspection = await listBytes(copy)
@@ -373,15 +373,15 @@ await inspectLegacy(copy)
 assert.deepEqual(await listBytes(copy),beforeInspection)
 ```
 
-- [ ] 执行 `node --test scripts/workflow/inspect-legacy.test.mjs`，确认当前路径无法满足上述断言。
-- [ ] 先制作带损坏 .umt、空目录和自定义 .uat 的副本。实现 `inspectLegacy(root: string): Promise<Inventory>`，仅读取原始文件和数据库只读副本，调用后核对清单及还原结果。
-- [ ] 重建改动的包后重跑同一命令，核对以下结果。
+- [x] 执行 `node --test scripts/workflow/inspect-legacy.test.mjs`，确认当前路径无法满足上述断言。
+- [x] 先制作带损坏 .umt、空目录和自定义 .uat 的副本。实现 `inspectLegacy(root: string): Promise<Inventory>`，仅读取原始文件和数据库只读副本，调用后核对清单及还原结果。
+- [x] 重建改动的包后重跑同一命令，核对以下结果。
 
   - 输入缺失、损坏、合法空配置和自定义模板时，盘点前后的文件字节、目录清单与数据库记录不变。
   - 保留旧角色、数量别名、卡片字段映射、样式、围栏原文和未归类子节点。已丢失的位置标记为待核对，不猜测恢复。
   - 备份恢复到独立目录后比对原件并用旧入口重开。报告使用合成标识，缺项与不可逆变化分列。
 
-- [ ] 运行相关基线回归并独立提交，提交信息引用 #34。在议题记录证据、失败边界与回退办法。
+- [x] 运行相关基线回归并独立提交，提交信息引用 #34。在议题记录证据、失败边界与回退办法。
 
 <a id="i1"></a>
 
