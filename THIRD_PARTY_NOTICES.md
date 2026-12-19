@@ -16,6 +16,8 @@
 
 [Vue 3.5.26](https://github.com/vuejs/core/tree/v3.5.26)（Yuxi You，MIT）和 [jsonc-parser 3.3.1](https://github.com/microsoft/node-jsonc-parser/tree/v3.3.1)（Microsoft，MIT）通过 pnpm 提供，分别用于[文档树渲染与模板定位](docs/guide/presentation.md)。
 
+[htmlparser2 10.1.0](https://github.com/fb55/htmlparser2/tree/v10.1.0)（Chris Winberry，MIT）通过 pnpm 提供，用于[独立读回 HTML 和 SVG](docs/guide/doc-export.md)。
+
 ## 扩展的原有署名
 
 | 模块 | 许可文件 |

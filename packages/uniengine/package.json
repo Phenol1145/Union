@@ -166,11 +166,13 @@
   },
   "dependencies": {
     "@uni/pi-agent": "workspace:*",
+    "@uni/presentation": "workspace:*",
     "@uni/type-kernel": "workspace:*",
     "@uni/unicards": "workspace:*",
     "@uni/unimap-engine": "workspace:*",
     "@uni/unidataset": "workspace:*",
     "@uni/uniagents": "workspace:*",
+    "htmlparser2": "10.1.0",
     "typescript": "^5.7.0"
   },
   "devDependencies": {

@@ -27,6 +27,10 @@ import type { UniVault } from '../vault/index.js';
 import { stripSlotMarkers } from '../unidit/anchoring.js';
 import type { UniditSidecarEngine } from '../unidit/index.js';
 
+import type { DocNode } from '@uni/presentation';
+import { bake, DocExportError, reopenOffline, type DocExportOptions, type Target } from './docExport.js';
+
+export * from './docExport.js';
 export * from './directories.js';
 export * from './materialsStorage.js';
 
@@ -119,6 +123,24 @@ function normalizeProductRelPath(relPath: string): string {
   return parts.join('/');
 }
 
+// Resolve existing ancestors without creating the requested directories. A shared
+// symlinked ancestor such as /tmp is safe if the two actual roots remain disjoint.
+function physicalRoot(root: string): string {
+  let existing = root;
+  while (!fs.lstatSync(existing, { throwIfNoEntry: false })) {
+    const parent = path.dirname(existing);
+    if (parent === existing) throw new DocExportError('INVALID_OUTPUT_PATH');
+    existing = parent;
+  }
+  return path.resolve(fs.realpathSync.native(existing), path.relative(existing, root));
+}
+
+function rootsOverlap(first: string, second: string): boolean {
+  const contains = (relative: string) => !path.isAbsolute(relative) &&
+    relative !== '..' && !relative.startsWith('..' + path.sep);
+  return contains(path.relative(first, second)) || contains(path.relative(second, first));
+}
+
 function formatExtension(format: ProductBakeFormat): string {
   switch (format) {
     case 'markdown':
@@ -155,12 +177,18 @@ function escapeMermaidText(text: string): string {
   return text.replace(/"/g, "'").replace(/[\r\n]+/g, ' ').trim() || 'node';
 }
 
-function writeFileAtomic(absPath: string, content: string): void {
+function writeFileAtomic(absPath: string, content: string, validate?: (tmpPath: string) => void): void {
   const dir = path.dirname(absPath);
   fs.mkdirSync(dir, { recursive: true });
   const tmpPath = `${absPath}.tmp.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`;
+  const fd = fs.openSync(tmpPath, 'wx', validate ? 0o600 : 0o666);
   try {
-    fs.writeFileSync(tmpPath, content, 'utf8');
+    try {
+      fs.writeFileSync(fd, content, 'utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
+    validate?.(tmpPath);
     fs.renameSync(tmpPath, absPath);
   } catch (err) {
     try {
@@ -369,6 +397,37 @@ export class ProductExportService {
       absPath,
       contentHash: sha256Hex(content),
     };
+  }
+
+  /** Publish only the verified document. Its path, hashes and loss receipt stay with the host. */
+  public publishDoc(doc: DocNode, target: Target, outRelPath: string, options: DocExportOptions = {}) {
+    const parts = outRelPath.split(/[\\/]/);
+    if (parts.some(part => !part || part === '..' || part === '.' || /[:\0]/.test(part)) ||
+        path.extname(outRelPath) !== '.' + target || rootsOverlap(this.productRoot, this.workspaceRoot)) {
+      throw new DocExportError('INVALID_OUTPUT_PATH');
+    }
+    const norm = normalizeProductRelPath(outRelPath);
+    const absPath = this.resolveSafePath(norm);
+    const artifact = bake(doc, target, options);
+    if (rootsOverlap(physicalRoot(this.productRoot), physicalRoot(this.workspaceRoot))) {
+      throw new DocExportError('INVALID_OUTPUT_PATH');
+    }
+    // Do not follow a pre-existing shortcut from the product directory into a managed workspace.
+    let current = this.productRoot;
+    for (const part of ['', ...parts]) {
+      current = path.join(current, part);
+      if (fs.lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) {
+        throw new DocExportError('INVALID_OUTPUT_PATH');
+      }
+    }
+    writeFileAtomic(absPath, artifact.content, tmp => {
+      if (options.authorize && options.authorize() !== true) throw new DocExportError('EXPORT_DENIED');
+      if (!fs.lstatSync(tmp).isFile()) throw new DocExportError('READBACK_FAILED');
+      const bytes = fs.readFileSync(tmp);
+      if (!bytes.equals(Buffer.from(artifact.content))) throw new DocExportError('READBACK_FAILED');
+      reopenOffline({ target, content: bytes.toString('utf8') });
+    });
+    return { ...artifact, outRelPath: norm, absPath };
   }
 
   /** 读取 productRoot 内静态产物 UTF-8 文本 */

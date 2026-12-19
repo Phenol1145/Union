@@ -227,6 +227,9 @@ importers:
       '@uni/pi-agent':
         specifier: workspace:*
         version: link:../pi-agent
+      '@uni/presentation':
+        specifier: workspace:*
+        version: link:../presentation
       '@uni/type-kernel':
         specifier: workspace:*
         version: link:../type-kernel
@@ -242,6 +245,9 @@ importers:
       '@uni/unimap-engine':
         specifier: workspace:*
         version: link:../unimap-engine
+      htmlparser2:
+        specifier: 10.1.0
+        version: 10.1.0
       typescript:
         specifier: ^5.7.0
         version: 5.9.3

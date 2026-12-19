@@ -315,25 +315,27 @@ assert.equal(compileBlock(sourceWithBlankLine).source,sourceWithBlankLine.source
 
 **前置**　[V1](#v1) [#30](https://github.com/Phenol1145/Union/issues/30)
 
+**分支验收**　21 项导出测试通过。移走源目录并退出宿主后，Chromium 在禁网、禁脚本的环境下独立重开 HTML 和 SVG。见[使用指南](../../guide/doc-export.md)。
+
 实现首批 Unic 后端。用真实表格、代码、问答和角度图交付独立文件，明确每种格式保留的语义、外观和交互。
 
 **文件**　新增 `packages/uniengine/src/product/docExport.ts`，接入 `packages/uniengine/src/design/svgEngine.ts`，接入 `packages/uniengine/src/product/index.ts`。新增测试 `packages/uniengine/test/docExport.test.ts`。
 
-- [ ] 准备样例并加入以下关键断言。
+- [x] 准备样例并加入以下关键断言。
 
 ```ts
 assert.equal(reopenOffline(bake(quizDoc,"html")).answer,"−45.00°")
 ```
 
-- [ ] 执行 `node --test packages/uniengine/test/docExport.test.ts`，确认当前路径无法满足上述断言。
-- [ ] 实现 `bake(doc: DocNode, target: Target): Artifact`。先枚举资源并检查能力，再写临时文件并独立重开。验证成功才发布，报告损失与依赖。
-- [ ] 重建改动的包后重跑同一命令，核对以下结果。
+- [x] 执行 `node --test packages/uniengine/test/docExport.test.ts`，确认当前路径无法满足上述断言。
+- [x] 实现 `bake(doc: DocNode, target: Target): Artifact`。先枚举资源并检查能力，再写临时文件并独立重开。验证成功才发布，报告损失与依赖。
+- [x] 重建改动的包后重跑同一命令，核对以下结果。
 
   - 移走原库、关闭宿主并断网，在独立阅读器重开。HTML 有真实表格、预格式源码和可展开答案，静态 SVG 显示所需的问答或图文。
   - 拒绝必需资源缺失、未解析指针和不支持的必需交互。经确认降级的功能逐项写入损失清单。
   - 无私有路径、隐藏字段、内部锚点、远程依赖和活动源码。失败时保留上次成功文件。
 
-- [ ] 运行相关基线回归并独立提交，提交信息引用 #32。在议题记录证据、失败边界与回退办法。
+- [x] 运行相关基线回归并独立提交，提交信息引用 #32。在议题记录证据、失败边界与回退办法。
 
 <a id="v4"></a>
 

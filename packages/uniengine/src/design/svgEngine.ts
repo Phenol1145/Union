@@ -941,3 +941,19 @@ export function parseSvgToNodes(svgText: string): ParsedSvgBoard {
     nodes: rootChildren,
   };
 }
+
+/** The same signed geometry is used in HTML and static SVG. SVG's positive y axis points down. */
+export function renderAngleSvg(hundredths: number): string {
+  if (!Number.isSafeInteger(hundredths)) throw new TypeError('Invalid angle');
+  const degrees = hundredths % 36000 / 100;
+  const radians = -degrees * Math.PI / 180;
+  const point = (r: number) => [Math.cos(radians) * r, Math.sin(radians) * r]
+    .map(value => (52 + value).toFixed(3)).join(' ');
+  const arc = degrees === 0 ? '' :
+    `<path d="M 80 52 A 28 28 0 ${Math.abs(degrees) > 180 ? 1 : 0} ${degrees < 0 ? 1 : 0} ${point(28)}" stroke="#0f766e" fill="none" stroke-width="2.5"/>`;
+  return '<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="104" height="104" viewBox="0 0 104 104">' +
+    '<circle cx="52" cy="52" r="45" fill="#f0fdfa" stroke="#99ddd4"/>' +
+    '<path d="M 52 52 H 97" stroke="#536377" stroke-width="2" stroke-dasharray="4 3"/>' + arc +
+    `<path d="M 52 52 L ${point(44)}" stroke="#0f766e" stroke-width="3" stroke-linecap="round"/>` +
+    '<circle cx="52" cy="52" r="3" fill="#173144"/></svg>';
+}
