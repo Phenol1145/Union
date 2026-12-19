@@ -84,6 +84,66 @@ CREATE TABLE IF NOT EXISTS pointer_aliases (
   updated_at INTEGER NOT NULL
 );
 
+-- Typed revisions are append-only. Legacy pointer updates cannot rewrite them.
+CREATE TABLE IF NOT EXISTS typed_revisions (
+  workspace TEXT NOT NULL,
+  object_id TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  content_json TEXT NOT NULL,
+  PRIMARY KEY (workspace, object_id, revision)
+);
+
+CREATE TABLE IF NOT EXISTS typed_heads (
+  workspace TEXT NOT NULL,
+  object_id TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  PRIMARY KEY (workspace, object_id),
+  FOREIGN KEY (workspace, object_id, revision) REFERENCES typed_revisions
+);
+
+CREATE TABLE IF NOT EXISTS typed_aliases (
+  workspace TEXT NOT NULL,
+  name TEXT NOT NULL,
+  generation INTEGER NOT NULL,
+  object_id TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  PRIMARY KEY (workspace, name),
+  FOREIGN KEY (workspace, object_id, revision) REFERENCES typed_revisions
+);
+
+-- One field node per owner revision and stable path, including non-reference values.
+CREATE TABLE IF NOT EXISTS typed_occurrences (
+  workspace TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  owner_revision TEXT NOT NULL,
+  path_json TEXT NOT NULL,
+  occurrence_id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  order_index INTEGER NOT NULL,
+  relation TEXT CHECK (relation IN ('contains', 'uses')),
+  target_id TEXT,
+  target_revision TEXT,
+  PRIMARY KEY (workspace, owner_id, owner_revision, path_json),
+  FOREIGN KEY (workspace, owner_id, owner_revision) REFERENCES typed_revisions,
+  FOREIGN KEY (workspace, target_id, target_revision) REFERENCES typed_revisions
+);
+CREATE INDEX IF NOT EXISTS idx_typed_target ON typed_occurrences(workspace, target_id, target_revision)
+  WHERE target_id IS NOT NULL;
+
+-- A frozen snapshot can depend on revisions that do not appear in its visible fields.
+CREATE TABLE IF NOT EXISTS typed_dependencies (
+  workspace TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  owner_revision TEXT NOT NULL,
+  order_index INTEGER NOT NULL,
+  target_id TEXT NOT NULL,
+  target_revision TEXT NOT NULL,
+  PRIMARY KEY (workspace, owner_id, owner_revision, order_index),
+  FOREIGN KEY (workspace, owner_id, owner_revision) REFERENCES typed_revisions,
+  FOREIGN KEY (workspace, target_id, target_revision) REFERENCES typed_revisions
+);
+CREATE INDEX IF NOT EXISTS idx_typed_dependency ON typed_dependencies(workspace, target_id, target_revision);
+
 CREATE TABLE IF NOT EXISTS kv_meta (
   key TEXT PRIMARY KEY,
   value_json TEXT NOT NULL,
@@ -227,7 +287,6 @@ export class DbKernel implements IDbKernel {
     this.txDepth += 1;
     try {
       const result = fn();
-      this.txDepth -= 1;
       if (depth === 0) {
         this.db.exec('COMMIT;');
       } else {
@@ -235,7 +294,6 @@ export class DbKernel implements IDbKernel {
       }
       return result;
     } catch (err) {
-      this.txDepth -= 1;
       try {
         if (depth === 0) {
           this.db.exec('ROLLBACK;');
@@ -247,6 +305,9 @@ export class DbKernel implements IDbKernel {
         // 忽略回滚次生错误，保留原始异常
       }
       throw err;
+    } finally {
+      // COMMIT itself may fail (e.g. a deferred foreign key). Restore exactly once.
+      this.txDepth = depth;
     }
   }
 

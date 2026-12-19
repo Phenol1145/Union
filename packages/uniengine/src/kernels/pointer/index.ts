@@ -9,7 +9,11 @@
  * - `whereUsed` / `ancestors` 基于 `DbKernel.cypher(...)` 实现双范式复用溯源。
  */
 import * as crypto from 'node:crypto';
+import type { Pin } from '@uni/unidataset/medium';
 import type { IDbKernel, SqlParams } from '../db/index.js';
+import { TypedGraph, type GraphGuard, type TypedRevision, type Use } from './typedGraph.js';
+
+export * from './typedGraph.js';
 
 const CROCKFORD_BASE32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 let lastUlidTime = 0;
@@ -218,7 +222,20 @@ function mapEdgeRow(row: RawEdgeRow): PointerEdge {
 }
 
 export class PointerKernel {
-  constructor(public readonly db: IDbKernel) {}
+  readonly typed: TypedGraph;
+
+  constructor(public readonly db: IDbKernel) {
+    this.typed = new TypedGraph(db);
+  }
+
+  /** 按固定修订新增记录或同一工作区的互引记录组。 */
+  public composeTyped(input: TypedRevision | readonly TypedRevision[], guard?: GraphGuard): void {
+    this.typed.compose(input, guard);
+  }
+
+  public usesOf(ref: Pin): Use[] {
+    return this.typed.usesOf(ref);
+  }
 
   /** 注册不可变原子 Pointer 节点（分配 ptr:<ulid>） */
   public createAtom(input: CreateAtomInput): PointerNode {
@@ -661,8 +678,11 @@ export class PointerKernel {
     return result;
   }
 
-  /** 通过 Cypher 查询某底层节点被哪些上层复合结构或绑定直接复用 */
-  public whereUsed(idOrAlias: string): PointerNode[] {
+  /** Pin 按位置反查。旧字符串入口保持按父节点去重的 Cypher 语义。 */
+  public whereUsed(ref: Pin): Use[];
+  public whereUsed(idOrAlias: string): PointerNode[];
+  public whereUsed(idOrAlias: string | Pin): PointerNode[] | Use[] {
+    if (typeof idOrAlias !== 'string') return this.usesOf(idOrAlias);
     const target = this.resolve(idOrAlias);
     if (!target) return [];
     const rows = this.db.cypher<{ parent: PointerNode }>(

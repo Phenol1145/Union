@@ -115,25 +115,27 @@ assert.equal(medium.value, "007")
 
 **前置**　[G1](#g1) [#24](https://github.com/Phenol1145/Union/issues/24)
 
+**分支验收**　11 项图存储测试通过，覆盖修订重开、反查、冲突和回滚。见[使用指南](../../guide/typed-graph.md)。
+
 允许一份结构在不同位置重复使用同一对象，并准确回答哪些位置会受升级影响。
 
 **文件**　新增 `packages/uniengine/src/kernels/pointer/typedGraph.ts`，接入 `packages/uniengine/src/kernels/pointer/index.ts`，接入 `packages/uniengine/src/kernels/db/index.ts`。新增测试 `packages/uniengine/test/typedGraph.test.ts`。
 
-- [ ] 准备样例并加入以下关键断言。
+- [x] 准备样例并加入以下关键断言。
 
 ```ts
 assert.deepEqual(usesOf(m1).map(x => x.role).sort(), ["current","reference"])
 ```
 
-- [ ] 执行 `node --test packages/uniengine/test/typedGraph.test.ts`，确认当前路径无法满足上述断言。
-- [ ] 给每次出现建立独立的字段节点。把 ownerRev → occurrence → targetRev 作为两段查询。实现 `usesOf(ref: Pin): Use[]`，提交前比对预期头修订，复验重开与回滚。
-- [ ] 重建改动的包后重跑同一命令，核对以下结果。
+- [x] 执行 `node --test packages/uniengine/test/typedGraph.test.ts`，确认当前路径无法满足上述断言。
+- [x] 给每次出现建立独立的字段节点。把 ownerRev → occurrence → targetRev 作为两段查询。实现 `usesOf(ref: Pin): Use[]`，提交前比对预期头修订，复验重开与回滚。
+- [x] 重建改动的包后重跑同一命令，核对以下结果。
 
   - 同一父记录的 reference 和 current 指向同一修订，保存重开后能反查两个位置。只替换一处不改变另一处和旧版。
   - 重复角色按位置 ID 和顺序区分。结构包含环被拒绝，普通互引可遍历并有限终止。
   - 校验完成时以短事务复核依赖版本。并发过期、别名重绑、同值不同 ID 和事务失败均不得覆盖历史。
 
-- [ ] 运行相关基线回归并独立提交，提交信息引用 #25。在议题记录证据、失败边界与回退办法。
+- [x] 运行相关基线回归并独立提交，提交信息引用 #25。在议题记录证据、失败边界与回退办法。
 
 <a id="g3"></a>
 
