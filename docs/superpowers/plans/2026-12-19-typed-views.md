@@ -85,27 +85,29 @@ pnpm --filter @uni/view-sdk test
 
 ### G1 · 固定类型化 Medium 协议和跨内核合成样例　[#24](https://github.com/Phenol1145/Union/issues/24)
 
-**前置**　无，可立即开始
+**分支验收**　协议与样例共 19 项测试通过，见[读取与复验指南](../../guide/typed-medium.md)。
 
 确定可序列化的值、引用、局部草稿、来源修订与诊断。给图、Lean 和 Vue 提供同一份可离线使用的测试输入。
 
 **文件**　新增 `packages/unidataset/src/medium/index.ts`，接入 `packages/unidataset/src/index.ts`，新增 `scripts/workflow/typed-views.fixture.mjs`。新增测试 `packages/unidataset/test/typedMedium.test.ts`。
 
-- [ ] 准备样例并加入以下关键断言。
+- [x] 准备样例并加入以下关键断言。
 
 ```ts
-assert.equal(readMedium({v:1,kind:"value",type:"text",value:"007"}).value,"007")
+const medium = readMedium({ v: 1, kind: "value", type: "text", value: "007" })
+assert.equal(medium.kind, "value")
+assert.equal(medium.value, "007")
 ```
 
-- [ ] 执行 `node --test packages/unidataset/test/typedMedium.test.ts`，确认当前路径无法满足上述断言。
-- [ ] 先实现 `readMedium(input: unknown): Medium`，按 kind 和 type 分派并逐项校验。导出独立的 kind=ref 与 kind=hole 分支，引用解析后另建值。用同一批 JSON 向量固定三端输入。
-- [ ] 重建改动的包后重跑同一命令，核对以下结果。
+- [x] 执行 `node --test packages/unidataset/test/typedMedium.test.ts`，确认当前路径无法满足上述断言。
+- [x] 先实现 `readMedium(input: unknown): Medium`，按 kind 和 type 分派并逐项校验。导出独立的 kind=ref 与 kind=hole 分支，引用解析后另建值。用同一批 JSON 向量固定三端输入。
+- [x] 重建改动的包后重跑同一命令，核对以下结果。
 
   - 文本、整数、有限实数、布尔、日历日期、显式空值分别往返。区分 0、false、空串、"007"、缺项、未填和 null。
   - 拒绝无效日期、非有限数、不安全整数、未知协议、同时携带值与活动引用的歧义输入。
   - 晶体 7 的第 2 版、−45°、旧版和越界候选形成共享样例。新增向量覆盖同值不同对象、重复角色、表格、源码尾换行和隐藏列哨兵。
 
-- [ ] 运行相关基线回归并独立提交，提交信息引用 #24。在议题记录证据、失败边界与回退办法。
+- [x] 运行相关基线回归并独立提交，提交信息引用 #24。在议题记录证据、失败边界与回退办法。
 
 <a id="g2"></a>
 

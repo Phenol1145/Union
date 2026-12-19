@@ -9,3 +9,4 @@ export * from './fs/index.js';
 export * from './watcher/index.js';
 export * from './shelf/index.js';
 export * from './pointer/index.js';
+export * from './medium/index.js';

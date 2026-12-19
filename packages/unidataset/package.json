@@ -10,6 +10,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./medium": {
+      "types": "./dist/medium/index.d.ts",
+      "import": "./dist/medium/index.js"
+    },
     "./shelf": {
       "types": "./dist/shelf/index.d.ts",
       "import": "./dist/shelf/index.js"

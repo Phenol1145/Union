@@ -4,6 +4,7 @@
   "selection": {
     "workspace": "sample",
     "crystal": { "id": "7", "revision": "2" },
+    "measurement": { "id": "M1", "revision": "1" },
     "atoms": ["A", "B", "C", "D"],
     "unit": "0.01 degree",
     "rangeInclusive": [-18000, 18000]
@@ -14,6 +15,8 @@
     { "id": "M3", "revision": "1", "crystal": "7", "crystalRevision": "2", "hundredths": 18100 },
     { "id": "M4", "revision": "1", "crystal": "8", "crystalRevision": "2", "hundredths": -4500 }
   ],
+  "alias": "current-measurement",
+  "sameValue": { "id": "M5", "revision": "1", "crystal": "7", "crystalRevision": "2", "hundredths": -4500 },
   "expected": {
     "visibleForCrystal": ["M1", "M2", "M3"],
     "accepted": ["M1"],
@@ -27,6 +30,7 @@
   ],
   "table": {
     "columns": [["k1", "编号"], ["k2", "编号"], ["k3", "内部"]],
+    "types": { "k1": "text", "k2": "integer", "k3": "text" },
     "row": ["007", 0, "HIDDEN_CELL_SENTINEL"],
     "selectedColumns": ["k2", "k1"],
     "expectedCells": [0, "007"]
