@@ -2,8 +2,10 @@ import * as crypto from 'crypto'
 import * as vscode from 'vscode'
 import {
     normalizeUmtConfig,
+    renderSharedTypeEditorHtml,
     renderNodeTypesEditorHtml,
 } from './nodeTypesEditorHtml'
+import { fetchCatalog, SharedTypeSession, type SharedEditorDeps, type Selection } from './sharedTypeSession'
 import type { UmtConfigFile } from './volFs'
 
 /**
@@ -207,4 +209,63 @@ export async function refreshNodeTypesEditorIfOpen(
     } catch {
         // 静默忽略外部刷新异常
     }
+}
+
+// Both command owners rendezvous here. Serialize only open requests, never user input or RPC replies.
+let shared: { panel: vscode.WebviewPanel; session: SharedTypeSession } | undefined
+let opening = Promise.resolve()
+let epoch = 0
+
+export function openSharedTypePanel(deps: SharedEditorDeps, selection: Selection = {}): Promise<vscode.WebviewPanel> {
+    const started = epoch
+    const result = opening.then(async () => {
+        const before = shared?.session.epoch
+        const catalog = await fetchCatalog(deps, selection)
+        if (started !== epoch) throw new Error('工作区已切换，请重新打开类型编辑器。')
+        if (shared && shared.session.workspace === catalog.workspace && shared.session.endpoint === deps.endpoint()) {
+            shared.panel.reveal()
+            shared.session.select(selection, catalog, before)
+            return shared.panel
+        }
+        shared?.panel.dispose()
+        const session = new SharedTypeSession(deps, catalog, selection, message => {
+            void panel.webview.postMessage(message)
+        })
+        const panel = vscode.window.createWebviewPanel('unimap.sharedTypeEditor', '类型编辑器',
+            vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [] })
+        shared = { panel, session }
+        const focus = () => void vscode.commands.executeCommand('setContext', 'unimap.sharedTypeEditorActive',
+            panel.active && shared?.panel === panel)
+        panel.onDidChangeViewState(focus)
+        panel.onDidDispose(() => {
+            session.dispose()
+            if (shared?.panel === panel) {
+                shared = undefined
+                focus()
+            }
+        })
+        panel.webview.onDidReceiveMessage(message => session.handle(message))
+        panel.webview.html = renderSharedTypeEditorHtml({ nonce: createNonce() })
+        focus()
+        return panel
+    })
+    opening = result.then(() => {}, () => {})
+    return result
+}
+
+export function closeSharedTypePanel(): void {
+    epoch++
+    shared?.panel.dispose()
+}
+
+export function saveActiveSharedType(): void {
+    if (shared?.panel.active) void shared.panel.webview.postMessage({ type: 'save-active' })
+}
+
+export function refreshSharedTypePanel(): void {
+    const current = shared
+    if (!current) return
+    void current.session.refresh().catch(() => {
+        // A temporarily disconnected host must keep the original dirty panel and its pinned revision.
+    })
 }

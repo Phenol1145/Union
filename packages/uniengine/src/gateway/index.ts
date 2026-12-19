@@ -200,6 +200,8 @@ import type {
 import { UniAnkiArtifactStore } from '../cards/artifacts.js';
 import type {
   UniMapTypesArtifact,
+  EditorRequest,
+  EditorSave,
   UniditAnchorMode,
   UniditBindInput,
   UniditBindResult,
@@ -4490,6 +4492,18 @@ function mountDefaultNamespaces(gateway: UniGateway): void {
         } catch (e) {
           throw mapUniditError(e);
         }
+      },
+    });
+
+    gateway.registerNamespace('unidit.editor', {
+      get: () => gateway.services.unidit!.editor.get(),
+      save: p => {
+        try { return gateway.services.unidit!.editor.save(p as unknown as EditorSave); }
+        catch (error) { throw mapUniditError(error); }
+      },
+      retry: p => {
+        try { return gateway.services.unidit!.editor.retry(p as unknown as EditorRequest); }
+        catch (error) { throw mapUniditError(error); }
       },
     });
 

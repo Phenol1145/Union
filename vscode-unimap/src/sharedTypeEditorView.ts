@@ -1,0 +1,498 @@
+/// <reference lib="dom" />
+import { createSharedEditor, type EditorSlot, type HostMessage } from './sharedTypeEditorState'
+
+type Editor = ReturnType<typeof createSharedEditor>
+type Post = Parameters<typeof createSharedEditor>[0]
+
+// Runs inside the webview only. All workspace content goes through textContent or value.
+function mount(editor: Editor, post: Post) {
+    const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
+    const el = <T extends keyof HTMLElementTagNameMap>(tag: T, text = '', className = '') => {
+        const node = document.createElement(tag)
+        node.className = className
+        node.textContent = text
+        return node
+    }
+    function button(id: string, text: string, click: () => void) {
+        const b = el('button', text)
+        b.id = id
+        b.addEventListener('click', click)
+        return b
+    }
+    function field(text: string, child: HTMLElement) {
+        const label = el('label')
+        label.append(el('span', text), child)
+        return label
+    }
+    function input(name: string, value: string | undefined, change: (value: string) => void) {
+        const node = el('input')
+        node.name = name
+        node.value = value ?? ''
+        node.addEventListener('input', () => {
+            change(node.value)
+            feedback()
+        })
+        return node
+    }
+    function select(name: string, choices: [string, string][], selected: string, change: (value: string) => void) {
+        const node = el('select')
+        node.name = name
+        if (!choices.some(([id]) => id === selected)) choices.push([selected, selected + ' · 当前配置'])
+        for (const [id, label] of choices) node.add(new Option(label, id, false, id === selected))
+        node.addEventListener('change', () => change(node.value))
+        return node
+    }
+    const save = byId<HTMLButtonElement>('save')
+    const search = byId<HTMLInputElement>('search')
+    const form = byId<HTMLFieldSetElement>('form')
+    const dialog = byId<HTMLDialogElement>('template')
+    const finder = byId<HTMLDialogElement>('find')
+    const key = (component: { id: string, version: string }) => component.id + '@' + component.version
+
+    function sidebar() {
+        const list = byId('list')
+        const query = search.value.trim().toLowerCase()
+        list.replaceChildren()
+        for (const doc of editor.documents.values()) {
+            const { typeId, entry } = doc
+            if (![typeId, entry.name, entry.description, ...entry.slots.map(s => s.label)]
+                .some(text => text?.toLowerCase().includes(query))) continue
+            const item = button('', entry.name || '未命名', () => { editor.select(typeId); render() })
+            item.dataset.typeId = typeId
+            item.setAttribute('aria-current', String(doc === editor.active))
+            const state = doc.recovery ? '待恢复' : doc.pending !== undefined ? '待修复'
+                : doc.conflict ? '有冲突' : doc.dirty ? '未保存' : ''
+            item.append(el('small', [typeId, state].filter(Boolean).join(' · ')))
+            list.append(item)
+        }
+        if (!list.childElementCount) list.append(el('p', query ? '未找到匹配类型。' : '目录为空。'))
+    }
+
+    function feedback() {
+        sidebar()
+        const doc = editor.active
+        const status = byId('status')
+        if (!doc) {
+            save.disabled = true
+            status.textContent = editor.notice || '请选择类型或新建类型。'
+            return
+        }
+        const errors = editor.errors()
+        save.disabled = !editor.canSave(errors.invalid)
+        const invalidFields = errors.slots.filter(Boolean).length + Number(!!errors.name) + Number(!!errors.component)
+        const count = invalidFields + Number(!!errors.template)
+        byId('name-error').textContent = errors.name
+        byId('component-error').textContent = errors.component
+        byId('template-error').textContent = errors.template
+        byId<HTMLButtonElement>('extract').disabled = !!invalidFields
+        errors.slots.forEach((error, i) => { byId('error-' + i).textContent = error })
+        const pending = doc.pending !== undefined
+        const message = doc.recovery ? '发现本机草稿，请选择是否恢复。'
+            : doc.conflict ? doc.conflict.message
+            : pending ? '语义已保存，文件待修复'
+            : doc.error || (count ? '请检查 ' + count + ' 处问题'
+            : doc.saving !== undefined ? '正在保存…'
+            : doc.dirty ? '有未保存的更改' : '已保存')
+        status.textContent = message
+        status.className = doc.conflict || doc.error || count ? 'error' : pending ? 'warning' : ''
+    }
+
+    function banner() {
+        const doc = editor.active
+        const box = byId('banner')
+        box.replaceChildren()
+        if (!doc) return
+        function inspect(title: string, data: unknown) {
+            const details = el('details')
+            details.append(el('summary', title), el('pre', JSON.stringify(data, null, 2)))
+            box.append(details)
+        }
+        if (doc.recovery || doc.conflict) {
+            if (doc.recovery) {
+                inspect('预览本机草稿 · ' + doc.recovery.name, doc.recovery)
+                box.append(button('recover', '恢复草稿', () => { editor.recover(); render() }))
+            } else {
+                box.append(el('p', '有并发修改，本机内容已保留。请核对两个版本。'))
+                inspect('本机草稿', doc.entry)
+                if (doc.conflict?.remote) inspect('工作区版本', doc.conflict.remote)
+            }
+            box.append(button('discard', '放弃本机草稿', () => { editor.discard(); render() }))
+        } else if (doc.pending !== undefined) {
+            box.append(el('p', doc.error || '可以继续编辑。修复文件后即可提交新修改。'))
+            const retry = button('retry', doc.retrying ? '正在修复…' : '重试文件写入', () => { editor.retry(); banner() })
+            retry.disabled = !!doc.retrying
+            box.append(retry)
+        }
+    }
+
+    function components() {
+        const current = editor.active!.entry.component
+        const options = editor.matchingComponents()
+        const choices: [string, string][] = [['', '跟随默认设置']]
+        for (const c of options) choices.push([key(c), c.label + ' · v' + c.version])
+        const picker = select('component', choices, current ? key(current) : '', value => {
+            const match = options.find(c => key(c) === value)
+            editor.edit({ component: match ? { id: match.id, version: match.version } : null })
+            components()
+            feedback()
+            byId('component').focus()
+        })
+        picker.id = 'component'
+        const match = options.find(c => key(c) === picker.value)
+        const reason = match?.reason ?? (current ? '保留当前组件配置。' :
+            options.map(c => c.label + ' · ' + c.reason).join('　') || '暂无匹配组件。')
+        byId('components').replaceChildren(field('显示组件', picker), el('small', reason))
+    }
+
+    function choose(slot: EditorSlot, apply: (patch: Partial<EditorSlot>, focus: string) => void) {
+        const query = byId<HTMLInputElement>('candidate-search')
+        const list = byId('candidates')
+        function update() {
+            list.replaceChildren()
+            for (const item of editor.candidates(slot, query.value)) {
+                const instance = item.preview !== undefined
+                const choice = button('', (instance ? '引用 ' : '选用 ') + item.label, () => {
+                    finder.close()
+                    if (instance) apply({ input: { kind: 'ref', instanceId: item.id } }, 'instanceId')
+                    else apply({ targetType: item.id }, 'targetType')
+                })
+                choice.append(el('small', item.reason))
+                if (item.preview) choice.append(el('span', item.preview, 'excerpt'))
+                list.append(choice)
+            }
+            if (!list.childElementCount) list.append(el('p', '没有匹配类型或已授权的兼容实例。'))
+        }
+        query.value = ''
+        query.oninput = update
+        update()
+        finder.showModal()
+        query.focus()
+    }
+
+    function renderSlot(slot: EditorSlot, i: number) {
+        const row = el('section', '', 'slot')
+        row.dataset.slot = String(i)
+        const head = el('div', '', 'line')
+        const slots = editor.active!.entry.slots
+        function move(offset: number) {
+            // The row stays mounted during typing. Read the latest draft, not the render-time snapshot.
+            const reordered = [...editor.active!.entry.slots]
+            const [current] = reordered.splice(i, 1)
+            reordered.splice(i + offset, 0, current)
+            editor.edit({ slots: reordered })
+            render()
+            focusSlot(i + offset)
+        }
+        const up = button('', '上移', () => move(-1))
+        const down = button('', '下移', () => move(1))
+        up.disabled = i === 0
+        down.disabled = i === slots.length - 1
+        head.append(el('strong', '字段 ' + (i + 1)), up, down, button('', '移除', () => {
+            editor.edit({ slots: editor.active!.entry.slots.filter((_, index) => index !== i) })
+            render()
+        }))
+
+        function change(patch: Partial<EditorSlot>, focus: string) {
+            editor.changeSlot(i, patch)
+            const next = renderSlot(editor.active!.entry.slots[i], i)
+            row.replaceWith(next)
+            components()
+            feedback()
+            next.querySelector<HTMLElement>('[name="' + focus + '"]')?.focus()
+        }
+        function property(name: 'label' | 'role' | 'color' | 'ankiField', label: string) {
+            return field(label, input(name, slot[name], value => editor.changeSlot(i, { [name]: value })))
+        }
+        const grid = el('div', '', 'grid')
+        const target = slot.targetType ?? '*'
+        const targets: [string, string][] = []
+        for (const [id, name] of editor.targets()) targets.push([id, id === name ? name : name + ' · ' + id])
+        const targetPicker = select('targetType', targets, target, targetType => change({ targetType }, 'targetType'))
+        const counts: [string, string][] = [['1', '必选单值 (1)'], ['?', '可选单值 (?)'], ['*', '任意多值 (*)'], ['+', '至少一个 (+)']]
+        const count = select('multiplicity', counts, editor.multiplicity(slot), multiplicity => change({ multiplicity }, 'multiplicity'))
+        grid.append(property('label', '字段名称'), property('role', '角色标识'), field('目标类型', targetPicker), field('数量', count))
+        const kind = slot.input?.kind ?? 'hole'
+        const choices = Object.entries(editor.kinds).filter(([id]) => id === kind || editor.supports(target, id as typeof kind))
+        const construction = select('kind', choices, kind, raw => {
+            const kind = raw as keyof typeof editor.kinds
+            const value = target === 'null' ? 'null' : target === 'boolean' ? 'true' : ''
+            change({ input: kind === 'value' ? { kind, value } : { kind } }, 'kind')
+        })
+        grid.append(field('初始内容', construction))
+        const instances = editor.matchingInstances(target)
+        const item = instances.find(instance => instance.id === slot.input?.instanceId)
+        if (kind === 'value') {
+            const literal = input('value', slot.input?.value, value => editor.changeSlot(i, { input: { kind, value } }))
+            if (target === 'date') literal.placeholder = 'YYYY-MM-DD'
+            grid.append(field('初始值', literal))
+        } else if (kind === 'ref') {
+            const refs: [string, string][] = [['', '选择已有实例']]
+            for (const instance of instances) refs.push([instance.id, instance.label + ' · ' + instance.typeId])
+            const ref = select('instanceId', refs, slot.input?.instanceId ?? '', instanceId => change({ input: { kind, instanceId } }, 'instanceId'))
+            grid.append(field('引用实例', ref))
+        }
+        const schema = editor.catalog.get(target)
+        const source = schema ? '工作区 · ' + (schema.description || schema.name + ' 有 ' + schema.slots.length + ' 个字段')
+            : target === '*' ? '不限类型，可引用任意已授权实例'
+            : editor.builtins.has(target) ? '内置 · 目标为' + editor.builtins.get(target) : '类型标识 · ' + target
+        const reason = instances.length ? ' · ' + instances.length + ' 个实例符合字段要求' : ''
+        const lookup = el('div', '', 'line')
+        lookup.append(button('', '查找类型或实例', () => choose(editor.active!.entry.slots[i], change)), el('small', source + reason))
+        row.append(head, grid, lookup)
+        if (item) row.append(el('small', item.reason), el('pre', item.preview))
+        const error = el('div', '', 'error')
+        error.id = 'error-' + i
+        error.setAttribute('role', 'alert')
+        const mapping = el('details')
+        const styles = el('div', '', 'grid')
+        styles.append(property('color', '字段颜色'), property('ankiField', 'Anki 字段'))
+        mapping.append(el('summary', '样式与卡片映射'), styles)
+        row.append(error, mapping)
+        return row
+    }
+
+    function render() {
+        dialog.close()
+        finder.close()
+        const doc = editor.active
+        form.hidden = !doc
+        form.disabled = !!doc?.recovery
+        if (doc) {
+            const entry = doc.entry
+            byId('type-id').textContent = entry.id
+            for (const name of ['name', 'description', 'badgeColor', 'edgeStyle'] as const) {
+                const node = byId<HTMLInputElement>(name)
+                node.value = entry[name] ?? ''
+                node.oninput = () => { editor.edit({ [name]: node.value }); feedback() }
+            }
+            components()
+            const rows = entry.slots.map(renderSlot)
+            byId('slots').replaceChildren(...(rows.length ? rows : [el('p', '还没有字段。添加字段后可选择类型和初始内容。')]))
+            byId('extract').textContent = entry.template ? '更新模板' : '提取模板'
+        }
+        banner()
+        feedback()
+    }
+    function focusSlot(i: number) {
+        form.querySelector<HTMLInputElement>('[data-slot="' + i + '"] [name=label]')?.focus()
+    }
+    function refreshForm() {
+        // Refresh authorized choices and previews, preserving the active field and its caret.
+        const focused = document.activeElement
+        const slot = focused?.closest<HTMLElement>('[data-slot]')?.dataset.slot
+        const input = focused instanceof HTMLInputElement ? focused : undefined
+        const start = input?.selectionStart
+        const end = input?.selectionEnd
+        render()
+        if (slot === undefined || !(focused instanceof HTMLInputElement || focused instanceof HTMLSelectElement)) return
+        const current = form.querySelector<HTMLElement>('[data-slot="' + slot + '"] [name="' + focused.name + '"]')
+        const details = current?.closest('details')
+        if (details) details.open = true
+        current?.focus({ preventScroll: true })
+        if (current instanceof HTMLInputElement && start != null && end != null) current.setSelectionRange(start, end)
+    }
+    function saveActive() {
+        if (dialog.open || finder.open) return
+        editor.save()
+        feedback()
+    }
+    save.addEventListener('click', saveActive)
+    byId('new').addEventListener('click', () => { editor.create(); render(); byId<HTMLInputElement>('name').select() })
+    byId('source').addEventListener('click', () => post({ type: 'open-source' }))
+    search.addEventListener('input', sidebar)
+    byId('add-slot').addEventListener('click', () => { editor.addSlot(); render(); focusSlot(editor.active!.entry.slots.length - 1) })
+    byId('close-search').addEventListener('click', () => finder.close())
+    byId('extract').addEventListener('click', () => {
+        const examples = editor.examples()
+        const sources: [string, string][] = [['', '仅使用当前字段']]
+        for (const example of examples) sources.push([example.id, example.label + ' · ' + example.typeId])
+        function preview(id: string) {
+            const example = examples.find(item => item.id === id)
+            byId('example').textContent = example ? example.reason + '。保留同名角色，只补入缺少的字段。' : ''
+            const preview = editor.previewTemplate(id)
+            const list = byId('preview')
+            list.replaceChildren()
+            const names = editor.targets()
+            for (const field of preview.fields) {
+                const current = editor.active!.entry.slots.find(slot => slot.role === field.role)
+                const title = current ? current.label + ' · ' + current.role : '新增字段 · ' + field.role
+                const item = el('li', title)
+                const initial = field.input
+                const kind = editor.kinds[initial?.kind ?? 'hole']
+                const value = initial?.value ?? initial?.instanceId
+                item.append(el('small', [names.get(field.targetType) ?? field.targetType, field.multiplicity, kind, value]
+                    .filter(text => text !== undefined).join(' · ')))
+                list.append(item)
+            }
+            if (!preview.fields.length) list.append(el('li', '当前没有字段，将创建空模板。'))
+            byId('confirm-template').onclick = () => { editor.applyTemplate(id); render() }
+        }
+        const picker = select('source', sources, '', preview)
+        picker.id = 'template-source'
+        byId('template-options').replaceChildren(field('从实例补充字段', picker))
+        byId('template-options').hidden = !examples.length
+        preview('')
+        dialog.showModal()
+    })
+    byId('cancel-template').addEventListener('click', () => dialog.close())
+    document.addEventListener('keydown', event => {
+        if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 's') {
+            event.preventDefault()
+            if (!event.isComposing) saveActive()
+        }
+    })
+    window.addEventListener('message', ({ data }: MessageEvent<HostMessage>) => {
+        if (!data || typeof data !== 'object') return
+        if (data.type === 'save-active') return saveActive()
+        const before = editor.active
+        const entry = before?.entry
+        editor.receive(data)
+        const doc = editor.active
+        if (data.type === 'init' || data.type === 'select') {
+            render()
+            if (doc && !doc.recovery) {
+                if (data.create) byId<HTMLInputElement>('name').select()
+                if (data.addSlot) focusSlot(doc.entry.slots.length - 1)
+                else if (data.role) focusSlot(doc.entry.slots.findIndex(s => s.role === data.role))
+            }
+        } else if (before !== doc) render()
+        else if (data.type === 'catalog' || entry !== doc?.entry) refreshForm()
+        else { banner(); feedback() }
+    })
+    post({ type: 'ready' })
+}
+
+export function renderSharedTypeEditorHtml({ nonce }: { nonce: string }) {
+    if (!/^[a-zA-Z0-9_+/=-]+$/.test(nonce)) throw new Error('Invalid webview nonce')
+    return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
+<title>类型编辑器</title>
+<style nonce="${nonce}">
+*{box-sizing:border-box}
+[hidden],:where(.error,#banner):empty{display:none}
+body{--border:var(--vscode-panel-border,GrayText);--muted:var(--vscode-descriptionForeground,GrayText);
+  margin:0;padding:0;color:var(--vscode-foreground);background:var(--vscode-editor-background);
+  font:var(--vscode-font-size,13px)/1.55 var(--vscode-font-family,system-ui);overflow-wrap:anywhere}
+.layout{display:grid;grid-template-columns:clamp(180px,23vw,270px) minmax(0,1fr);height:100vh}
+aside,main{overflow:auto;min-width:0}
+aside{border-right:1px solid var(--border);padding:14px 10px;background:var(--vscode-sideBar-background);color:var(--vscode-sideBar-foreground)}
+main{padding:0 clamp(12px,3vw,32px) 28px}
+header{display:flex;align-items:center;gap:8px;position:sticky;top:0;z-index:1;padding:12px 0;
+  background:var(--vscode-editor-background,Canvas);border-bottom:1px solid var(--border)}
+#status,.line strong{margin-right:auto}
+h1,h2,p,pre{margin:0}
+h1{font-size:1.13em} h2{font-size:1.08em}
+button,select,input{font:inherit;color:inherit;border-radius:3px;min-width:0;padding:4px 8px}
+button{cursor:pointer;border:1px solid transparent;background:var(--vscode-button-secondaryBackground,ButtonFace);
+  color:var(--vscode-button-secondaryForeground,ButtonText);flex:none}
+button:hover{background:var(--vscode-button-secondaryHoverBackground,ButtonFace)}
+.primary{background:var(--vscode-button-background,Highlight);color:var(--vscode-button-foreground,HighlightText)}
+.primary:hover{background:var(--vscode-button-hoverBackground,Highlight)}
+:disabled{opacity:.64;cursor:default}
+input,select{width:100%;background:var(--vscode-input-background,Field);color:var(--vscode-input-foreground,FieldText);
+  border:1px solid var(--vscode-input-border,var(--border))}
+:focus-visible{outline:1px solid var(--vscode-focusBorder,Highlight);outline-offset:1px}
+#search{margin:12px 0 8px}
+#list button{display:block;width:100%;text-align:left;color:inherit;background:transparent;overflow-wrap:anywhere;padding:7px 10px}
+#list button:hover{background:var(--vscode-list-hoverBackground)}
+#list [aria-current=true]{background:var(--vscode-list-activeSelectionBackground,Highlight);color:var(--vscode-list-activeSelectionForeground,HighlightText)}
+#list [aria-current=true] small{color:inherit}
+fieldset{padding:0;min-width:0;border:none;margin:16px auto;max-width:960px}
+.line{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.line h1,.line h2{margin-right:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(168px,100%),1fr));gap:10px 14px;margin:10px 0}
+label{display:grid;gap:4px;min-width:0}
+label span,small,summary{font-size:.94em;color:var(--muted)}
+small{display:block;margin-top:3px}
+summary{cursor:pointer;margin-top:8px}
+code,pre{font:1em/1.5 var(--vscode-editor-font-family,monospace)}
+pre{white-space:pre-wrap;overflow:auto;max-height:38vh;padding:8px;background:var(--vscode-textCodeBlock-background);margin:8px 0}
+#components{margin-top:12px}
+#fields{margin:20px 0 10px}
+.slot,#banner,dialog{margin:10px 0;padding:12px 14px;border:1px solid var(--border);border-radius:5px}
+.slot{scroll-margin-top:65px}
+.slot:focus-within{border-color:var(--vscode-focusBorder,Highlight)}
+#banner{border-left:3px solid var(--vscode-editorWarning-foreground,GrayText)}
+#banner button{margin:8px 6px 0 0}
+.error{color:var(--vscode-errorForeground,MarkText)}
+.warning{color:var(--vscode-editorWarning-foreground)}
+dialog{margin:auto;width:min(90%,520px);background:var(--vscode-editorWidget-background,Canvas);color:inherit}
+dialog p{margin-top:8px}
+#preview{max-height:42vh;overflow:auto;padding-left:2em}
+#preview li{padding-bottom:6px}
+#candidates{display:grid;gap:6px;max-height:55vh;overflow:auto;margin-top:10px}
+#candidates button{text-align:left;overflow-wrap:anywhere}
+.excerpt{display:block;max-height:6em;overflow:auto;white-space:pre-wrap}
+dialog::backdrop{background:var(--vscode-widget-shadow,transparent)}
+@media(max-width:640px){
+  .layout{grid-template-columns:100%;grid-template-rows:auto 1fr}
+  aside{border:none;border-bottom:1px solid var(--border);padding:8px 12px;max-height:30vh}
+  #search{margin:6px 0}
+  #list{display:flex;overflow:auto;gap:4px}
+  #list button{width:auto;white-space:nowrap;padding:4px 8px}
+  header{flex-wrap:wrap;padding:8px 0}
+  .slot{padding:10px}
+}
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="line"><h1>类型目录</h1><button id="new">新建类型</button></div>
+    <input type="search" id="search" aria-label="搜索类型" placeholder="搜索名称、标识或字段">
+    <nav id="list" aria-label="工作区类型"></nav>
+  </aside>
+  <main>
+    <header><span id="status" role="status">正在读取目录…</span><button id="source">打开源码</button>
+      <button class="primary" id="save" disabled title="保存当前类型 (Ctrl / Cmd + S)">保存</button></header>
+    <div id="banner"></div>
+    <fieldset id="form" hidden>
+      <div class="line"><h2>类型信息</h2><code id="type-id"></code></div>
+      <div class="grid">
+        <label><span>类型名称</span><input id="name" aria-describedby="name-error"></label>
+        <label><span>说明</span><input id="description"></label>
+      </div>
+      <div id="name-error" class="error" role="alert"></div>
+      <details><summary>导图样式</summary>
+        <div class="grid">
+          <label><span>标记颜色</span><input id="badgeColor"></label>
+          <label><span>连线样式</span><input id="edgeStyle"></label>
+        </div>
+      </details>
+      <div id="components"></div>
+      <div id="component-error" class="error" role="alert"></div>
+      <div class="line" id="fields"><h2>字段与构造</h2><button id="extract">提取模板</button><button id="add-slot">添加字段</button></div>
+      <div id="template-error" class="error" role="alert"></div>
+      <div id="slots"></div>
+    </fieldset>
+  </main>
+</div>
+<dialog id="find" aria-labelledby="find-title">
+  <div class="line"><h2 id="find-title">查找类型或实例</h2><button id="close-search">关闭</button></div>
+  <input id="candidate-search" aria-label="查找类型或实例" type="search" placeholder="搜索类型、内容块或兼容实例">
+  <div id="candidates"></div>
+</dialog>
+<dialog id="template" aria-labelledby="preview-title">
+  <h2 id="preview-title">确认提取模板</h2>
+  <p>将当前字段顺序、角色、类型、数量及初始内容写入此类型的模板。确认后替换草稿中的旧模板，保存后生效。</p>
+  <div id="template-options"></div>
+  <p id="example"></p>
+  <ol id="preview"></ol>
+  <div class="line"><button id="confirm-template" class="primary">确认提取</button><button id="cancel-template">取消</button></div>
+</dialog>
+<script nonce="${nonce}">
+function boot(){
+    const vscode = acquireVsCodeApi()
+    const post = message => vscode.postMessage(message)
+    ;(${mount.toString()})((${createSharedEditor.toString()})(post), post)
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot)
+else boot()
+</script>
+</body>
+</html>`
+}

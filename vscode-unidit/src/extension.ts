@@ -14,6 +14,8 @@ import {
     bind,
     checkStale,
     clearShelf,
+    gatewayClient,
+    listTypes,
     deleteType,
     detach,
     disposeGatewayClient,
@@ -27,7 +29,7 @@ import {
     pushBack,
     removeShelf,
     resetBuiltinTypes,
-    setServerUrl,
+    configureSharedGateway,
     stageShelf,
     subscribeUniditEvents,
     sync,
@@ -80,12 +82,11 @@ import { UNIDIT_DIFF_SCHEME, UniditDiffProvider } from './bindings/diffProvider'
 import { UniditBindingManager } from './bindings/manager'
 import { resolveBindingRange } from './bindings/rangeResolver'
 
-function resolveServerUrl(): string {
-    const own = vscode.workspace.getConfiguration('unidit').get<string>('serverUrl')
-    const trimmed = (own ?? '').trim()
-    if (trimmed) return trimmed
-    const shared = vscode.workspace.getConfiguration('unimap').get<string>('serverUrl')
-    return (shared ?? '').trim() || ''
+function configureGateway(): void {
+    const own = vscode.workspace.getConfiguration('unidit').get<string>('serverUrl') ?? ''
+    const shared = vscode.workspace.getConfiguration('unimap')
+    const token = shared.get<string>('serverToken')?.trim() || process.env.UNION_GATEWAY_TOKEN
+    configureSharedGateway(own, shared.get<string>('serverUrl') ?? '', token)
 }
 
 function inferSyntaxFromPath(relPath: string): UniditTargetSyntax {
@@ -214,6 +215,30 @@ async function openBindingTarget(
     }
 }
 
+// Only delegate when both extensions can see the same versioned workspace.
+async function sharedCatalog() {
+    if (!vscode.extensions.getExtension('union.unimap')) return
+    try {
+        return await gatewayClient().call<{ workspace: string; config: { types: UnionTypeSchema[] } }>(
+            'unidit.editor', 'get', {})
+    } catch (error) {
+        if ((error as { code?: string }).code === 'METHOD_NOT_FOUND') return
+        throw error
+    }
+}
+
+async function openSharedEditor(arg?: unknown, action: 'create' | 'edit' | 'addSlot' | 'editSlot' = 'edit') {
+    const catalog = await sharedCatalog()
+    if (!catalog) return false
+    const node = arg as { id?: string; typeId?: string; type?: { id?: string }; slot?: { role?: string } } | undefined
+    const typeId = typeof arg === 'string' ? arg : node?.type?.id ?? node?.typeId ?? node?.id
+    await vscode.commands.executeCommand('unimap.editNodeTypes', {
+        typeId, workspace: catalog.workspace, endpoint: gatewayClient().currentServerUrl,
+        create: action === 'create', addSlot: action === 'addSlot', role: node?.slot?.role,
+    })
+    return true
+}
+
 function extractTypeSchemaFromArg(
     provider: UniditTypesTreeProvider,
     arg: unknown,
@@ -337,7 +362,7 @@ async function runTypeProjection(
 }
 
 export function activate(context: vscode.ExtensionContext): void {
-    setServerUrl(resolveServerUrl())
+    configureGateway()
 
     // 1. 初始化 Vault 知识实体索引中枢与跨制品绑定视图模型
     const vaultIndex = new VaultIndex()
@@ -378,7 +403,10 @@ export function activate(context: vscode.ExtensionContext): void {
     const diffProvider = new UniditDiffProvider(bindingManager)
     const pinnedShelfTreeProvider = new UniditPinnedShelfTreeProvider(bindingManager)
     const bindingsTreeProvider = new UniditBindingsTreeProvider(bindingManager)
-    const typesTreeProvider = new UniditTypesTreeProvider()
+    const typesTreeProvider = new UniditTypesTreeProvider(async () => {
+        const catalog = await sharedCatalog()
+        return catalog ? { types: catalog.config.types } : listTypes()
+    })
 
     const typesTree = vscode.window.createTreeView('unidit.types', {
         treeDataProvider: typesTreeProvider,
@@ -1349,6 +1377,7 @@ export function activate(context: vscode.ExtensionContext): void {
             await typesTreeProvider.refresh()
         }),
         vscode.commands.registerCommand('unidit.types.create', async () => {
+            if (await openSharedEditor(undefined, 'create')) return
             const nameRaw = await vscode.window.showInputBox({
                 title: '新建类型',
                 prompt: '输入类型名称',
@@ -1379,6 +1408,7 @@ export function activate(context: vscode.ExtensionContext): void {
             }
         }),
         vscode.commands.registerCommand('unidit.types.edit', async (arg?: unknown) => {
+            if (await openSharedEditor(arg, 'edit')) return
             const type = await pickTypeSchema(typesTreeProvider, arg, '选择要编辑的类型')
             if (!type) return
 
@@ -1412,6 +1442,7 @@ export function activate(context: vscode.ExtensionContext): void {
             }
         }),
         vscode.commands.registerCommand('unidit.types.addSlot', async (arg?: unknown) => {
+            if (await openSharedEditor(arg, 'addSlot')) return
             const type = await pickTypeSchema(typesTreeProvider, arg, '选择要添加槽位的类型')
             if (!type) return
 
@@ -1459,6 +1490,7 @@ export function activate(context: vscode.ExtensionContext): void {
             }
         }),
         vscode.commands.registerCommand('unidit.types.editSlot', async (arg?: unknown) => {
+            if (await openSharedEditor(arg, 'editSlot')) return
             let type: UnionTypeSchema | undefined
             let targetRole: string | undefined
 
@@ -1846,8 +1878,9 @@ export function activate(context: vscode.ExtensionContext): void {
                 inlineProvider.updateConfig(macros)
                 macrosChangeEmitter.fire()
             }
-            if (e.affectsConfiguration('unidit.serverUrl') || e.affectsConfiguration('unimap.serverUrl')) {
-                setServerUrl(resolveServerUrl())
+            if (e.affectsConfiguration('unidit.serverUrl') || e.affectsConfiguration('unimap.serverUrl') ||
+                e.affectsConfiguration('unimap.serverToken')) {
+                configureGateway()
                 void vaultIndex.refresh()
                 void bindingManager.refreshAll()
                 void typesTreeProvider.refresh()

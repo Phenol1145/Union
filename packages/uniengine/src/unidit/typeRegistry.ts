@@ -349,28 +349,38 @@ export class UniditTypeRegistry {
     return written;
   }
 
-  private mapRow(row: RawTypeRow): UnionTypeSchema {
+  private mapRow(row: RawTypeRow, strict = false): UnionTypeSchema {
     const schema: UnionTypeSchema = {
       id: row.id,
       name: row.name,
       builtin: row.builtin === 1,
-      slots: parseJsonSafe<UnionTypeSlot[]>(row.slots_json, []),
+      slots: strict ? JSON.parse(row.slots_json) : parseJsonSafe<UnionTypeSlot[]>(row.slots_json, []),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
     if (row.description !== null && row.description !== undefined && row.description !== '') {
       schema.description = row.description;
     }
-    if (row.anki_projection_json) {
-      const parsed = parseJsonSafe<UnionTypeAnkiProjection | undefined>(
-        row.anki_projection_json,
-        undefined
-      );
+    if (row.anki_projection_json !== null) {
+      const parsed = strict ? JSON.parse(row.anki_projection_json) :
+        parseJsonSafe<UnionTypeAnkiProjection | undefined>(row.anki_projection_json, undefined);
+      if (strict && (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))) {
+        throw new Error('无效的卡片投影');
+      }
       if (parsed && Object.keys(parsed).length > 0) {
         schema.ankiProjection = parsed;
       }
     }
     return schema;
+  }
+
+  /** Keep invalid rows distinguishable from valid empty definitions for editor conflict detection. */
+  public editorRows() {
+    const rows = this.kernels.db.sqlQuery<RawTypeRow>('SELECT * FROM unidit_types ORDER BY builtin DESC, id ASC');
+    return rows.map(row => {
+      try { return { id: row.id, schema: this.mapRow(row, true) }; }
+      catch { return { id: row.id, schema: null }; }
+    });
   }
 
   public listTypes(query?: string): UnionTypeSchema[] {
@@ -402,6 +412,13 @@ export class UniditTypeRegistry {
   }
 
   public upsertType(input: UnionTypeUpsertInput): UnionTypeSchema {
+    const saved = this.upsertSemantic(input);
+    this.writeUdFile(saved);
+    return saved;
+  }
+
+  /** Store only the registry row. A versioned editor queues both projections in its outer transaction. */
+  public upsertSemantic(input: UnionTypeUpsertInput, preserveExtensions = false): UnionTypeSchema {
     if (!input || typeof input !== 'object') {
       throw new Error('upsertType: type 必须为对象');
     }
@@ -420,8 +437,17 @@ export class UniditTypeRegistry {
     const ankiProjection = normalizeAnkiProjection(input.ankiProjection);
 
     const now = Date.now();
-    const saved = this.kernels.db.transaction(() => {
+    return this.kernels.db.transaction(() => {
       const existing = this.getType(id);
+      if (preserveExtensions && existing) {
+        for (const [index, slot] of slots.entries()) {
+          const old = existing.slots.find(s => s.role === slot.role);
+          if (!old) continue;
+          const { role, label, targetType, multiplicity, ankiField, ...extensions } = old;
+          slots[index] = { ...extensions, ...slot };
+        }
+      }
+      const projection = preserveExtensions ? existing?.ankiProjection : ankiProjection;
       const createdAt = existing?.createdAt ?? now;
       const builtin = existing?.builtin ? 1 : input.builtin ? 1 : 0;
 
@@ -435,7 +461,7 @@ export class UniditTypeRegistry {
             description ?? null,
             builtin,
             JSON.stringify(slots),
-            ankiProjection ? JSON.stringify(ankiProjection) : null,
+            projection ? JSON.stringify(projection) : null,
             now,
             id,
           ]
@@ -451,7 +477,7 @@ export class UniditTypeRegistry {
             description ?? null,
             builtin,
             JSON.stringify(slots),
-            ankiProjection ? JSON.stringify(ankiProjection) : null,
+            projection ? JSON.stringify(projection) : null,
             createdAt,
             now,
           ]
@@ -460,8 +486,6 @@ export class UniditTypeRegistry {
 
       return this.getType(id)!;
     });
-    this.writeUdFile(saved);
-    return saved;
   }
 
   public upsertTypeAndSync(input: UnionTypeUpsertInput): { type: UnionTypeSchema; filePath: string } {

@@ -435,25 +435,27 @@ assert.deepEqual((await runPilot()).accepted,["M1"])
 
 **前置**　[I0](#i0) [#34](https://github.com/Phenol1145/Union/issues/34)、[T3](#t3) [#29](https://github.com/Phenol1145/Union/issues/29)、[V2](#v2) [#31](https://github.com/Phenol1145/Union/issues/31)
 
+**分支验收**　两条命令共用同一目录与按类型隔离的草稿。隔离的 VS Code 实测通过，覆盖授权样例预览、切换焦点、文件修复重试、并发冲突、强退恢复和成功后清理。见[使用指南](../../guide/shared-type-editor.md)。
+
 让两个命令打开同一份类型目录、窗口与草稿。按当前目标推荐类型、实例和可兼容组件，不向用户强制划分基本类型和结构类型。
 
 **文件**　接入 `vscode-unimap/src/nodeTypesEditor.ts`，接入 `vscode-unidit/src/extension.ts`，接入 `src/services/typeCatalog.ts`，接入 `packages/uniengine/src/unidit/index.ts`。新增测试 `vscode-unimap/test/sharedTypeEditor.test.ts`。
 
-- [ ] 准备样例并加入以下关键断言。
+- [x] 准备样例并加入以下关键断言。
 
 ```ts
 expect(await openFromMap(typeId)).toBe(await openFromDit(typeId))
 ```
 
-- [ ] 执行 `pnpm --dir vscode-unimap test test/sharedTypeEditor.test.ts`，确认当前路径无法满足上述断言。
-- [ ] 实现共享会话键和版本化保存请求。两条命令委托同一窗口服务。按草稿版本接收回执，保存语义后通过可重试投影更新文件，隔离宿主实测故障恢复。
-- [ ] 重建改动的包后重跑同一命令，核对以下结果。
+- [x] 执行 `pnpm --dir vscode-unimap test test/sharedTypeEditor.test.ts`，确认当前路径无法满足上述断言。
+- [x] 实现共享会话键和版本化保存请求。两条命令委托同一窗口服务。按草稿版本接收回执，保存语义后通过可重试投影更新文件，隔离宿主实测故障恢复。
+- [x] 重建改动的包后重跑同一命令，核对以下结果。
 
   - 从两个入口连续打开同一类型只有一个草稿。切换文档、侧栏、快捷键和焦点不串写，实时显示字段诊断与候选理由。
   - 改名、确认提取模板和选择组件均保留已有样式与卡片映射。强退可恢复，收到成功回执后清除对应草稿。
   - 模拟 DB 成功但文件投影失败，明确提示待修复并可幂等重试。并发编辑不静默覆盖，旧文件可回退。
 
-- [ ] 运行相关基线回归并独立提交，提交信息引用 #36。在议题记录证据、失败边界与回退办法。
+- [x] 运行相关基线回归并独立提交，提交信息引用 #36。在议题记录证据、失败边界与回退办法。
 
 <a id="i3"></a>
 

@@ -823,6 +823,12 @@
     },
     "keybindings": [
       {
+        "command": "unimap.saveSharedType",
+        "key": "ctrl+s",
+        "mac": "cmd+s",
+        "when": "unimap.sharedTypeEditorActive && !editorTextFocus && !inQuickOpen && !terminalFocus && !sideBarFocus"
+      },
+      {
         "command": "unimap.splitNodeToFolder",
         "key": "b",
         "when": "activeCustomEditorId == 'unimap.editor' && unimap.editorActive && !editorTextFocus && !inputFocus && !unimap.textInputActive"

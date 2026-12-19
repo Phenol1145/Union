@@ -31,6 +31,9 @@ import {
 } from './primitives.js';
 import { UniditShelfStore } from './shelf.js';
 import { UniditStore } from './store.js';
+import { readCatalog } from './sharedTypeProjection.js';
+import { SharedTypeEditor } from './sharedTypeEditor.js';
+import type { EditorScope } from './sharedTypeValidation.js';
 import { UniditTypeRegistry } from './typeRegistry.js';
 import { UnimapClusterCoordinator } from './unimapCluster.js';
 import type { UnimapWriteSuppressor } from './unimapCluster.js';
@@ -111,6 +114,8 @@ import { ALL_UNIDIT_TARGET_SYNTAXES } from './types.js';
 
 export * from './types.js';
 export * from './projection.js';
+export * from './sharedTypeEditor.js';
+export type { EditorScope, EditorType } from './sharedTypeValidation.js';
 export {
   buildSlotBlock,
   buildSlotMarkers,
@@ -165,6 +170,7 @@ export {
 export type { LoadedUnimapDoc, UnimapWriteSuppressor } from './unimapCluster.js';
 
 export interface UniditSidecarEngineOptions {
+  editorScope?: EditorScope;
   suppressor?: UnimapWriteSuppressor;
 }
 
@@ -172,6 +178,7 @@ export class UniditSidecarEngine {
   public readonly store: UniditStore;
   public readonly shelf: UniditShelfStore;
   public readonly types: UniditTypeRegistry;
+  public readonly editor: SharedTypeEditor;
   public readonly clusters: UnimapClusterCoordinator;
   private readonly eventListeners = new Set<(ev: UniditEvent) => void>();
 
@@ -182,6 +189,9 @@ export class UniditSidecarEngine {
     this.store = new UniditStore(kernels);
     this.shelf = new UniditShelfStore(kernels);
     this.types = new UniditTypeRegistry(kernels);
+    this.editor = new SharedTypeEditor(kernels, this.types, typeId => this.emitEvent({
+      type: 'unidit.types.updated', payload: { action: 'upsert', typeId }, ts: Date.now(),
+    }), options.editorScope);
     this.clusters = new UnimapClusterCoordinator(kernels, this.store, {
       suppressor: options.suppressor,
       emitEvent: (ev) => this.emitEvent(ev),
@@ -1091,24 +1101,18 @@ export class UniditSidecarEngine {
   }
 
   public getUmtConfig(): UniditUmtResult {
-    const existingRaw = this.kernels.vault.readTextIfExists(UNIMAP_TYPES_FILE);
+    const existingRaw = this.kernels.vault.readProjectionText(UNIMAP_TYPES_FILE);
     if (existingRaw !== null) {
-      try {
-        const parsed = JSON.parse(existingRaw) as Partial<UniMapTypesArtifact>;
-        if (parsed && parsed.kind === 'unimap.types' && Array.isArray(parsed.types)) {
-          const config: UniMapTypesArtifact = {
-            kind: 'unimap.types',
-            version: 1,
-            types: parsed.types,
-            updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
-          };
-          return { filePath: UNIMAP_TYPES_FILE, config };
-        }
-      } catch {
-        // Fallback to re-initializing from canonical types if file is malformed
-      }
+      const parsed = readCatalog(existingRaw);
+      return {
+        filePath: UNIMAP_TYPES_FILE,
+        config: { ...parsed, updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now() },
+      };
     }
 
+    if (this.editor.hasManagedCatalog()) {
+      throw new Error('共享编辑器已保存语义，.umt 文件缺失，请先检查投影状态。');
+    }
     const canonicalTypes = this.types.listTypes();
     const config: UniMapTypesArtifact = {
       kind: 'unimap.types',
@@ -1116,7 +1120,7 @@ export class UniditSidecarEngine {
       types: canonicalTypes.map((schema) => projectTypeToUmtEntry(schema)),
       updatedAt: Date.now(),
     };
-    this.kernels.vault.writeTextAtomic(UNIMAP_TYPES_FILE, `${JSON.stringify(config, null, 2)}\n`);
+    this.kernels.vault.writeTextAtomic(UNIMAP_TYPES_FILE, `${JSON.stringify(config, null, 2)}\n`, null);
     return { filePath: UNIMAP_TYPES_FILE, config };
   }
 

@@ -69,14 +69,23 @@ export type {
 const CLIENT_ID = `vscode-unidit-${crypto.randomUUID().slice(0, 8)}`
 
 let injectedServerUrl = ''
+let injectedToken: string | undefined
 let client: GatewayRemoteClient | null = null
 
 /** 扩展激活时注入实际配置（含 unimap.serverUrl 回落逻辑；空 = 自动发现） */
-export function setServerUrl(url: string): void {
+export function setServerUrl(url: string, token?: string): void {
+    injectedToken = token?.trim() || undefined
     const trimmed = (url ?? '').trim()
     injectedServerUrl = trimmed || 'auto'
     client?.dispose()
     client = null
+}
+
+// Never forward UniMap credentials when UniDit has a different endpoint.
+export function configureSharedGateway(own: string, shared: string, sharedToken?: string): void {
+    const fallback = shared.trim() || 'auto'
+    const url = own.trim() || fallback
+    setServerUrl(url, url === fallback ? sharedToken : undefined)
 }
 
 export function serverUrlFromConfig(): string {
@@ -85,7 +94,7 @@ export function serverUrlFromConfig(): string {
 
 export function gatewayClient(): GatewayRemoteClient {
     if (!client) {
-        client = new GatewayRemoteClient({ serverUrl: serverUrlFromConfig(), client: CLIENT_ID })
+        client = new GatewayRemoteClient({ serverUrl: serverUrlFromConfig(), client: CLIENT_ID, token: injectedToken })
     }
     return client
 }

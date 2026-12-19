@@ -181,14 +181,18 @@ export class UniditTypesTreeProvider
         return this.status === 'online'
     }
 
+    private refreshVersion = 0
     public async refresh(): Promise<void> {
+        const version = ++this.refreshVersion
         try {
             const res = await this.fetcher()
+            if (version !== this.refreshVersion) return
             this.types = Array.isArray(res?.types) ? res.types : []
             this.definedTypeIds = new Set(this.types.map(t => t.id))
             this.status = 'online'
             this.lastError = undefined
         } catch (err) {
+            if (version !== this.refreshVersion) return
             this.types = []
             this.definedTypeIds = new Set()
             this.status = 'offline'

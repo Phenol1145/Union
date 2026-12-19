@@ -33,7 +33,7 @@ import { filenameFor, makeWrapper, parseOlook, type OLookFile } from './olookFil
 import { createVolBackend, type VolBackend } from './volBackend'
 import { vscodeHostSettings, vscodeThemeOverride, type UnimapHostSettings } from './vscodeSettings'
 import type { UnionTypeSchema } from '@/utils/typedNodes'
-import { setTypeCatalog } from './typeCatalog'
+import { setTypeCatalog, catalogEpoch } from './typeCatalog'
 
 /**
  * VSCode 扩展宿主（Unimap）卷存储后端
@@ -349,7 +349,7 @@ function applyHostPush(push: {
     if (push.unikeysChanged) {
         window.dispatchEvent(new CustomEvent('onelook:unikeys-changed'))
     }
-    if (Array.isArray(push.typeCatalog) && push.typeCatalog.length > 0) {
+    if (Array.isArray(push.typeCatalog)) {
         setTypeCatalog(push.typeCatalog)
     }
     if (push.settings) vscodeHostSettings.value = push.settings
@@ -589,11 +589,12 @@ let inited = false
 
 async function initHost(): Promise<void> {
     if (inited) return
+    const initialCatalog = catalogEpoch()
     const info = await withTimeout(call<HostInit>('init'), PROBE_TIMEOUT_MS)
     inited = true
     if (info) {
         applyHostPush({ colorKind: info.colorKind, settings: info.settings })
-        if (Array.isArray(info.typeCatalog) && info.typeCatalog.length > 0) {
+        if (Array.isArray(info.typeCatalog) && initialCatalog === catalogEpoch()) {
             setTypeCatalog(info.typeCatalog)
         }
     }

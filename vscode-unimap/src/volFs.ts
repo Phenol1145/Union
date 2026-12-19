@@ -499,7 +499,7 @@ export interface UmtGetResult {
 
 export interface NodeTypeCatalogResult {
     types: UnionTypeSchema[]
-    source?: 'umt' | 'unidit' | 'builtin'
+    source?: 'shared' | 'umt' | 'unidit' | 'builtin'
     filePath?: string
     fallback?: boolean
 }
@@ -663,6 +663,7 @@ export async function uniditListStandardTypes(): Promise<{ types: UnionTypeSchem
 
 /**
  * 加载 UniMap 节点类型目录：
+ * 先读取共享目录。旧网关沿用下面的优先级。
  * 1) 优先经 `unidit.umt.get` 读取工作区 `UniMap/node-types.umt`；
  * 2) 若 RPC 尚未挂载或配置为空，回退至 `unidit.types.list`；
  * 3) 若服务端离线，优雅回退至 4 套内置模板（concept / argument / paper-note / task）。
@@ -670,6 +671,15 @@ export async function uniditListStandardTypes(): Promise<{ types: UnionTypeSchem
 export async function loadNodeTypeCatalog(): Promise<NodeTypeCatalogResult> {
     const client = getRawGatewayCaller()
     if (typeof client.call === 'function') {
+        try {
+            const editor = await client.call<UmtGetResult>('unidit.editor', 'get', {})
+            if (Array.isArray(editor?.config?.types)) {
+                return { types: editor.config.types.filter(isValidUnionTypeSchema), source: 'shared', filePath: editor.filePath }
+            }
+        } catch (error) {
+            const code = (error as { code?: string }).code
+            if (code && code !== 'METHOD_NOT_FOUND') return { types: cloneBuiltinTypes(), source: 'builtin', fallback: true }
+        }
         try {
             const umtRes = await client.call<UmtGetResult>('unidit', 'umt.get', {})
             const umtTypes = Array.isArray(umtRes?.config?.types)

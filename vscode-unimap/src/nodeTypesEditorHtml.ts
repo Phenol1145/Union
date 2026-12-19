@@ -1134,3 +1134,6 @@ export function renderNodeTypesEditorHtml(opts: NodeTypesEditorHtmlOptions): str
 </body>
 </html>`
 }
+
+export { createSharedEditor } from './sharedTypeEditorState'
+export { renderSharedTypeEditorHtml } from './sharedTypeEditorView'

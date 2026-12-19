@@ -38,6 +38,7 @@ import {
     projectType,
     resetBuiltinTypes,
     setServerUrl,
+    configureSharedGateway,
     upsertType,
 } from '../src/gateway'
 
@@ -353,6 +354,35 @@ describe('Wave 1: UniDit Union Type & Template Hub', () => {
     })
 
     describe('gateway.ts unidit.types.* RPCs & event normalization', () => {
+        it('uses the shared token only at the same configured endpoint and clears it after switching', async () => {
+            const received: Array<string | undefined> = []
+            const server = http.createServer((req, res) => {
+                received.push(req.headers.authorization)
+                let body = ''
+                req.on('data', chunk => { body += chunk })
+                req.on('end', () => {
+                    const { id, ns, method } = JSON.parse(body)
+                    res.end(JSON.stringify({ id, ns, method, ok: true, result: { types: [] } }))
+                })
+            })
+            await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+            const addr = server.address()
+            assert.ok(addr && typeof addr === 'object')
+            const url = 'http://127.0.0.1:' + addr.port
+            try {
+                configureSharedGateway('', url, 'sample')
+                await listTypes({})
+                configureSharedGateway(url, url, 'sample')
+                await listTypes({})
+                configureSharedGateway(url, 'http://127.0.0.1:1', 'sample')
+                await listTypes({})
+                assert.deepStrictEqual(received, ['Bearer sample', 'Bearer sample', undefined])
+            } finally {
+                setServerUrl('')
+                server.close()
+            }
+        })
+
         it('routes types.list, types.get, types.upsert, and types.delete via generic call()', async () => {
             const calls: Array<{ ns: string; method: string; params: Record<string, unknown> | undefined }> = []
             const sampleType: UnionTypeSchema = {
@@ -388,7 +418,7 @@ describe('Wave 1: UniDit Union Type & Template Hub', () => {
                         }
 
                         res.writeHead(200, { 'Content-Type': 'application/json' })
-                        res.end(JSON.stringify({ id: parsed.id, ok: true, result }))
+                        res.end(JSON.stringify({ id: parsed.id, ns: parsed.ns, method: parsed.method, ok: true, result }))
                     })
                     return
                 }
@@ -504,7 +534,7 @@ describe('Wave 1: UniDit Union Type & Template Hub', () => {
                         }
 
                         res.writeHead(200, { 'Content-Type': 'application/json' })
-                        res.end(JSON.stringify({ id: parsed.id, ok: true, result }))
+                        res.end(JSON.stringify({ id: parsed.id, ns: parsed.ns, method: parsed.method, ok: true, result }))
                     })
                     return
                 }
@@ -583,6 +613,7 @@ describe('Wave 1: UniDit Union Type & Template Hub', () => {
                         res.end(
                             JSON.stringify({
                                 id: parsed.id,
+                                ns: parsed.ns, method: parsed.method,
                                 ok: true,
                                 result: { ok: true, restored: 4 },
                             }),

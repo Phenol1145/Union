@@ -188,6 +188,31 @@ export class VaultKernel {
     return fs.readFileSync(this.resolveAbsPath(relPath), 'utf8');
   }
 
+  /** Checked projections must distinguish absence from unreadable, linked or invalid UTF-8 files. */
+  private projectionExists(relPath: string, directory: boolean) {
+    const parts = normalizeRelPath(relPath).split('/');
+    let current = this.vaultRoot;
+    for (const [index, part] of parts.entries()) {
+      current = path.join(current, part);
+      const stat = fs.lstatSync(current, { throwIfNoEntry: false });
+      if (!stat) return false;
+      if (!directory && index === parts.length - 1 ? !stat.isFile() : !stat.isDirectory()) {
+        throw new Error('投影路径含链接或非常规文件');
+      }
+    }
+    return true;
+  }
+
+  public listProjectionNames(relDir: string): string[] {
+    return this.projectionExists(relDir, true) ? fs.readdirSync(this.resolveAbsPath(relDir)).sort() : [];
+  }
+
+  public readProjectionText(relPath: string): string | null {
+    if (!this.projectionExists(relPath, false)) return null;
+    const bytes = this.readBytes(relPath);
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  }
+
   /** 若文件存在且为常规文件则返回 UTF-8 文本，否则返回 null（带路径防穿越守卫） */
   public readTextIfExists(relPath: string): string | null {
     const abs = this.resolveAbsPath(relPath);
@@ -299,14 +324,21 @@ export class VaultKernel {
   }
 
   /** 原子写入字节流（同目录临时文件 + rename） */
-  public writeBytesAtomic(relPath: string, data: Buffer): { relPath: string; contentHash: string } {
+  public writeBytesAtomic(relPath: string, data: Buffer, expected?: string | null): { relPath: string; contentHash: string } {
     const norm = normalizeRelPath(relPath);
     const abs = this.resolveAbsPath(norm);
+    const check = () => {
+      if (expected !== undefined && this.readProjectionText(norm) !== expected) {
+        throw new Error('投影目标已变更，请保留外部编辑并核对');
+      }
+    };
+    check();
     const dir = path.dirname(abs);
     fs.mkdirSync(dir, { recursive: true });
     const tmpPath = `${abs}.tmp.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`;
     try {
-      fs.writeFileSync(tmpPath, data);
+      fs.writeFileSync(tmpPath, data, expected === undefined ? undefined : { flag: 'wx', mode: 0o600, flush: true });
+      check();
       fs.renameSync(tmpPath, abs);
     } catch (err) {
       try {
@@ -320,8 +352,8 @@ export class VaultKernel {
   }
 
   /** 原子写入 UTF-8 文本 */
-  public writeTextAtomic(relPath: string, content: string): { relPath: string; contentHash: string } {
-    return this.writeBytesAtomic(relPath, Buffer.from(content, 'utf8'));
+  public writeTextAtomic(relPath: string, content: string, expected?: string | null): { relPath: string; contentHash: string } {
+    return this.writeBytesAtomic(relPath, Buffer.from(content, 'utf8'), expected);
   }
 
   public computeFileHash(relPath: string): string {

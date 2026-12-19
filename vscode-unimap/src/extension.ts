@@ -20,6 +20,10 @@ import {
 import { buildSidebarHtml, buildWebviewHtml } from './html'
 import {
     openNodeTypesEditorPanel,
+    openSharedTypePanel,
+    closeSharedTypePanel,
+    saveActiveSharedType,
+    refreshSharedTypePanel,
     refreshNodeTypesEditorIfOpen,
     type NodeTypesEditorLoadedState,
 } from './nodeTypesEditor'
@@ -472,8 +476,11 @@ function broadcastHostEnv(): void {
 }
 
 /** 重新加载节点类型配置（.umt）并向所有活跃 webview 广播最新 typeCatalog */
+let catalogRequest = 0
 async function broadcastTypeCatalog(): Promise<UnionTypeSchema[]> {
+    const request = ++catalogRequest
     const { types } = await loadNodeTypeCatalog()
+    if (request !== catalogRequest) return types
     for (const entry of webviewRegistry) {
         void entry.panel.webview.postMessage({ __onelookHost: true, typeCatalog: types })
     }
@@ -528,8 +535,40 @@ async function loadNodeTypesEditorState(): Promise<NodeTypesEditorLoadedState> {
 }
 
 /** 打开 UniMap 节点类型可视化编辑器（单实例，实时同步画布） */
-async function openNodeTypesEditorCommand(): Promise<void> {
+let editorStorage: vscode.Uri | undefined
+async function openNodeTypesEditorCommand(arg?: unknown): Promise<void> {
     try {
+        const input = typeof arg === 'string' ? { typeId: arg } : (arg ?? {}) as Record<string, unknown>
+        const client = gatewayClient()
+        if (editorStorage) {
+            try {
+                await openSharedTypePanel({
+                    storage: editorStorage,
+                    endpoint: () => client.currentServerUrl,
+                    call: (method, params) => client.call('unidit.editor', method, params),
+                    openSource: async () => {
+                        const file = await resolveWorkspaceFileUri(DEFAULT_UMT_RELATIVE_PATH)
+                        await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(file))
+                    },
+                    changed: async () => {
+                        await broadcastTypeCatalog()
+                        if (vscode.extensions.getExtension('union.unidit')?.isActive) {
+                            await vscode.commands.executeCommand('unidit.types.refresh')
+                        }
+                    },
+                }, {
+                    typeId: typeof input.typeId === 'string' ? input.typeId : undefined,
+                    endpoint: typeof input.endpoint === 'string' ? input.endpoint : undefined,
+                    workspace: typeof input.workspace === 'string' ? input.workspace : undefined,
+                    role: typeof input.role === 'string' ? input.role : undefined,
+                    create: input.create === true, addSlot: input.addSlot === true,
+                })
+                return
+            } catch (err) {
+                // Never silently fall back to unversioned writes after a failed shared request.
+                if (input.workspace || (err as { code?: string }).code !== 'METHOD_NOT_FOUND') throw err
+            }
+        }
         await openNodeTypesEditorPanel({
             loadConfig: loadNodeTypesEditorState,
             saveConfig: async (config) => {
@@ -558,11 +597,17 @@ async function openNodeTypesEditorCommand(): Promise<void> {
     }
 }
 
-/** 打开工作区 UniMap/node-types.umt（若不存在则经 unidit.umt.get 自动初始化） */
+/** 共享目录仅打开已有源码，只有旧网关沿用原入口 */
 async function openNodeTypesConfigCommand(): Promise<void> {
     try {
-        const res = await uniditGetUmt()
-        const targetPath = res?.filePath || DEFAULT_UMT_RELATIVE_PATH
+        let targetPath = DEFAULT_UMT_RELATIVE_PATH
+        try {
+            const result = await gatewayClient().call<{ workspace: string }>('unidit.editor', 'get', {})
+            if (!result?.workspace) targetPath = (await uniditGetUmt()).filePath || targetPath
+        } catch (error) {
+            if ((error as { code?: string }).code !== 'METHOD_NOT_FOUND') throw error
+            targetPath = (await uniditGetUmt()).filePath || targetPath
+        }
         const uri = await resolveWorkspaceFileUri(targetPath)
         const doc = await vscode.workspace.openTextDocument(uri)
         await vscode.window.showTextDocument(doc, { preview: false })
@@ -1334,6 +1379,8 @@ function extractClosureFile(arg?: MapEntry | ClosureFileEntry): ClosureFileEntry
 }
 
 export function activate(context: vscode.ExtensionContext): void {
+    editorStorage = context.globalStorageUri
+    context.subscriptions.push({ dispose: closeSharedTypePanel })
     const mapsView = new MapsView()
     mapsViewRef = mapsView
     mapsView.bindState(context.workspaceState)
@@ -1371,6 +1418,7 @@ export function activate(context: vscode.ExtensionContext): void {
             mapsView.refresh()
         },
         onUmtMutated: () => {
+            refreshSharedTypePanel()
             void broadcastTypeCatalog()
         },
     })
@@ -2052,6 +2100,14 @@ export function activate(context: vscode.ExtensionContext): void {
             })
         }),
         onGatewayEvent(ev => {
+            if (ev.type === 'vault-switched') {
+                closeSharedTypePanel()
+                void broadcastTypeCatalog()
+            }
+            if (ev.type === 'unidit.types.updated') {
+                refreshSharedTypePanel()
+                void broadcastTypeCatalog()
+            }
             if (ev.type !== 'unidit.shelf.updated') return
             for (const entry of webviewRegistry) {
                 void entry.panel.webview.postMessage({
@@ -2068,7 +2124,8 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.commands.registerCommand('unimap.assignNodeType', () => handleSidebarAction('assign-node-type')),
         vscode.commands.registerCommand('unimap.untypeNode', () => handleSidebarAction('untype-node')),
         vscode.commands.registerCommand('unimap.toggleEmptyEdgeTypes', () => handleSidebarAction('toggle-empty-edge-types')),
-        vscode.commands.registerCommand('unimap.editNodeTypes', () => openNodeTypesEditorCommand()),
+        vscode.commands.registerCommand('unimap.editNodeTypes', openNodeTypesEditorCommand),
+        vscode.commands.registerCommand('unimap.saveSharedType', saveActiveSharedType),
         vscode.commands.registerCommand('unimap.openNodeTypesConfig', () => openNodeTypesConfigCommand()),
         vscode.commands.registerCommand('unimap.projectFromUnidit', () => projectFromUniditCommand()),
         vscode.commands.registerCommand('unimap.extractToUnidit', () => extractToUniditCommand()),
@@ -2107,6 +2164,7 @@ export function activate(context: vscode.ExtensionContext): void {
             }
             // 服务端地址或令牌切换 → 重建客户端、恢复事件订阅并全量刷新
             if (e.affectsConfiguration('unimap.serverUrl') || e.affectsConfiguration('unimap.serverToken')) {
+                closeSharedTypePanel()
                 resetGatewayClient()
                 void refreshServerStatus(true)
                 broadcastHostEnv()
@@ -2136,7 +2194,8 @@ export function activate(context: vscode.ExtensionContext): void {
         context.subscriptions.push(
             vscode.workspace.onDidSaveTextDocument(doc => {
                 const savedName = doc.uri?.fsPath || doc.uri?.path || doc.fileName || ''
-                if (/\.umt$/i.test(savedName)) {
+                if (/\.(umt|ud)$/i.test(savedName)) {
+                    refreshSharedTypePanel()
                     void broadcastTypeCatalog()
                     void refreshNodeTypesEditorIfOpen(loadNodeTypesEditorState)
                     return
