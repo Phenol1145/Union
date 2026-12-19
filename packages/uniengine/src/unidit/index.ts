@@ -33,7 +33,10 @@ import { UniditShelfStore } from './shelf.js';
 import { UniditStore } from './store.js';
 import { readCatalog } from './sharedTypeProjection.js';
 import { SharedTypeEditor } from './sharedTypeEditor.js';
+import type { EditorRequest, EditorSave } from './sharedTypeEditor.js';
 import type { EditorScope } from './sharedTypeValidation.js';
+import { TypedFeatureError, readTypedFeatures } from './typedFeatures.js';
+import type { TypedFeature, TypedFeatureErrorCode, TypedFeatureFlags } from './typedFeatures.js';
 import { UniditTypeRegistry } from './typeRegistry.js';
 import { UnimapClusterCoordinator } from './unimapCluster.js';
 import type { UnimapWriteSuppressor } from './unimapCluster.js';
@@ -115,6 +118,7 @@ import { ALL_UNIDIT_TARGET_SYNTAXES } from './types.js';
 export * from './types.js';
 export * from './projection.js';
 export * from './sharedTypeEditor.js';
+export * from './typedFeatures.js';
 export type { EditorScope, EditorType } from './sharedTypeValidation.js';
 export {
   buildSlotBlock,
@@ -172,6 +176,28 @@ export type { LoadedUnimapDoc, UnimapWriteSuppressor } from './unimapCluster.js'
 export interface UniditSidecarEngineOptions {
   editorScope?: EditorScope;
   suppressor?: UnimapWriteSuppressor;
+  /**
+   * Typed-views switches, usually from `resolveTypedFeatures`. When omitted the
+   * existing behavior is kept. When present, a closed `editor.shared` refuses writes.
+   */
+  features?: Partial<Record<TypedFeature, boolean>>;
+  /** Degrade the new editor to reads only, e.g. after a failed check or revoked permission. */
+  readOnly?: boolean;
+}
+
+/** Reads remain available. Writes stop before any database or file change. */
+class ClosedTypeEditor extends SharedTypeEditor {
+  private readonly closedCode: TypedFeatureErrorCode;
+  constructor(args: ConstructorParameters<typeof SharedTypeEditor>, code: TypedFeatureErrorCode) {
+    super(...args);
+    this.closedCode = code;
+  }
+  override save(_input: EditorSave): never {
+    throw new TypedFeatureError(this.closedCode);
+  }
+  override retry(_input: EditorRequest): never {
+    throw new TypedFeatureError(this.closedCode);
+  }
 }
 
 export class UniditSidecarEngine {
@@ -180,18 +206,25 @@ export class UniditSidecarEngine {
   public readonly types: UniditTypeRegistry;
   public readonly editor: SharedTypeEditor;
   public readonly clusters: UnimapClusterCoordinator;
+  /** Resolved switches, or null for callers that predate the typed-views rollout. */
+  public readonly features: TypedFeatureFlags | null;
   private readonly eventListeners = new Set<(ev: UniditEvent) => void>();
 
   constructor(
     public readonly kernels: EngineKernels,
     options: UniditSidecarEngineOptions = {}
   ) {
+    // Validate switches before any table or file is created.
+    this.features = options.features === undefined ? null : readTypedFeatures(options.features);
     this.store = new UniditStore(kernels);
     this.shelf = new UniditShelfStore(kernels);
     this.types = new UniditTypeRegistry(kernels);
-    this.editor = new SharedTypeEditor(kernels, this.types, typeId => this.emitEvent({
+    const editorArgs: ConstructorParameters<typeof SharedTypeEditor> = [kernels, this.types, typeId => this.emitEvent({
       type: 'unidit.types.updated', payload: { action: 'upsert', typeId }, ts: Date.now(),
-    }), options.editorScope);
+    }), options.editorScope];
+    const closed: TypedFeatureErrorCode | null = options.readOnly ? 'READ_ONLY'
+      : this.features && !this.features['editor.shared'] ? 'FEATURE_DISABLED' : null;
+    this.editor = closed ? new ClosedTypeEditor(editorArgs, closed) : new SharedTypeEditor(...editorArgs);
     this.clusters = new UnimapClusterCoordinator(kernels, this.store, {
       suppressor: options.suppressor,
       emitEvent: (ev) => this.emitEvent(ev),

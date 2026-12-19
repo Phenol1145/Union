@@ -23,6 +23,15 @@ node --test scripts/workflow/typed-roundtrip.test.mjs
 
 测试使用临时 SQLite、独立回环网关和合成的 #11 接口。真实网关可由宿主显式绑定，配置和试验边界见指南。
 
+## 能力矩阵与回退演练
+
+[#38 的回退脚本](typed-rollback.mjs)在新建的临时目录中模拟升级，保存升级后的内容，关闭类型与视图的功能开关，再按 I0 清单还原并从旧入口重开。双向流程在真实网关提供 #11 方法前保持关闭。能力表、切换条件与故障注入结果见[指南](../../docs/guide/typed-views.md)。
+
+```sh
+node --test scripts/workflow/typed-rollback.test.mjs
+node scripts/workflow/typed-rollback.mjs capabilities
+```
+
 ## 复验
 
 在根目录执行，使用 Node 24、pnpm 11 和本地回环端口。网关样例均使用临时数据。

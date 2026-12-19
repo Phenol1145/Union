@@ -491,25 +491,26 @@ assert.equal((await deliverTwice(sameOperation)).newRecords,1)
 
 **前置**　[I2](#i2) [#36](https://github.com/Phenol1145/Union/issues/36)、[I3](#i3) [#37](https://github.com/Phenol1145/Union/issues/37)、[V4](#v4) [#33](https://github.com/Phenol1145/Union/issues/33)
 
+**分支验收**　在 I0 还原的副本上启用新写入后回退，文件与原件逐字节相同，旧入口可读，新增内容另有保全副本。9 项回退测试通过，覆盖校验离线、循环引用、插件失败、写入中断、权限收回和合成 #11 目标的版本回退。双向流程因真实网关缺少 #11 方法保持关闭。见[能力矩阵与回退说明](../../guide/typed-views.md)。
 汇总图、校验器、组件和制品在旧入口与新入口上的验收。给 #18 提供明确的切换条件和可恢复证据。
 
 **文件**　新增 `docs/guide/typed-views.md`，新增 `scripts/workflow/typed-rollback.mjs`，接入 `packages/uniengine/src/unidit/index.ts`。新增测试 `scripts/workflow/typed-rollback.test.mjs`。
 
-- [ ] 准备样例并加入以下关键断言。
+- [x] 准备样例并加入以下关键断言。
 
 ```ts
 assert.deepEqual((await restoreLegacy(backup)).fileDigests,original.fileDigests)
 ```
 
-- [ ] 执行 `node --test scripts/workflow/typed-rollback.test.mjs`，确认当前路径无法满足上述断言。
-- [ ] 实现 `restoreLegacy(backup: Backup): Promise<Inventory>` 的副本演练。保存升级后新增内容，关闭各功能开关，按 I0 清单还原并从旧入口重开，记录失败项和处置。
-- [ ] 重建改动的包后重跑同一命令，核对以下结果。
+- [x] 执行 `node --test scripts/workflow/typed-rollback.test.mjs`，确认当前路径无法满足上述断言。
+- [x] 实现 `restoreLegacy(backup: Backup): Promise<Inventory>` 的副本演练。保存升级后新增内容，关闭各功能开关，按 I0 清单还原并从旧入口重开，记录失败项和处置。
+- [x] 重建改动的包后重跑同一命令，核对以下结果。
 
   - 记录工具链、许可与来源，比较升级前后语义、文件、卡片映射和可用入口。回退后旧版可读，新增内容另有保全副本。
   - 注入校验服务离线、死循环引用、插件失败、文件写入中断和权限收回。无伪成功、无丢稿、无扩大读取。
   - 形成目标格式与插件能力表、复验命令、可见损失、回退演练记录。未通过的能力保持关闭，不改变旧树发布状态。
 
-- [ ] 运行相关基线回归并独立提交，提交信息引用 #38。在议题记录证据、失败边界与回退办法。
+- [x] 运行相关基线回归并独立提交，提交信息引用 #38。在议题记录证据、失败边界与回退办法。
 
 ## 并行合并与交接
 
