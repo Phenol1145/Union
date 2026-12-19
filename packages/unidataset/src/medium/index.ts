@@ -63,7 +63,8 @@ function unique<T extends string | number>(values: T[], path: MediumPath, key?: 
 }
 
 function id(raw: unknown, path: MediumPath): string {
-  if (typeof raw !== 'string' || !raw.trim()) fail(path, 'INVALID_VALUE');
+  // SQLite TEXT stops at NUL. Lone surrogates can collapse to the same UTF-8 replacement character.
+  if (typeof raw !== 'string' || !raw.trim() || /[\0\uD800-\uDFFF]/u.test(raw)) fail(path, 'INVALID_VALUE');
   return raw;
 }
 
@@ -210,7 +211,12 @@ export function readMedium(input: unknown): Medium {
   return medium(input, [], false, 0);
 }
 
-function origin(raw: unknown): Origin {
+/** Validate a detached workspace, identity and immutable revision at a host boundary. */
+export function readPin(raw: unknown): Pin {
+  return pin(raw, []);
+}
+
+export function readOrigin(raw: unknown): Origin {
   const o = object(raw, ['origin']);
   const selected = selection(o.selection, ['origin', 'selection']);
   if (Object.hasOwn(o, 'target')) {
@@ -235,7 +241,7 @@ export function readSnapshot(input: unknown): Snapshot {
   exact(s, [], 'content', 'schema', 'dependencies', 'origin');
   const schema = pin(s.schema, ['schema']);
   const content = medium(s.content, ['content'], true, 0);
-  const source = origin(s.origin);
+  const source = readOrigin(s.origin);
   const dependencies = list(s.dependencies, ['dependencies'], pin);
   if (content.kind === 'record') {
     const declared = content.schema;

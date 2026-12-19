@@ -6213,3 +6213,5 @@ export function setSharedGateway(gateway: UniGateway): void {
 export function resetSharedGateway(): void {
   sharedGateway = undefined;
 }
+
+export * from './typedSelection.js';

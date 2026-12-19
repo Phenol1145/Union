@@ -146,3 +146,50 @@ export function formatFragment(selector: FragmentSelector): string {
       return selector.raw;
   }
 }
+
+const selectionCodes = [
+  'UNSUPPORTED_RANGE', 'OUT_OF_RANGE', 'SOURCE_UNAVAILABLE', 'SOURCE_MISMATCH',
+  'REVISION_MISMATCH', 'ACCESS_DENIED', 'ACCESS_REVOKED', 'UNIT_MISMATCH',
+  'CYCLIC_REFERENCE', 'UNRESOLVED', 'SELECTION_LIMIT',
+] as const;
+export type SelectionErrorCode = typeof selectionCodes[number];
+
+/** Safe to return to the caller. Never attach the raw URI, storage error, payload or file path. */
+export class SelectionError extends Error {
+  readonly code: SelectionErrorCode;
+
+  constructor(code: SelectionErrorCode) {
+    const safe = selectionCodes.includes(code) ? code : 'SOURCE_UNAVAILABLE';
+    super(safe);
+    this.name = 'SelectionError';
+    this.code = safe;
+  }
+}
+
+type StrictFragment = Extract<FragmentSelector, { type: 'table-cell' | 'code-range' }>;
+
+/** Only unambiguous point and closed interval anchors are convertible to a pinned selection. */
+export function parseStrictFragment(fragment: string): StrictFragment {
+  const raw = fragment.replace(/^#/, '');
+  const cell = /^cell=([^:#&]+):([^:#&]+)$/.exec(raw);
+  if (cell) {
+    try {
+      // Split before decoding. Encoded colons are part of the ID or key.
+      const rowId = decodeURIComponent(cell[1]);
+      const colKey = decodeURIComponent(cell[2]);
+      if (rowId.trim() && colKey.trim()) return { type: 'table-cell', rowId, colKey };
+    } catch { /* invalid percent escape */ }
+  }
+  if (/^(?:L\d+(?:-L\d+)?|line=\d+(?:,\d+)?)$/.test(raw)) {
+    const range = parseFragment(raw);
+    if (range.type === 'code-range') {
+      const end = range.endLine ?? range.startLine;
+      if (!Number.isSafeInteger(range.startLine) || range.startLine < 1 ||
+          !Number.isSafeInteger(end) || end < range.startLine) {
+        throw new SelectionError('OUT_OF_RANGE');
+      }
+      return range;
+    }
+  }
+  throw new SelectionError('UNSUPPORTED_RANGE');
+}

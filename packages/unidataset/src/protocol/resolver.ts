@@ -1,5 +1,6 @@
 import { DatasetItem, TableDatasetPayload, GraphDatasetPayload, CodeSliceDatasetPayload, LiteratureDatasetPayload, DocDatasetPayload, MaterialDatasetPayload } from '../core/types.js';
-import { FragmentSelector } from './fragments.js';
+import { readSnapshot, readOrigin, type MediumSelection, type Pin, type Snapshot } from '../medium/index.js';
+import { FragmentSelector, SelectionError } from './fragments.js';
 
 export type ResolutionStatus = 'resolved' | 'broken' | 'not-found';
 
@@ -140,4 +141,70 @@ export function resolveReferenceSlice(
     selector,
     meta: item.meta,
   };
+}
+
+/** Keep each original line terminator. A trailing newline does not create a phantom line. */
+export function codeLines(text: string): string[] {
+  return text.match(/[^\r\n]*(?:\r\n?|\n)|[^\r\n]+$/g) ?? [''];
+}
+
+function byId<T extends { id: string }>(items: T[], ids: string[]): T[] {
+  const indexed = new Map(items.map(item => [item.id, item]));
+  if (indexed.size !== items.length) throw new SelectionError('OUT_OF_RANGE');
+  return ids.map(id => {
+    const item = indexed.get(id);
+    if (!item) throw new SelectionError('OUT_OF_RANGE');
+    return item;
+  });
+}
+
+/**
+ * Trusted dataset adapter for a scope's read callback. Project only the requested range,
+ * reporting the real dataset identity and revision, never legacy metadata or cached values.
+ */
+export function resolveStrictSlice(
+  item: DatasetItem, workspace: string, range: MediumSelection, schema: Pin,
+  columnSchemas: ReadonlyMap<string, Pin> = new Map(),
+): Snapshot {
+  if (!Number.isSafeInteger(item.meta.version) || item.meta.version < 0) {
+    throw new SelectionError('REVISION_MISMATCH');
+  }
+  const target = { workspace, id: item.meta.id, revision: String(item.meta.version) };
+  const origin = readOrigin({ target, selection: range });
+  const { selection } = origin;
+  if (item.meta.category === 'code' && selection.kind === 'lines') {
+    const { code, language } = item.payload as CodeSliceDatasetPayload;
+    const lines = codeLines(code);
+    if (selection.end > lines.length) throw new SelectionError('OUT_OF_RANGE');
+    const source = lines.slice(selection.start - 1, selection.end).join('');
+    const block = { kind: 'code', language, firstLine: selection.start, source };
+    return readSnapshot({ schema, origin, dependencies: [], content: { v: 1, kind: 'block', block } });
+  }
+  if (item.meta.category === 'tables' && selection.kind === 'cells') {
+    const payload = item.payload as TableDatasetPayload;
+    if (new Set(payload.columns.map(column => column.key)).size !== payload.columns.length) {
+      throw new SelectionError('OUT_OF_RANGE');
+    }
+    const selected = byId(payload.columns, selection.columns);
+    const columns = selected.map(({ id, label, type }) => {
+      const schema = columnSchemas.get(id);
+      if (!schema || !(schema.id === type || (type === 'number' && schema.id === 'integer'))) {
+        throw new SelectionError('SOURCE_MISMATCH');
+      }
+      return { id, label, schema };
+    });
+    const rows = byId(payload.rows, selection.rows).map(row => ({
+      id: row.id,
+      cells: selected.map(({ key }, i) => {
+        if (!Object.hasOwn(row.cells, key)) throw new SelectionError('OUT_OF_RANGE');
+        const value = row.cells[key];
+        const type = value === null ? 'null' : columns[i].schema.id;
+        return { v: 1, kind: 'value', type, value };
+      }),
+    }));
+    const block = { kind: 'table', columns, rows };
+    const dependencies = columns.map(c => c.schema);
+    return readSnapshot({ schema, origin, dependencies, content: { v: 1, kind: 'block', block } });
+  }
+  throw new SelectionError('UNSUPPORTED_RANGE');
 }

@@ -7,9 +7,10 @@
  *   3. 都不可达 → status=not-found；锚点在实时数据中失效 → status=broken
  */
 
-import { DatasetCategory, DatasetItem } from '../core/types.js';
+import type { DatasetCategory, DatasetItem, TableColumn } from '../core/types.js';
 import { IVaultFileSystem, VAULT_PATHS } from '../fs/types.js';
-import { parseFragment } from '../protocol/fragments.js';
+import type { Pin, Source } from '../medium/types.js';
+import { parseFragment, parseStrictFragment, SelectionError } from '../protocol/fragments.js';
 import { resolveReferenceSlice } from '../protocol/resolver.js';
 import { ResolvedPointerTarget, UniPointer } from './types.js';
 import { parsePointerUri } from './uri.js';
@@ -111,4 +112,32 @@ export async function resolvePointerTarget(
     return resolveDatasetPointer(pointer, category, vaultFs);
   }
   return resolveDocumentPointer(pointer, vaultFs);
+}
+
+/**
+ * Translate an existing UniPointer into an explicit choice, without reading its cache.
+ * The host supplies the revision and visible column metadata. A URI carries no authority.
+ */
+export function strictPointerSource(
+  pointer: UniPointer,
+  target: Pin,
+  columns: readonly Pick<TableColumn, 'key' | 'id'>[] = [],
+): Source {
+  const uri = parsePointerUri(pointer.uri);
+  if (!uri || uri.protocol !== 'unidataset' || !uri.fragment) throw new SelectionError('UNSUPPORTED_RANGE');
+  const fragment = parseStrictFragment(uri.fragment);
+  if (uri.kind !== pointer.kind || uri.containerId !== target.id || pointer.containerId !== target.id) {
+    throw new SelectionError('SOURCE_MISMATCH');
+  }
+  if (uri.category === 'tables' && fragment.type === 'table-cell') {
+    const matches = columns.filter(c => c.key === fragment.colKey);
+    if (matches.length !== 1) throw new SelectionError('OUT_OF_RANGE');
+    const selection = { kind: 'cells' as const, rows: [fragment.rowId], columns: [matches[0].id] };
+    return { target: { ...target }, selection };
+  }
+  if (uri.category === 'code' && fragment.type === 'code-range') {
+    const start = fragment.startLine;
+    return { target: { ...target }, selection: { kind: 'lines', start, end: fragment.endLine ?? start } };
+  }
+  throw new SelectionError('UNSUPPORTED_RANGE');
 }

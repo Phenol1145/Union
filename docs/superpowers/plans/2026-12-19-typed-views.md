@@ -143,25 +143,27 @@ assert.deepEqual(usesOf(m1).map(x => x.role).sort(), ["current","reference"])
 
 **前置**　[G1](#g1) [#24](https://github.com/Phenol1145/Union/issues/24)
 
+**分支验收**　17 项严格选择测试通过，覆盖权限复核、撤权、断源和外来制品。见[使用指南](../../guide/typed-selection.md)。
+
 将 Vault 或 DB 检索中的明确选择解析为可验证输入，防止未知片段退回整份资料。
 
 **文件**　接入 `packages/unidataset/src/protocol/fragments.ts`，接入 `packages/unidataset/src/protocol/resolver.ts`，接入 `packages/unidataset/src/pointer/resolve.ts`，新增 `packages/uniengine/src/gateway/typedSelection.ts`。新增测试 `packages/uniengine/test/typedSelection.test.ts`。
 
-- [ ] 准备样例并加入以下关键断言。
+- [x] 准备样例并加入以下关键断言。
 
 ```ts
 assert.throws(() => freezeSelection({target: sourcePin, selection: badSlice}, scope), {code:"UNSUPPORTED_RANGE"})
 ```
 
-- [ ] 执行 `node --test packages/uniengine/test/typedSelection.test.ts`，确认当前路径无法满足上述断言。
-- [ ] 实现 `freezeSelection(source: Source, access: Scope): Snapshot`。在读取前核准对象所在的工作区、具体修订、授权与范围，再读取选区并比较实际返回的 ID 集合、顺序和版本。对旧解析器的宽松回退加独立回归。
-- [ ] 重建改动的包后重跑同一命令，核对以下结果。
+- [x] 执行 `node --test packages/uniengine/test/typedSelection.test.ts`，确认当前路径无法满足上述断言。
+- [x] 实现 `freezeSelection(source: Source, access: Scope): Snapshot`。在读取前核准对象所在的工作区、具体修订、授权与范围，再读取选区并比较实际返回的 ID 集合、顺序和版本。对旧解析器的宽松回退加独立回归。
+- [x] 重建改动的包后重跑同一命令，核对以下结果。
 
   - 命中指定的行列 ID 和顺序，重复表头不串列。相邻单元格、隐藏字段与路径哨兵不进入快照、错误或日志。
   - 未知 #slice、越界范围、断源和选择后撤权分别返回明确诊断，均不向下游发送值。
   - 区分活引用与冻结副本，刷新必须显式重选版本。生产允许无历史来源的外来制品。
 
-- [ ] 运行相关基线回归并独立提交，提交信息引用 #26。在议题记录证据、失败边界与回退办法。
+- [x] 运行相关基线回归并独立提交，提交信息引用 #26。在议题记录证据、失败边界与回退办法。
 
 ## T · 让 Lean 检查实例、指导构造并从已有结构提取模板　[#21](https://github.com/Phenol1145/Union/issues/21)
 
