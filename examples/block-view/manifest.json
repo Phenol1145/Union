@@ -1,0 +1,9 @@
+{
+  "id": "org.union.block-view",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "entry": "view.js",
+  "input": "code.v2",
+  "output": "proposal.v2",
+  "capabilities": ["selection.emit"]
+}

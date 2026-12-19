@@ -119,6 +119,11 @@ describe('UniEngine Gateway 网络服务（HTTP RPC + WS 事件 + 薄客户端�
     await fs.writeFile(path.join(vaultRoot, '__slice_tmp/a.txt'), 'l1\nl2\nl3\n', 'utf8');
     const slice = await clientA!.vault.readSourceSlice({ path: '__slice_tmp/a.txt', startLine: 2, endLine: 3 });
     assert.deepEqual(slice.lines, ['l2', 'l3']);
+    assert.equal(slice.source, 'l2\nl3\n');
+    await fs.writeFile(path.join(vaultRoot, '__slice_tmp/a.txt'), 'hidden\r\n  a\r\n\r\nb\rhidden', 'utf8');
+    const mixed = await clientA!.vault.readSourceSlice({ path: '__slice_tmp/a.txt', startLine: 2, endLine: 4 });
+    assert.deepEqual(mixed.lines, ['  a', '', 'b']);
+    assert.equal(mixed.source, '  a\r\n\r\nb\r');
     await clientA!.vault.deleteFolder({ dir: '__slice_tmp' });
   });
 

@@ -98,7 +98,7 @@ function handleDelete() {
   if (!current) return
   const usage = countViewUsages(mapStore.document).get(current.id) ?? 0
   const message = usage > 0
-    ? `数据集「${current.name}」正被 ${usage} 个表视图使用，删除后这些视图显示占位。确定删除？`
+    ? `数据集「${current.name}」正被 ${usage} 个表视图使用，删除后这些视图会保留上次缓存。确定删除？`
     : `确定删除数据集「${current.name}」？`
   if (!window.confirm(message)) return
   store.remove(current.id)

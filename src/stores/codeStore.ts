@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
 import type { CodeSlice } from '@/types'
 import { activeDatasetVol, db } from '@/services/db'
-import { syncDocumentCodeViews } from '@/services/codeViews'
+import { sliceContent, syncDocumentCodeViews } from '@/services/codeViews'
 import { useMapStore } from './mapStore'
 import { vscodeVol, readCodeSliceSource } from '@/services/vscodeVol'
 import { gatewayVol } from '@/services/gatewayVol'
@@ -17,6 +17,7 @@ import { gatewayVol } from '@/services/gatewayVol'
  */
 
 const flushTimers = new Map<string, number>()
+type SourceSlice = NonNullable<Awaited<ReturnType<typeof readCodeSliceSource>>>
 
 export const useCodeStore = defineStore('codeSlices', () => {
     const slices = ref<CodeSlice[]>([])
@@ -42,7 +43,7 @@ export const useCodeStore = defineStore('codeSlices', () => {
                 slices.value = await db.codeSlices.orderBy('updatedAt').reverse().toArray()
             }
             // 初始加载完成后兜底同步一次（画布文档 watch 可能早于加载完成）
-            syncViews('*')
+            syncViews()
         } catch (error) {
             console.error('[codeSlices] 加载失败', error)
         } finally {
@@ -85,10 +86,10 @@ export const useCodeStore = defineStore('codeSlices', () => {
         syncViews(slice.id)
     }
 
-    function syncViews(_sliceId: string) {
+    function syncViews(sliceId?: string) {
         const mapStore = useMapStore()
         if (!mapStore.document?.root) return
-        const changed = syncDocumentCodeViews(mapStore.document, slicesById())
+        const changed = syncDocumentCodeViews(mapStore.document, slicesById(), sliceId)
         if (changed > 0) {
             mapStore.document.updatedAt = Date.now()
         }
@@ -142,10 +143,15 @@ export const useCodeStore = defineStore('codeSlices', () => {
     }
 
     /** 更新切片内容快照（采集/刷新后）；endLine 随行数收敛 */
-    function setLines(id: string, lines: string[]) {
+    function setLines(id: string, content: string[] | string) {
         const slice = byId(id)
         if (!slice) return
-        slice.lines = [...lines]
+        if (Array.isArray(content)) {
+            delete slice.source
+            slice.lines = [...content]
+        } else {
+            Object.assign(slice, sliceContent(content))
+        }
         slice.endLine = slice.startLine + Math.max(1, slice.lines.length) - 1
         touch(slice)
     }
@@ -157,22 +163,21 @@ export const useCodeStore = defineStore('codeSlices', () => {
     async function refreshFromSource(id: string): Promise<boolean> {
         const slice = byId(id)
         if (!slice) return false
-        let fresh: { lines: string[]; mtimeMs: number } | null = null
+        const { path, startLine, endLine, lines } = slice
+        let fresh: SourceSlice | null = null
         if (vscodeVol.active) {
-            fresh = await readCodeSliceSource(slice.path, slice.startLine, slice.endLine)
+            fresh = await readCodeSliceSource(path, startLine, endLine)
         } else if (gatewayVol.active) {
             try {
-                fresh = await gatewayVol.rpc<{ lines: string[]; mtimeMs: number }>('vault', 'readSourceSlice', {
-                    path: slice.path,
-                    startLine: slice.startLine,
-                    endLine: slice.endLine,
-                })
+                fresh = await gatewayVol.rpc<SourceSlice>('vault', 'readSourceSlice', { path, startLine, endLine })
             } catch {
                 fresh = null
             }
         }
         if (!fresh || fresh.lines.length === 0) return false
-        setLines(id, fresh.lines)
+        if (slice !== byId(id) || slice.path !== path || slice.startLine !== startLine ||
+            slice.endLine !== endLine || slice.lines !== lines) return false
+        setLines(id, fresh.source ?? fresh.lines)
         return true
     }
 
@@ -190,8 +195,6 @@ export const useCodeStore = defineStore('codeSlices', () => {
         } catch (error) {
             console.error('[codeSlices] 删除失败', error)
         }
-        // 视图缓存切到「切片缺失」占位
-        syncViews(id)
     }
 
     return {

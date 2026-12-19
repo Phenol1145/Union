@@ -289,25 +289,27 @@ assert.deepEqual(renderDoc(quiz, m1).children.map(n => n.kind),["question","answ
 
 **前置**　[V1](#v1) [#30](https://github.com/Phenol1145/Union/issues/30)、[G3](#g3) [#26](https://github.com/Phenol1145/Union/issues/26)
 
+**分支验收**　内容块编译、编辑器及 SDK v2 验收通过。隔离 Chromium 复验了独立构建、会话撤销和重挂，旧版示例继续可用。见[使用指南](../../guide/typed-blocks.md)。
+
 从自由表、关联表、直接源码、围栏和代码切片得到类型化内容块。按声明选择视图，供导图、卡片和文档复用。
 
 **文件**　新增 `packages/presentation/src/blocks.ts`，接入 `packages/view-sdk/src/contracts.ts`，接入 `packages/view-sdk/src/frame.ts`，接入 `src/components/editor/CodeBlockView.vue`。新增测试 `packages/view-sdk/test/typedBlocks.test.mjs`。
 
-- [ ] 准备样例并加入以下关键断言。
+- [x] 准备样例并加入以下关键断言。
 
 ```ts
 assert.equal(compileBlock(sourceWithBlankLine).source,sourceWithBlankLine.source)
 ```
 
-- [ ] 执行 `node --test packages/view-sdk/test/typedBlocks.test.mjs`，确认当前路径无法满足上述断言。
-- [ ] 实现 `compileBlock(input: BlockInput): Block`。先识别来源并保留原值，再让注册表按输入和目标匹配。v2 适配器核对会话、能力和版本，卸载后丢弃旧事件。
-- [ ] 重建改动的包后重跑同一命令，核对以下结果。
+- [x] 执行 `node --test packages/view-sdk/test/typedBlocks.test.mjs`，确认当前路径无法满足上述断言。
+- [x] 实现 `compileBlock(input: BlockInput): Block`。先识别来源并保留原值，再让注册表按输入和目标匹配。v2 适配器核对会话、能力和版本，卸载后丢弃旧事件。
+- [x] 重建改动的包后重跑同一命令，核对以下结果。
 
   - 保留重复表头、行列 ID、顺序、文本 "007" 和数值 0。源码保留语言、缩进、空行、原始换行及尾换行，标题和正文分开。
   - 未知围栏保留原文，注册冲突提示选择。高亮、预览和导出不运行源码，也不因断源用占位文本替代内容。
   - 独立构建后可挂载、撤权、卸载与重挂。拒绝越权事件、旧会话回调和跨文档写入，v1 示例继续可用。
 
-- [ ] 运行相关基线回归并独立提交，提交信息引用 #31。在议题记录证据、失败边界与回退办法。
+- [x] 运行相关基线回归并独立提交，提交信息引用 #31。在议题记录证据、失败边界与回退办法。
 
 <a id="v3"></a>
 

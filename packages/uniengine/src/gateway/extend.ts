@@ -9,6 +9,7 @@
  */
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { codeLines } from '@uni/unidataset';
 import {
   DatasetStoreError,
   KERNEL_DATASET_CATEGORY_SET,
@@ -1461,8 +1462,9 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
         throw GatewayError.notFound(`源文件不存在或不可读: ${target}`);
       }
       const content = vk.readText(target);
-      const lines = content.split('\n').slice(start - 1, end);
-      return { lines, mtimeMs: stat.mtimeMs };
+      const selected = codeLines(content).slice(start - 1, end);
+      const lines = selected.map(line => line.replace(/(?:\r\n?|\n)$/, ''));
+      return { lines, source: selected.join(''), mtimeMs: stat.mtimeMs };
     },
   });
 

@@ -148,8 +148,6 @@ export const useDatasetStore = defineStore('datasets', () => {
     } catch (error) {
       console.error('[datasets] 删除失败', error)
     }
-    // 视图缓存切到「数据集缺失」占位
-    syncViews(id)
   }
 
   // ---------- 列 ----------

@@ -1,4 +1,5 @@
 import type { MindMapNode, NodeData } from '@/types'
+import { previewCode, sliceContent } from '@/services/codeViews'
 import { extractMathFormula } from './latex'
 
 /**
@@ -193,7 +194,7 @@ export const CODE_MAX_WIDTH = 460
 export const CODE_MAX_HEIGHT = 360
 
 export function getCodeGeometry(node: MindMapNode): { width: number; height: number } {
-    const lines = (node.text || '').split('\n')
+    const lines = sliceContent(previewCode(node).source).lines
     // 等宽字体里 CJK 字符宽度接近 ASCII 的两倍；宁可略高估也不截断行尾
     const lineWidth = (line: string) => {
         let w = 0

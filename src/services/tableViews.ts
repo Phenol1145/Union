@@ -3,7 +3,7 @@ import type { Dataset, MindMapDocument, MindMapNode, NodeData } from '@/types'
 /**
  * 表视图物化：视图节点（data.tableView）是「数据集 + 行/列选取」的引用，
  * data.table 是按选取渲染的缓存——几何/布局/渲染全部复用自由表格的管线。
- * 数据集变化、视图选取变化、文档打开时都重新物化（缺失数据集给占位表）。
+ * 选区不可用时保留已有缓存。
  */
 
 export interface TableViewDef {
@@ -20,16 +20,14 @@ export function isTableViewNode(node: MindMapNode): boolean {
 export function materializeViewTable(
     dataset: Dataset | undefined,
     view: TableViewDef,
-): { header: string[]; rows: string[][] } {
-    if (!dataset) {
-        return { header: ['⚠ 数据集缺失'], rows: [] }
-    }
+): NodeData['table'] {
+    if (!dataset || dataset.id !== view.datasetId) return
     const colById = new Map(dataset.columns.map(c => [c.id, c]))
     const cols = view.columnIds.map(id => colById.get(id)).filter((c): c is NonNullable<typeof c> => !!c)
     const rowById = new Map(dataset.rows.map(r => [r.id, r]))
     const rows = view.rowIds.map(id => rowById.get(id)).filter((r): r is NonNullable<typeof r> => !!r)
 
-    if (!cols.length) return { header: ['（空视图：未选择列）'], rows: [] }
+    if (!cols.length || cols.length !== view.columnIds.length || rows.length !== view.rowIds.length) return
     return {
         header: cols.map(c => c.name),
         rows: rows.map(r => cols.map(c => r.cells[c.id] ?? '')),
@@ -53,7 +51,7 @@ export function syncDocumentViewNodes(doc: MindMapDocument, datasetsById: Map<st
         const view = node.data?.tableView
         if (view) {
             const next = materializeViewTable(datasetsById.get(view.datasetId), view)
-            if (!sameTable(node.data!.table, next)) {
+            if (next && !sameTable(node.data!.table, next)) {
                 node.data!.table = next
                 changed += 1
             }

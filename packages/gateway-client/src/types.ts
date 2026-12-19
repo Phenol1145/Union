@@ -163,6 +163,8 @@ export interface VaultIndexResult {
 
 export interface SourceSlice {
   lines: string[];
+  /** Exact selected text, including original terminators. Absent on older gateways. */
+  source?: string;
   mtimeMs: number;
 }
 

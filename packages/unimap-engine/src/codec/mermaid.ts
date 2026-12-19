@@ -1384,16 +1384,6 @@ function collectFences(lines: string[]): Map<number, FencedBlock> {
     return byEnd
 }
 
-function dedentLines(lines: string[]): string[] {
-    let min = Infinity
-    for (const l of lines) {
-        if (!l.trim()) continue
-        min = Math.min(min, l.match(/^ */)![0].length)
-    }
-    if (!Number.isFinite(min)) return lines.map(() => '')
-    return lines.map(l => (l.trim() ? l.slice(min) : ''))
-}
-
 function numOf(v: unknown, fallback: number): number {
     if (typeof v === 'number' && Number.isFinite(v)) return v
     if (typeof v === 'string' && v.trim() && Number.isFinite(Number(v))) return Number(v)
@@ -1513,7 +1503,9 @@ export function parseUmDsl(raw: string, file = '<unknown>'): UmFile {
     i++
 
     // 4. 缩进栈建树（官方 Mermaid mindmap 语法超集：形态括号 / 装饰行 / 行内注释 / 混合缩进 / 围栏）
-    let pendingFence: { lang: string; startLine: number; lines: string[] } | null = null
+    type Fence = { marker: string; lang: string; start: number; indent: string }
+    let pendingFence: Fence | null = null
+    let originalLines: string[] | undefined
 
     const stack: Array<{ indent: number; node: MindMapNode }> = []
     let root: MindMapNode | null = null
@@ -1522,13 +1514,19 @@ export function parseUmDsl(raw: string, file = '<unknown>'): UmFile {
     /** 文档内已占用的节点 id（::id 值与 nodeWithId id），保证 nodeWithId id 唯一 */
     const usedIds = new Set<string>()
 
-    const attachFence = (lang: string, blockLines: string[]): void => {
-        if (!lastNode || !blockLines.length || !blockLines.some(l => l.trim())) return
+    const attachFence = ({ start, lang, indent }: Fence, end: number): void => {
+        if (!lastNode) return
         const data = ensureData(lastNode)
         const code = data.code as { language?: string } | undefined
         const language = code?.language ?? (lang || 'text')
         data.code = { language }
-        data.codeBlock = { path: '<inline>', language, startLine: 1, lines: dedentLines(blockLines) }
+        originalLines ??= raw.replace(/^\uFEFF/, '').match(/[^\r\n]*(?:\r\n?|\n)|[^\r\n]+$/g) ?? []
+        data.codeFence = originalLines.slice(start, end + 1).join('')
+        // Keep an independently supplied cache for conflict inspection. The node text is its title.
+        data.codeBlock ??= {
+            path: '<inline>', language, startLine: 1,
+            lines: lines.slice(start + 1, end).map(line => line.startsWith(indent) ? line.slice(indent.length) : line),
+        }
     }
 
     for (; i < lines.length; i++) {
@@ -1540,20 +1538,19 @@ export function parseUmDsl(raw: string, file = '<unknown>'): UmFile {
         const expanded = line.replace(/^\t+/, m => '  '.repeat(m.length))
         const indent = expanded.match(/^ */)![0].length
 
-        if (rawTrim.startsWith('```')) {
-            if (pendingFence) {
-                attachFence(pendingFence.lang, lines.slice(pendingFence.startLine, i))
+        if (pendingFence) {
+            const marker = pendingFence.marker
+            if (rawTrim.startsWith(marker) && [...rawTrim].every(ch => ch === marker[0])) {
+                attachFence(pendingFence, i)
                 pendingFence = null
-            } else {
-                pendingFence = {
-                    lang: /^```(\S*)/.exec(rawTrim)?.[1] ?? '',
-                    startLine: i + 1,
-                    lines: [],
-                }
             }
             continue
         }
-        if (pendingFence) continue
+        const opening = /^([ \t]*)(`{3,}|~{3,})[ \t]*(\S*)/.exec(line)
+        if (opening) {
+            pendingFence = { marker: opening[2], lang: opening[3], start: i, indent: opening[1] }
+            continue
+        }
 
         // 行内 `%%` 注释剥离（引号/括号区域内保留；`%%` 整行注释剥离后为空）
         const content = stripInlineComment(rawTrim)
@@ -1618,7 +1615,7 @@ export function parseUmDsl(raw: string, file = '<unknown>'): UmFile {
         lastNode = node
     }
     if (pendingFence) {
-        attachFence(pendingFence.lang, lines.slice(pendingFence.startLine))
+        attachFence(pendingFence, lines.length)
     }
 
     if (!root) throw new Error(`无效的 Unimap 文件（mindmap 缺少根节点）: ${file}`)

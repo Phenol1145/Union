@@ -17,6 +17,7 @@
     "verify:cli-discovery": "node scripts/test-cli-discovery.mjs"
   },
   "dependencies": {
+    "@uni/presentation": "workspace:*",
     "@uni/uniengine": "workspace:*",
     "@uni/unimap-engine": "workspace:*",
     "dexie": "^4.0.10",

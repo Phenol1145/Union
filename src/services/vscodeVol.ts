@@ -384,10 +384,10 @@ export async function readCodeSliceSource(
     path: string,
     startLine: number,
     endLine: number,
-): Promise<{ lines: string[]; mtimeMs: number } | null> {
+): Promise<{ lines: string[]; source?: string; mtimeMs: number } | null> {
     if (!vsApi()) return null
     try {
-        return await call<{ lines: string[]; mtimeMs: number }>('codeSliceRead', { path, startLine, endLine })
+        return await call<{ lines: string[]; source?: string; mtimeMs: number }>('codeSliceRead', { path, startLine, endLine })
     } catch {
         return null
     }

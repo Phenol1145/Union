@@ -167,14 +167,12 @@
               :width="node.width"
               :height="node.height"
             >
-              <div
-                xmlns="http://www.w3.org/1999/xhtml"
+              <CodeBlockView
+                :node="node.node"
                 class="code-node"
                 :class="{ 'code-node-lang': langNodeId === node.id }"
               >
-                <div class="code-node-head">
-                  <span class="code-node-head-label">{{ languageLabel(node.node) }}</span>
-                  <template v-if="langNodeId === node.id">
+                <template v-if="langNodeId === node.id" #language>
                     <input
                       :ref="(el) => setLangInputRef(el)"
                       v-model="langQueryInput"
@@ -187,10 +185,8 @@
                       @blur="handleLangBlur"
                     />
                     <span class="code-node-lang-candidate">{{ currentLangCandidate?.label || '' }}</span>
-                  </template>
-                </div>
-                <pre class="code-node-body" v-html="highlightedCode(node.node)"></pre>
-              </div>
+                </template>
+              </CodeBlockView>
             </foreignObject>
 
             <!-- 公式节点 -->
@@ -242,8 +238,8 @@
               :height="node.height"
             >
               <CodeBlockView
-                v-if="node.node.data?.codeBlock"
-                :block="node.node.data.codeBlock"
+                :node="node.node"
+                :slice="codeSlices.byId(node.node.data!.codeView!.codeId)"
                 :in-vscode="vscodeVol.active"
                 @locate="handleCodeLocate(node.node)"
                 @refresh="handleCodeRefresh(node.node)"
@@ -646,7 +642,7 @@
       :scale="scale"
       :pan-x="panX"
       :pan-y="panY"
-      :mode="editingNode && isCodeNode(editingNode.node) ? 'code' : (editingNode && isMathNode(editingNode.node) ? 'math' : 'text')"
+      :mode="editingNode && isCodeNode(editingNode.node) && !hasCodeTitle(editingNode.node) ? 'code' : (editingNode && isMathNode(editingNode.node) ? 'math' : 'text')"
       :language="editingNode?.node?.data?.code?.language || 'text'"
       @update:language="handleCodeLanguage"
       @save="handleEditSave"
@@ -832,7 +828,7 @@ import {
   setActive as setShelfActive,
 } from '@/services/shelf'
 import { createRefNode, createRefTree, isVaultScoped } from '@/services/vault'
-import { highlightCode, highlightVersion, enabledLanguages, labelOfLanguage, scoreLanguage } from '@/utils/highlight'
+import { enabledLanguages, scoreLanguage } from '@/utils/highlight'
 import { useDatasetStore } from '@/stores/datasetStore'
 import { useGraphStore } from '@/stores/graphStore'
 import { materializeViewTable, syncDocumentViewNodes } from '@/services/tableViews'
@@ -1703,6 +1699,7 @@ function handleViewPickerConfirm(payload: { datasetId: string; rowIds: string[];
   const datasetStore = useDatasetStore()
   const dataset = datasetStore.byId(payload.datasetId)
   const table = materializeViewTable(dataset, payload)
+  if (!table) return setKeymapMessage('选区不可用，请重新选择数据集与列')
 
   if (picker.mode === 'edit') {
     const node = mapStore.findNode(picker.nodeId)
@@ -1821,6 +1818,7 @@ function openGraphManager() {
 // ---------- 代码仓视图（CodeBlock View：代码切片数据集的只读物化投影） ----------
 
 const codePicker = ref<null | { mode: 'insert'; relation: 'sibling' | 'child' } | { mode: 'edit'; nodeId: string }>(null)
+const codeSlices = useCodeStore()
 
 function openCodeViewPicker(relation: 'sibling' | 'child') {
   const focusedId = mapStore.focusedId
@@ -1833,9 +1831,9 @@ function handleCodeViewPickerConfirm(payload: { codeId: string }) {
   const picker = codePicker.value
   codePicker.value = null
   if (!picker) return
-  const codeStore = useCodeStore()
-  const slice = codeStore.byId(payload.codeId)
+  const slice = codeSlices.byId(payload.codeId)
   const block = materializeCodeBlock(slice, payload.codeId)
+  if (!block) return setKeymapMessage('切片缺失或尚无内容，请先刷新切片')
 
   if (picker.mode === 'edit') {
     const node = mapStore.findNode(picker.nodeId)
@@ -1861,7 +1859,7 @@ function handleCodeViewPickerConfirm(payload: { codeId: string }) {
 
 /** CodeBlock View 一键定位：宿主 showTextDocument 打开源文件并选中行区间（只读） */
 function handleCodeLocate(node: MindMapNode) {
-  const block = node.data?.codeBlock
+  const block = codeSlices.byId(node.data?.codeView?.codeId ?? '')
   if (!block) return
   const endLine = block.startLine + Math.max(1, block.lines.length) - 1
   openSourceFileInEditor(block.path, block.startLine, endLine).catch(() => {
@@ -2746,14 +2744,8 @@ function handleLangInputKeydown(event: KeyboardEvent) {
   // 其它键（字符、Backspace、方向键）由输入框自身处理，事件不再冒泡到画布
 }
 
-function languageLabel(node: MindMapNode): string {
-  return labelOfLanguage(node.data?.code?.language || 'text')
-}
-
-function highlightedCode(node: MindMapNode): string {
-  // 引用版本号：shiki 异步就绪后触发模板重渲染，纯文本回落切换为着色
-  void highlightVersion.value
-  return highlightCode(node.text || '', node.data?.code?.language || 'text')
+function hasCodeTitle(node: MindMapNode): boolean {
+  return node.data?.codeFence !== undefined || node.data?.codeBlock?.path === '<inline>'
 }
 
 function handleCodeLanguage(language: string) {
@@ -4690,40 +4682,10 @@ onUnmounted(() => {
 
 /* ---------- 代码块节点 ---------- */
 
-.code-node {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  /* 背景交给 SVG .node-bg，与普通节点颜色一致；本层透明避免盖色 */
-  background: transparent;
-  border: 1px solid var(--color-border);
-  border-radius: 6px;
-  overflow: hidden;
-}
-
 /* 代码节点背景与普通节点同用主题色；仅深浅主题微调对比度，保持同一色系 */
 .node.node-code-bg {
   fill: var(--color-bg-secondary);
   stroke: var(--color-border);
-}
-
-.code-node-head {
-  flex: none;
-  min-height: 22px;
-  line-height: 22px;
-  padding: 0 10px;
-  background: rgba(0, 0, 0, 0.05);
-  border-bottom: 1px solid var(--color-border);
-  font-size: 11px;
-  color: var(--color-text-secondary);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.code-node-head-label {
-  flex: none;
 }
 
 .code-node-lang-input {
@@ -4754,21 +4716,6 @@ onUnmounted(() => {
   outline: 2px solid var(--color-primary);
   outline-offset: 1px;
 }
-
-.code-node-body {
-  flex: 1;
-  margin: 0;
-  padding: 8px 10px;
-  font-family: 'SF Mono', 'Menlo', 'Consolas', monospace;
-  font-size: 13px;
-  line-height: 1.45;
-  color: #24292f;
-  white-space: pre;
-  overflow: hidden;
-}
-
-/* Shiki（github-light）输出 span 级行内颜色；斜体（注释等）走类名 */
-.code-node-body :deep(.sh-italic) { font-style: italic; }
 
 /* ---------- 公式节点 ---------- */
 

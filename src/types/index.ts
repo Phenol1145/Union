@@ -206,6 +206,8 @@ export interface CodeSlice {
     endLine: number
     /** 采集时内容快照（按行拆分，无换行符） */
     lines: string[]
+    /** 保留每一行的实际换行符；旧记录可能只有 lines。 */
+    source?: string
     createdAt: number
     updatedAt: number
 }

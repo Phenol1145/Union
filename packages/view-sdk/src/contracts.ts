@@ -36,25 +36,66 @@ export type MountView = (root: HTMLElement, input: ViewInput, api: ViewApi) => (
 
 export function record(value: unknown, keys: string[]): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) return false
-  return Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key))
+  return Reflect.ownKeys(value).length === keys.length && keys.every(key => {
+    const prop = Object.getOwnPropertyDescriptor(value, key)
+    return prop?.enumerable && 'value' in prop
+  })
 }
 
-export function validateManifest(raw: unknown): ViewManifest {
+export type BlockCapability = 'selection.emit' | 'edit.propose' | 'action.request'
+export interface BlockManifest extends Omit<ViewManifest, 'apiVersion' | 'input' | 'output' | 'capabilities'> {
+  apiVersion: 2
+  input: 'code.v2' | 'table.v2'
+  output: 'proposal.v2'
+  capabilities: BlockCapability[]
+}
+
+export interface BlockApproval extends Omit<Approval, 'allow'> {
+  apiVersion: 2
+  input: BlockManifest['input']
+  allow: readonly BlockCapability[]
+}
+
+function manifestFields(raw: unknown, expected: 1 | 2) {
   if (!record(raw, ['id', 'version', 'apiVersion', 'entry', 'sha256', 'input', 'output', 'capabilities'])) {
     throw new Error('INVALID_MANIFEST')
   }
   const { id, version, apiVersion, entry, sha256, input, output, capabilities } = raw
-  if (apiVersion !== 1) throw new Error('INCOMPATIBLE_API')
+  if (apiVersion !== expected) throw new Error('INCOMPATIBLE_API')
   if (typeof id !== 'string' || !/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/.test(id) || id.length > 100 ||
       typeof version !== 'string' || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version) ||
       typeof entry !== 'string' || !/^[a-zA-Z][\w-]*\.js$/.test(entry) ||
-      typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256) ||
-      input !== 'catalog.v1' || output !== 'selection.v1') throw new Error('INVALID_MANIFEST')
-  if (!Array.isArray(capabilities) || new Set(capabilities).size !== capabilities.length ||
-      !capabilities.every(c => c === 'selection.emit' || c === 'task.observe')) {
+      typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)) throw new Error('INVALID_MANIFEST')
+  if (!Array.isArray(capabilities) || capabilities.length > 3 ||
+      Reflect.ownKeys(capabilities).length !== capabilities.length + 1) throw new Error('INVALID_CAPABILITY')
+  const declared: unknown[] = []
+  for (let i = 0; i < capabilities.length; i++) {
+    const prop = Object.getOwnPropertyDescriptor(capabilities, i)
+    if (!prop?.enumerable || !('value' in prop) || declared.includes(prop.value)) throw new Error('INVALID_CAPABILITY')
+    declared.push(prop.value)
+  }
+  return { id, version, entry, sha256, input, output, capabilities: declared }
+}
+
+export function validateManifest(raw: unknown): ViewManifest {
+  const { input, output, capabilities, ...common } = manifestFields(raw, 1)
+  if (input !== 'catalog.v1' || output !== 'selection.v1') throw new Error('INVALID_MANIFEST')
+  if (!capabilities.every((c): c is Capability => c === 'selection.emit' || c === 'task.observe')) {
     throw new Error('INVALID_CAPABILITY')
   }
-  return { id, version, apiVersion, entry, sha256, input, output, capabilities: [...capabilities] }
+  return { ...common, apiVersion: 1, input, output, capabilities }
+}
+
+export function validateBlockManifest(raw: unknown): BlockManifest {
+  const { input, output, capabilities, ...common } = manifestFields(raw, 2)
+  if ((input !== 'code.v2' && input !== 'table.v2') || output !== 'proposal.v2') {
+    throw new Error('INVALID_MANIFEST')
+  }
+  if (!capabilities.every((c): c is BlockCapability =>
+    c === 'selection.emit' || c === 'edit.propose' || c === 'action.request')) {
+    throw new Error('INVALID_CAPABILITY')
+  }
+  return { ...common, apiVersion: 2, input, output, capabilities }
 }
 
 export function validateInput(raw: unknown): ViewInput {
@@ -74,9 +115,20 @@ export function validateInput(raw: unknown): ViewInput {
 /** The resource loader supplies a local bundle as text. No network requests or imports here. */
 export async function authorizeView(raw: unknown, source: string, approval: Approval): Promise<ViewManifest> {
   const manifest = validateManifest(raw)
+  return verifyBundle(manifest, source, approval)
+}
+
+export async function authorizeBlock(raw: unknown, source: string, approval: BlockApproval): Promise<BlockManifest> {
+  const manifest = validateBlockManifest(raw)
+  if (approval.apiVersion !== 2 || approval.input !== manifest.input) throw new Error('UNAPPROVED_VIEW')
+  return verifyBundle(manifest, source, approval)
+}
+
+async function verifyBundle<T extends ViewManifest | BlockManifest>(manifest: T, source: string,
+  approval: Omit<Approval, 'allow'> & { allow: readonly string[] }): Promise<T> {
   if (approval.id !== manifest.id || approval.version !== manifest.version ||
       approval.sha256 !== manifest.sha256) throw new Error('UNAPPROVED_VIEW')
-  if (!manifest.capabilities.every(cap => approval.allow.includes(cap))) throw new Error('CAPABILITY_DENIED')
+  if (!Array.isArray(approval.allow) || !manifest.capabilities.every(cap => approval.allow.includes(cap))) throw new Error('CAPABILITY_DENIED')
   if (typeof source !== 'string' || !source || source.length > 2_000_000) throw new Error('INVALID_SOURCE')
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(source))
   const digest = Array.from(new Uint8Array(bytes), x => x.toString(16).padStart(2, '0')).join('')

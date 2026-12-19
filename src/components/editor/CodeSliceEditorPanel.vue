@@ -60,8 +60,8 @@
       <textarea
         class="csep-lines"
         spellcheck="false"
-        :value="slice.lines.join('\n')"
-        @change="store.setLines(sliceId, ($event.target as HTMLTextAreaElement).value.split('\n'))"
+        :value="slice.source ?? slice.lines.join('\n')"
+        @change="store.setLines(sliceId, ($event.target as HTMLTextAreaElement).value)"
       ></textarea>
     </template>
     <div v-else class="csep-missing">切片不存在（可能已被删除）</div>
@@ -103,7 +103,7 @@ async function refresh() {
 
 function remove() {
   const name = slice.value?.name ?? '该切片'
-  if (!window.confirm(`确定删除「${name}」？引用它的视图将显示占位。`)) return
+  if (!window.confirm(`确定删除「${name}」？引用它的视图会保留上次缓存。`)) return
   void store.remove(props.sliceId)
   emit('deleted')
 }

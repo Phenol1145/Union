@@ -330,6 +330,29 @@ describe('parseUmDsl：手写语法与自愈', () => {
         assert.strictEqual(w.document.root.children.length, 2)
     })
 
+    test('围栏保留原换行、额外缩进和空行，较短标记不能截断正文，标题独立往返', () => {
+        for (const marker of ['~~~~', '````']) {
+            const fence = '    ' + marker + 'odd-lang\r\n      first\r\n    \r\n    ' +
+                marker.slice(1) + '\n    last\r    ' + marker + '\r\n'
+            const doc = parseUmDsl('mindmap\n  root((标题))\n' + fence + '    child').document
+            for (const reopened of [doc, parseUmDsl(serializeUmDsl(doc)).document]) {
+                assert.strictEqual(reopened.root.text, '标题')
+                assert.strictEqual(reopened.root.data?.codeFence, fence)
+                assert.deepStrictEqual(reopened.root.data?.codeBlock?.lines, ['  first', '', marker.slice(1), 'last'])
+                assert.strictEqual(reopened.root.data?.codeBlock?.language, 'odd-lang')
+                assert.strictEqual(reopened.root.children[0].text, 'child')
+            }
+        }
+    })
+
+    test('只有空行的围栏和旧缓存冲突时仍可分别检查原件', () => {
+        const cache = { path: '<inline>', language: 'txt', startLine: 1, lines: ['old'] }
+        const fence = '    ```txt\r\n    \r\n    ```'
+        const doc = parseUmDsl('mindmap\n  root((标题))::data(' + JSON.stringify({ codeBlock: cache }) + ')\n' + fence).document
+        assert.strictEqual(doc.root.data?.codeFence, fence)
+        assert.deepStrictEqual(doc.root.data?.codeBlock, cache)
+    })
+
     test('::ref 三形态：结构化 / unidataset URI / 裸路径', () => {
         const dsl = [
             'mindmap',

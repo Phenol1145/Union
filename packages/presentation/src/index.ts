@@ -4,3 +4,7 @@ export type {
 } from './contracts.js';
 export { applyTheme, parseTemplate, printTemplate } from './template.js';
 export { createPreview, renderDoc } from './renderer.js';
+export { compileBlock, inspectBlock, BlockError } from './blocks.js';
+export type { Block, BlockInput, BlockInspection } from './blocks.js';
+export { BlockRegistry } from './blockRegistry.js';
+export type { BlockPin, BlockRegistration, BlockSelection, BlockTarget } from './blockRegistry.js';

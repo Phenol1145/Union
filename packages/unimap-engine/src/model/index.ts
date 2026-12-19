@@ -65,7 +65,9 @@ export interface NodeData {
     code?: { language: string }
     math?: { display?: boolean }
     codeView?: { codeId: string }
-    codeBlock?: { path: string; language: string; startLine: number; lines: string[] }
+    /** Original inline fence including delimiters, indentation and line endings. */
+    codeFence?: string
+    codeBlock?: { path: string; language: string; startLine: number; lines: string[]; source?: string }
     table?: { header: string[]; rows: string[][] }
     tableView?: { datasetId: string; rowIds: string[]; columnIds: string[] }
     graphView?: {

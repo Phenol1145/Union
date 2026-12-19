@@ -16,10 +16,26 @@ export function isolatedFrame(): HTMLIFrameElement {
     if (event.source !== parent || event.ports.length !== 1) return
     window.removeEventListener('message', init)
     const port = event.ports[0]
-    const { source, input } = event.data
+    const { source, input, capabilities } = event.data
     const listeners = new Set()
     let release
-    const api = Object.freeze({
+    // Version two exposes only the methods explicitly granted to this bundle.
+    const methods = {}
+    if (capabilities) {
+      for (const [cap, kind] of [
+        ['selection.emit', 'select'], ['edit.propose', 'proposeEdit'], ['action.request', 'requestAction']
+      ]) {
+        if (capabilities.includes(cap)) methods[kind] = key => port.postMessage({ kind, key })
+      }
+      function freeze(value) {
+        if (value && typeof value === 'object') {
+          Object.values(value).forEach(freeze)
+          Object.freeze(value)
+        }
+      }
+      freeze(input)
+    }
+    const api = Object.freeze(capabilities ? methods : {
       select(id) { port.postMessage({ kind: 'select', id }) },
       observeTask(listener) {
         if (!listeners.size) port.postMessage({ kind: 'watch' })

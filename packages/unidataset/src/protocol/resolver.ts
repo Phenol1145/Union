@@ -196,7 +196,7 @@ export function resolveStrictSlice(
     const rows = byId(payload.rows, selection.rows).map(row => ({
       id: row.id,
       cells: selected.map(({ key }, i) => {
-        if (!Object.hasOwn(row.cells, key)) throw new SelectionError('OUT_OF_RANGE');
+        if (!Object.prototype.hasOwnProperty.call(row.cells, key)) throw new SelectionError('OUT_OF_RANGE');
         const value = row.cells[key];
         const type = value === null ? 'null' : columns[i].schema.id;
         return { v: 1, kind: 'value', type, value };

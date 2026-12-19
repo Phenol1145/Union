@@ -1,7 +1,9 @@
-import { authorizeView, record, validateInput, type Approval, type Selection,
+import { authorizeView, validateBlockManifest, record, validateInput, type Approval, type Selection,
   type TaskState, type ViewInput } from './contracts.js'
 import { isolatedFrame } from './frame.js'
 
+import type { BlockMountOptions, prepareBlock } from './blocks.js'
+export type { BlockMountOptions, BlockScope, BlockPayload, BlockApi } from './blocks.js'
 export * from './contracts.js'
 
 export interface MountOptions {
@@ -20,25 +22,67 @@ export interface MountedView {
   dispose(): Promise<void>
 }
 
+type Transport = {
+  id: string
+  source: string
+  onError?: (error: Error) => void
+} & (
+  | { version: 1; input: ViewInput; grants: Set<string>; onSelection?: MountOptions['onSelection'];
+      observeTask?: MountOptions['observeTask'] }
+  | { version: 2; session: Awaited<ReturnType<typeof prepareBlock>>; signal: AbortSignal }
+)
+
 /** One registry per workbench. Identify callers by their channel, never by message fields. */
 export class ViewHost {
   readonly #active = new Map<string, MountedView>()
+
+  readonly #pending = new Map<string, symbol>()
+
+  async mountBlock(target: HTMLElement, options: BlockMountOptions): Promise<MountedView> {
+    const manifest = validateBlockManifest(options.manifest)
+    const { id } = manifest
+    if (this.#active.has(id) || this.#pending.has(id)) throw new Error('DUPLICATE_ID')
+    const token = Symbol()
+    this.#pending.set(id, token)
+    try {
+      const { source, onError, signal } = options
+      // Capture data and approval before loading the renderer or checking its digest.
+      const captured = {
+        ...options, source, signal, manifest, scope: { ...options.scope },
+        approval: structuredClone(options.approval), snapshot: structuredClone(options.snapshot),
+        choice: options.choice && { ...options.choice },
+      }
+      // Keep the original catalog entry loadable as browser-native modules without a bundler.
+      const { prepareBlock } = await import('./blocks.js')
+      const session = await prepareBlock(captured)
+      if (this.#pending.get(id) !== token) throw new Error('MOUNT_CANCELLED')
+      session.assertLive()
+      return this.#open(target, { id, source, onError, version: 2, session, signal })
+    } finally {
+      if (this.#pending.get(id) === token) this.#pending.delete(id)
+    }
+  }
 
   async mount(target: HTMLElement, options: MountOptions): Promise<MountedView> {
     const { source, approval, onSelection, observeTask, onError } = options
     const input = validateInput(options.input)
     const manifest = await authorizeView(options.manifest, source, approval)
-    if (this.#active.has(manifest.id)) throw new Error('DUPLICATE_ID')
+    if (this.#active.has(manifest.id) || this.#pending.has(manifest.id)) throw new Error('DUPLICATE_ID')
     const grants = new Set(manifest.capabilities)
     if ((grants.has('selection.emit') && !onSelection) || (grants.has('task.observe') && !observeTask)) {
       throw new Error('MISSING_CAPABILITY_HANDLER')
     }
+    return this.#open(target, { id: manifest.id, version: 1, source, input, grants, onSelection, observeTask, onError })
+  }
+
+  #open(target: HTMLElement, config: Transport): Promise<MountedView> {
+    const { id, source, onError } = config
     if (!target.isConnected) throw new Error('DETACHED_TARGET')
     return new Promise<MountedView>((resolve, reject) => {
       const frame = isolatedFrame()
-      frame.title = manifest.id
+      frame.title = id
       const { port1: port, port2: guest } = new MessageChannel()
-      const handle: MountedView = { id: manifest.id, dispose }
+      const handle: MountedView = { id, dispose }
       let loaded = false
       let ready = false
       let closed = false
@@ -48,12 +92,12 @@ export class ViewHost {
       const done = new Promise<void>(resolve => { complete = resolve })
 
       const finish = () => {
-        if (this.#active.get(manifest.id) !== handle) return
+        if (this.#active.get(id) !== handle) return
         clearTimeout(timer)
         port.close()
         if (!loaded) guest.close()
         frame.remove()
-        this.#active.delete(manifest.id)
+        this.#active.delete(id)
         complete()
       }
       const detach = () => {
@@ -61,9 +105,11 @@ export class ViewHost {
         unwatch = undefined
         try { release?.() } catch { onError?.(new Error('RELEASE_FAILED')) }
       }
+      const revoke = () => { void dispose() }
       function dispose(): Promise<void> {
         if (closed) return done
         closed = true
+        if (config.version === 2) config.signal.removeEventListener('abort', revoke)
         clearTimeout(timer)
         if (!ready) reject(new Error('MOUNT_CANCELLED'))
         frame.hidden = true
@@ -92,6 +138,28 @@ export class ViewHost {
         }
         if (ports.length) return fail('INVALID_MESSAGE')
         try {
+          if (!target.isConnected || frame.parentElement !== target) return fail('DETACHED_TARGET')
+          if (config.version === 2) {
+            try { config.session.assertLive() } catch { return fail('STALE_SESSION') }
+          }
+          if (record(data, ['kind']) && data.kind === 'ready') {
+            if (ready) return fail('INVALID_MESSAGE')
+            clearTimeout(timer)
+            ready = true
+            resolve(handle)
+            return
+          }
+          if (record(data, ['kind']) && data.kind === 'failed') return fail('MOUNT_FAILED')
+          if (config.version === 2) {
+            if (!ready) return fail('VIEW_NOT_READY')
+            try { config.session.receive(data) } catch (error) {
+              const code = error instanceof Error ? error.message : ''
+              fail(['STALE_SESSION', 'CAPABILITY_DENIED', 'INVALID_MESSAGE', 'INVALID_SELECTION'].includes(code)
+                ? code : 'HOST_HANDLER_FAILED')
+            }
+            return
+          }
+          const { input, grants, onSelection, observeTask } = config
           if (record(data, ['kind', 'id']) && data.kind === 'select') {
             if (!grants.has('selection.emit')) return fail('CAPABILITY_DENIED')
             const item = input.items.find(item => item.id === data.id)
@@ -102,14 +170,6 @@ export class ViewHost {
           }
           if (!record(data, ['kind'])) return fail('INVALID_MESSAGE')
           switch (data.kind) {
-            case 'ready':
-              if (ready) return fail('INVALID_MESSAGE')
-              clearTimeout(timer)
-              ready = true
-              resolve(handle)
-              return
-            case 'failed':
-              return fail('MOUNT_FAILED')
             case 'watch':
               if (!grants.has('task.observe')) return fail('CAPABILITY_DENIED')
               unwatch ??= observeTask!(state => {
@@ -133,15 +193,24 @@ export class ViewHost {
         if (closed) return
         if (loaded || !frame.contentWindow) return fail('UNEXPECTED_NAVIGATION')
         // The sandbox has an opaque origin. Only this window receives the private channel.
-        frame.contentWindow.postMessage({ source, input }, '*', [guest])
+        if (!target.isConnected || frame.parentElement !== target) return fail('DETACHED_TARGET')
+        if (config.version === 2) {
+          try { config.session.assertLive() } catch { return fail('STALE_SESSION') }
+          const { input, manifest } = config.session
+          frame.contentWindow.postMessage({ source, input, capabilities: manifest.capabilities }, '*', [guest])
+        } else {
+          frame.contentWindow.postMessage({ source, input: config.input }, '*', [guest])
+        }
         loaded = true
       }
-      this.#active.set(manifest.id, handle)
+      this.#active.set(id, handle)
+      if (config.version === 2) config.signal.addEventListener('abort', revoke, { once: true })
       try { target.append(frame) } catch { fail('MOUNT_FAILED') }
     })
   }
 
   async unmount(id: string): Promise<void> {
+    this.#pending.delete(id)
     await this.#active.get(id)?.dispose()
   }
 }

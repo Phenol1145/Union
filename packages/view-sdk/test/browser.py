@@ -15,11 +15,25 @@ with tempfile.TemporaryDirectory(prefix='union-sdk-') as tmp:
     source = (view / 'dist/view.js').read_text()
     manifest = (view / 'dist/manifest.json').read_text()
 
+with tempfile.TemporaryDirectory(prefix='union-block-') as tmp:
+    guest = Path(tmp) / 'block-view'
+    shutil.copytree(example.parent / 'block-view', guest, ignore=shutil.ignore_patterns('dist', 'node_modules'))
+    subprocess.run(['node', 'build.mjs'], cwd=guest, check=True)
+    block_source = (guest / 'dist/view.js').read_text()
+    block_manifest = (guest / 'dist/manifest.json').read_text()
+    # Use the workspace's esbuild to package only the test host.
+    entry = sdk / 'test/block-browser.mjs'
+    host_bundle = subprocess.check_output([
+        str(sdk.parents[1] / 'node_modules/.bin/esbuild'), str(entry),
+        '--bundle', '--format=esm', '--platform=browser', '--minify',
+    ], text=True)
+
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(headless=True, chromium_sandbox=True)
     page = browser.new_page(service_workers='block')
     origin = 'https://workbench.test/'
     files = {origin + p.name: p.read_text() for p in (sdk / 'dist').glob('*.js')}
+    files[origin + 'blocks-browser.js'] = host_bundle
     requests = []
 
     def serve(route):
@@ -59,6 +73,34 @@ with sync_playwright() as playwright:
         page.evaluate('demo.dispose()')
         assert page.locator('iframe').count() == 0
         checks.append('example filter, click and task update')
+        page.evaluate("""async ([json, source]) => {
+          const {scenario} = await import('/blocks-browser.js')
+          window.testHost = scenario(JSON.parse(json), source)
+          await testHost.mount()
+        }""", [block_manifest, block_source])
+        assert frame.locator('code').text_content() == '  <script>throw Error("unsafe")</script>\r\n\r\n'
+        assert frame.locator('code script').count() == 0
+        frame.get_by_role('button').click()
+        page.wait_for_function('testHost.events.length === 1')
+        assert page.evaluate('testHost.events[0]') == {
+            'documentId': 'first', 'revision': '1', 'generation': 2, 'event': 'select', 'key': 'block'}
+        page.evaluate("testHost.scope.documentId = 'second'")
+        frame.get_by_role('button').click()
+        page.wait_for_function('!document.querySelector("iframe")')
+        assert page.evaluate('testHost.errors') == ['STALE_SESSION']
+        assert page.evaluate('testHost.events.length') == 1
+        assert page.evaluate('testHost.cancelPending()') == 'MOUNT_CANCELLED'
+        page.evaluate('testHost.mount(true)')
+        page.evaluate('testHost.abort()')
+        page.wait_for_function('!document.querySelector("iframe")')
+        assert page.evaluate('testHost.events.length') == 1
+        page.evaluate('testHost.mount(true)')
+        frame.get_by_role('button').click()
+        page.wait_for_function('testHost.events.length === 2')
+        page.evaluate('testHost.unmount()')
+        assert page.locator('iframe').count() == 0
+        assert page.evaluate('testHost.events.map(e => e.documentId)') == ['first', 'second']
+        checks.append('v2 guest, scoped intents, navigation, revocation, cancellation and remount')
         assert not requests, 'unexpected external request'
         print('Chromium', browser.version, 'passed:', ', '.join(checks))
     finally:

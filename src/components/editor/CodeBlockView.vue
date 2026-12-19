@@ -1,10 +1,12 @@
 <template>
-  <div xmlns="http://www.w3.org/1999/xhtml" class="cbv" :class="{ 'cbv-missing': missing }">
+  <div xmlns="http://www.w3.org/1999/xhtml" class="cbv" :class="{ 'cbv-inline': !linked }">
     <div class="cbv-head">
-      <span class="cbv-path" :title="block.path">{{ block.path }}</span>
+      <span v-if="heading" class="cbv-path" :title="heading">{{ heading }}</span>
+      <span v-if="notice" class="cbv-notice" role="status">{{ notice }}</span>
       <span class="cbv-lang">{{ languageLabel }}</span>
-      <span class="cbv-range">L{{ block.startLine }}–{{ block.startLine + block.lines.length - 1 }}</span>
-      <span class="cbv-actions">
+      <slot name="language" />
+      <span v-if="linked && lineNumbers.length" class="cbv-range">{{ range }}</span>
+      <span v-if="linked && slice" class="cbv-actions">
         <button
           v-if="inVscode"
           class="cbv-btn"
@@ -15,7 +17,7 @@
       </span>
     </div>
     <div class="cbv-body">
-      <div class="cbv-gutter" aria-hidden="true">
+      <div v-if="linked" class="cbv-gutter" aria-hidden="true">
         <div v-for="n in lineNumbers" :key="n" class="cbv-ln">{{ n }}</div>
       </div>
       <pre class="cbv-code" v-html="highlighted"></pre>
@@ -25,18 +27,16 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { NodeData } from '@/types'
-import { highlightCode, labelOfLanguage } from '@/utils/highlight'
+import type { CodeSlice, MindMapNode } from '@/types'
+import { previewCode, sliceContent } from '@/services/codeViews'
+import { highlightCode, highlightVersion, labelOfLanguage } from '@/utils/highlight'
 
 /**
- * CodeBlock View：代码仓切片的只读物化投影视图。
- * - Shiki 同步高亮（未装语言包时自动回落转义纯文本）；
- * - 行号槽按切片起始行编号；
- * - 「定位」交给宿主 vscode.window.showTextDocument 打开源文件并选中行区间；
- * 本组件不读写任何源文件，仅渲染 node.data.codeBlock 缓存。
+ * 直接源码、围栏和切片共用只读预览。语言包更新只刷新高亮，不重新解析来源。
  */
 const props = defineProps<{
-    block: NonNullable<NodeData['codeBlock']>
+    node: MindMapNode
+    slice?: CodeSlice
     /** 是否运行在 VSCode 扩展宿主内（决定是否显示「定位」） */
     inVscode?: boolean
 }>()
@@ -46,18 +46,22 @@ defineEmits<{
     refresh: []
 }>()
 
-const missing = computed(() => props.block.lines.length === 1 && props.block.lines[0].startsWith('⚠'))
-
-const lineNumbers = computed(() =>
-    props.block.lines.map((_, i) => props.block.startLine + i),
-)
-
-const highlighted = computed(() => highlightCode(props.block.lines.join('\n'), props.block.language))
-
-const languageLabel = computed(() => {
-    const label = labelOfLanguage(props.block.language)
-    return label === props.block.language ? props.block.language : label
+const linked = computed(() => !!props.node.data?.codeView)
+const preview = computed(() => previewCode(props.node, props.slice))
+const heading = computed(() => {
+    if (!linked.value || preview.value.status === 'missing') return preview.value.title
+    return preview.value.status === 'cached' ? props.node.data?.codeBlock?.path : props.slice?.path
 })
+const notices = { live: '', missing: '来源不可用', cached: '断源 · 缓存', conflict: '与缓存不一致' }
+const notice = computed(() => notices[preview.value.status])
+const lineNumbers = computed(() => preview.value.status === 'missing' ? [] :
+    sliceContent(preview.value.source).lines.map((_, i) => preview.value.firstLine + i))
+const range = computed(() => `L${preview.value.firstLine}–${preview.value.firstLine + lineNumbers.value.length - 1}`)
+const highlighted = computed(() => {
+    void highlightVersion.value
+    return highlightCode(preview.value.source, preview.value.language)
+})
+const languageLabel = computed(() => labelOfLanguage(preview.value.language))
 </script>
 
 <style scoped>
@@ -95,7 +99,10 @@ const languageLabel = computed(() => {
     font-family: 'SF Mono', 'Menlo', 'Consolas', monospace;
 }
 
-.cbv-missing .cbv-path { color: var(--color-error, #dc2626); }
+.cbv-notice { color: var(--color-error, #dc2626); white-space: nowrap; }
+.cbv-inline .cbv-head { min-height: 22px; line-height: 22px; }
+.cbv-inline .cbv-code { font-size: 13px; overflow: auto; }
+.cbv-code :deep(.sh-italic) { font-style: italic; }
 
 .cbv-lang {
     flex: none;

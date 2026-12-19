@@ -15,6 +15,10 @@
     "test": "npm run build && node --test test/*.test.mjs",
     "test:browser": "npm run build && python3 test/browser.py"
   },
+  "dependencies": {
+    "@uni/presentation": "workspace:*",
+    "@uni/unidataset": "workspace:*"
+  },
   "devDependencies": {
     "typescript": "~5.6.3"
   },

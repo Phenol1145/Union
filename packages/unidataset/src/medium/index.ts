@@ -38,7 +38,7 @@ function object(raw: unknown, path: MediumPath): Obj {
 
 function exact(obj: Obj, path: MediumPath, ...keys: string[]) {
   for (const key of keys) {
-    if (!Object.hasOwn(obj, key)) fail([...path, key]);
+    if (!Object.prototype.hasOwnProperty.call(obj, key)) fail([...path, key]);
   }
   if (Object.keys(obj).length !== keys.length) fail(path);
 }
@@ -131,7 +131,7 @@ function scalar({ type, value }: Obj, path: MediumPath): Scalar {
 function block(raw: unknown, path: MediumPath, nested: Reader<Medium>): Block {
   const b = object(raw, path);
   if (b.kind === 'code') {
-    const numbered = Object.hasOwn(b, 'firstLine');
+    const numbered = Object.prototype.hasOwnProperty.call(b, 'firstLine');
     exact(b, path, 'kind', 'language', 'source', ...(numbered ? ['firstLine'] : []));
     if (typeof b.source !== 'string') fail([...path, 'source'], 'INVALID_VALUE');
     return {
@@ -219,7 +219,7 @@ export function readPin(raw: unknown): Pin {
 export function readOrigin(raw: unknown): Origin {
   const o = object(raw, ['origin']);
   const selected = selection(o.selection, ['origin', 'selection']);
-  if (Object.hasOwn(o, 'target')) {
+  if (Object.prototype.hasOwnProperty.call(o, 'target')) {
     exact(o, ['origin'], 'target', 'selection');
     return { target: pin(o.target, ['origin', 'target']), selection: selected };
   }
