@@ -6215,3 +6215,5 @@ export function resetSharedGateway(): void {
 }
 
 export * from './typedSelection.js';
+
+export * from './typedConstruction.js';

@@ -203,25 +203,27 @@ assert.equal((await check(oldCrystal)).diagnostics[0].code,"TYPE_MISMATCH")
 
 **前置**　[G2](#g2) [#25](https://github.com/Phenol1145/Union/issues/25)、[G3](#g3) [#26](https://github.com/Phenol1145/Union/issues/26)、[T1](#t1) [#27](https://github.com/Phenol1145/Union/issues/27)
 
+**分支验收**　23 项定向测试通过，覆盖候选可见性、真实 Lean 检查、迟到回执、证据重放和按位置升级。见[使用指南](../../guide/typed-construction.md)。
+
 从待填目标列出候选、匹配原因和可操作的失败说明。按角色、授权、修订和期望类型过滤，再由 Lean 逐项复核。
 
 **文件**　新增 `packages/uniengine/src/unidit/construction.ts`，新增 `packages/uniengine/src/gateway/typedConstruction.ts`。新增测试 `packages/uniengine/test/construction.test.ts`。
 
-- [ ] 准备样例并加入以下关键断言。
+- [x] 准备样例并加入以下关键断言。
 
 ```ts
 assert.equal((await registerChecked(staleReply)).code,"STALE_INPUT")
 ```
 
-- [ ] 执行 `node --test packages/uniengine/test/construction.test.ts`，确认当前路径无法满足上述断言。
-- [ ] 实现 `registerChecked(reply: CheckReply): Promise<Receipt>`。先在工作进程构造候选并校验，再在同步事务中比较保存的依赖清单、请求号、访问代次、草稿版本和预期头修订。
-- [ ] 重建改动的包后重跑同一命令，核对以下结果。
+- [x] 执行 `node --test packages/uniengine/test/construction.test.ts`，确认当前路径无法满足上述断言。
+- [x] 实现 `registerChecked(reply: CheckReply): Promise<Receipt>`。先在工作进程构造候选并校验，再在同步事务中比较保存的依赖清单、请求号、访问代次、草稿版本和预期头修订。
+- [x] 重建改动的包后重跑同一命令，核对以下结果。
 
   - 同标签不同版本、同值不同身份各自可区分。越权对象连候选名称都不可见，错型项可定位到字段。
   - 在 Lean 返回前修改依赖、切换草稿、重绑使用中的别名或撤权，均不能给新修订写入通过状态。
   - 验证通过的实例可以复用两次，证据可按冻结输入重放。只升级选中的引用并显示受影响位置。
 
-- [ ] 运行相关基线回归并独立提交，提交信息引用 #28。在议题记录证据、失败边界与回退办法。
+- [x] 运行相关基线回归并独立提交，提交信息引用 #28。在议题记录证据、失败边界与回退办法。
 
 <a id="t3"></a>
 

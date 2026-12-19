@@ -166,6 +166,7 @@
   },
   "dependencies": {
     "@uni/pi-agent": "workspace:*",
+    "@uni/type-kernel": "workspace:*",
     "@uni/unicards": "workspace:*",
     "@uni/unimap-engine": "workspace:*",
     "@uni/unidataset": "workspace:*",

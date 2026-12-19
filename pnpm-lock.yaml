@@ -227,6 +227,9 @@ importers:
       '@uni/pi-agent':
         specifier: workspace:*
         version: link:../pi-agent
+      '@uni/type-kernel':
+        specifier: workspace:*
+        version: link:../type-kernel
       '@uni/uniagents':
         specifier: workspace:*
         version: link:../uniagents

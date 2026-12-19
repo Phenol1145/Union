@@ -4,7 +4,7 @@ import type { Medium, Pin, Snapshot } from '@uni/unidataset/medium';
 import { kernel, policyDigest, run, sha256 } from './worker.js';
 import type { CheckOptions, ServiceError } from './worker.js';
 
-export { kernel, type CheckOptions };
+export { kernel, policyDigest, type CheckOptions };
 
 type Target = { schema: Pin; crystal: Pin };
 export type CheckRequest = {
@@ -66,6 +66,11 @@ function reject(requestId: string, code: Diagnostic['code'], goal: Goal, actual?
     diagnostics: [{ code, ...goal, ...(actual === undefined ? {} : { actual }) }],
     goals: code === 'INCOMPLETE' ? [goal] : [],
   };
+}
+
+/** Both arguments must be in decoder order. This fingerprint conveys no validation or authority. */
+export function checkInputDigest(expected: Target, snapshot: Snapshot): string {
+  return sha256(JSON.stringify({ expected, snapshot }));
 }
 
 /** T1 is a closed constructor for Torsion@1. The caller retains ownership of all drafts. */
@@ -146,7 +151,7 @@ export async function check(input: CheckRequest, options: CheckOptions = {}): Pr
     const diagnostics = mistakes.concat(goals.map(goal => ({ code: 'INCOMPLETE' as const, ...goal })));
     return { requestId, status: mistakes.length ? 'invalid' : 'incomplete', goals, diagnostics };
   }
-  const inputDigest = sha256(JSON.stringify({ expected, snapshot }));
+  const inputDigest = checkInputDigest(expected, snapshot);
   const actual = dependencies[0];
   const code = await run({ digest: inputDigest, expected: expected.crystal, actual, hundredths }, options);
   // Even a successful response cannot conflate two pins across different JSON runtimes.
