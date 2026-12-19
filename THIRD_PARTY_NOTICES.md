@@ -10,6 +10,10 @@
 | [KityMinder 布局算法](https://github.com/fex-team/kityminder/tree/dev/src/layout) | [UniMap 布局模块](packages/unimap-engine/src/layout)将树形、文件树、鱼骨、思维导图和天盘布局改写为 TypeScript 纯函数。 | FEX, Baidu · [BSD-3-Clause](THIRD_PARTY_NOTICES/kityminder-LICENSE) |
 | [Mermaid](https://github.com/mermaid-js/mermaid) · [npm 12.3.0](https://www.npmjs.com/package/mermaid/v/12.3.0) | [UniMap 构建脚本](vscode-unimap/esbuild.mjs)从已安装的依赖复制浏览器运行时和许可，供 [Mermaid 编辑器](vscode-unimap/src/mermaidEditor.ts) 离线使用。打包文件含上游依赖声明。 | Knut Sveidqvist · [MIT](THIRD_PARTY_NOTICES/mermaid-LICENSE) |
 
+## 类型与视图的运行依赖
+
+[Lean 4.36.0](https://github.com/leanprover/lean4/tree/v4.36.0) 由 Lean 开发团队按 Apache-2.0 许可发布。[类型校验服务](docs/guide/type-kernel.md) 调用宿主安装的工具链。仓库只提供 Union 的校验模块和版本声明。
+
 ## 扩展的原有署名
 
 | 模块 | 许可文件 |

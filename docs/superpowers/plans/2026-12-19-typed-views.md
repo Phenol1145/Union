@@ -175,25 +175,27 @@ assert.throws(() => freezeSelection({target: sourcePin, selection: badSlice}, sc
 
 **前置**　[G1](#g1) [#24](https://github.com/Phenol1145/Union/issues/24)
 
+**分支验收**　12 项校验服务测试通过，使用 Lean 4.36.0 复验构造、依赖、拒绝路径和进程故障。见[使用指南](../../guide/type-kernel.md)。
+
 让必填字段产生可定位的目标，区分数据项、命题约束和可复用证据。独立运行 Lean 4，在服务不可用时允许保存草稿。
 
 **文件**　新增 `packages/type-kernel/lean-toolchain`，新增 `packages/type-kernel/Union/Check.lean`，新增 `packages/type-kernel/src/check.ts`。新增测试 `packages/type-kernel/test/check.test.ts`。
 
-- [ ] 准备样例并加入以下关键断言。
+- [x] 准备样例并加入以下关键断言。
 
 ```ts
 assert.equal((await check(oldCrystal)).diagnostics[0].code,"TYPE_MISMATCH")
 ```
 
-- [ ] 执行 `node --test packages/type-kernel/test/check.test.ts`，确认当前路径无法满足上述断言。
-- [ ] 实现 `check(input: CheckRequest): Promise<CheckResult>`。固定 Lean 4.36.0，用 Torsion c 的整数百分之一度与有界证明开始。子进程限时并独立核对声明依赖和目标，不执行源数据。
-- [ ] 重建改动的包后重跑同一命令，核对以下结果。
+- [x] 执行 `node --test packages/type-kernel/test/check.test.ts`，确认当前路径无法满足上述断言。
+- [x] 实现 `check(input: CheckRequest): Promise<CheckResult>`。固定 Lean 4.36.0，用 Torsion c 的整数百分之一度与有界证明开始。子进程限时并独立核对声明依赖和目标，不执行源数据。
+- [x] 重建改动的包后重跑同一命令，核对以下结果。
 
   - 同版本 −45° 通过，旧版、181°、错型和缺项产生可区分的结构化结果，目标包含字段路径和期望类型。
   - 拒绝 sorryAx、未批准公理、未完成目标和任意导入。旧版 UniDit 的 sorry 收纳内容保持原文。
   - 使用同一输入可复验工具链、模块和策略摘要。超时、取消、进程异常均不能形成有效校验记录。
 
-- [ ] 运行相关基线回归并独立提交，提交信息引用 #27。在议题记录证据、失败边界与回退办法。
+- [x] 运行相关基线回归并独立提交，提交信息引用 #27。在议题记录证据、失败边界与回退办法。
 
 <a id="t2"></a>
 
