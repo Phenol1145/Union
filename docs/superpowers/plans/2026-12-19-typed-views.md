@@ -259,25 +259,27 @@ assert.equal(proposeType([m1,m2]).parameters.includes("crystal"),true)
 
 **前置**　[G1](#g1) [#24](https://github.com/Phenol1145/Union/issues/24)
 
+**分支验收**　9 项渲染测试通过，浏览器构建通过。另有 1 项跨包验收从 SQLite 重开一直核对到 Vue 有向角节点，见 [联测](../../../scripts/workflow/typed-views.contracts.test.mjs)。见[使用指南](../../guide/presentation.md)。
+
 用 Vue 3 的 props、具名插槽、事件和自定义渲染器实现可组合视图。可视化编辑与受限文本语法共享同一份表示。
 
 **文件**　新增 `packages/presentation/src/contracts.ts`，新增 `packages/presentation/src/renderer.ts`，新增 `packages/presentation/src/template.ts`。新增测试 `packages/presentation/test/renderer.test.ts`。
 
-- [ ] 准备样例并加入以下关键断言。
+- [x] 准备样例并加入以下关键断言。
 
 ```ts
 assert.deepEqual(renderDoc(quiz, m1).children.map(n => n.kind),["question","answer"])
 ```
 
-- [ ] 执行 `node --test packages/presentation/test/renderer.test.ts`，确认当前路径无法满足上述断言。
-- [ ] 实现 `renderDoc(view: ViewSpec, input: Snapshot): DocNode`。用 createRenderer 组装命名节点，显式归一化文本和插槽。移除运行时对象后冻结结构树，独立应用主题。
-- [ ] 重建改动的包后重跑同一命令，核对以下结果。
+- [x] 执行 `node --test packages/presentation/test/renderer.test.ts`，确认当前路径无法满足上述断言。
+- [x] 实现 `renderDoc(view: ViewSpec, input: Snapshot): DocNode`。用 createRenderer 组装命名节点，显式归一化文本和插槽。移除运行时对象后冻结结构树，独立应用主题。
+- [x] 重建改动的包后重跑同一命令，核对以下结果。
 
   - 在 Node 无 DOM 环境生成问答卡和报告。两个视图使用相同数据，切换主题不改变语义树和历史快照。
   - 不兼容的 props、插槽、未知组件和任意脚本被定位并拒绝。视觉编辑与文本解析往返保持字段绑定。
   - 导出的文档树可序列化，不含 DOM、事件闭包和宿主资源句柄。缺少静态替代时给出诊断。
 
-- [ ] 运行相关基线回归并独立提交，提交信息引用 #30。在议题记录证据、失败边界与回退办法。
+- [x] 运行相关基线回归并独立提交，提交信息引用 #30。在议题记录证据、失败边界与回退办法。
 
 <a id="v2"></a>
 

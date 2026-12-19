@@ -14,6 +14,8 @@
 
 [Lean 4.36.0](https://github.com/leanprover/lean4/tree/v4.36.0) 由 Lean 开发团队按 Apache-2.0 许可发布。[类型校验服务](docs/guide/type-kernel.md) 调用宿主安装的工具链。仓库只提供 Union 的校验模块和版本声明。
 
+[Vue 3.5.26](https://github.com/vuejs/core/tree/v3.5.26)（Yuxi You，MIT）和 [jsonc-parser 3.3.1](https://github.com/microsoft/node-jsonc-parser/tree/v3.3.1)（Microsoft，MIT）通过 pnpm 提供，分别用于[文档树渲染与模板定位](docs/guide/presentation.md)。
+
 ## 扩展的原有署名
 
 | 模块 | 许可文件 |

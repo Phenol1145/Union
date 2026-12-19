@@ -1,0 +1,26 @@
+{
+  "name": "@uni/presentation",
+  "version": "0.1.0",
+  "description": "Typed Vue components and portable document trees for Union",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@uni/unidataset": "workspace:*",
+    "jsonc-parser": "3.3.1",
+    "vue": "^3.5.26"
+  },
+  "devDependencies": {
+    "typescript": "~5.6.3"
+  },
+  "license": "MIT"
+}
