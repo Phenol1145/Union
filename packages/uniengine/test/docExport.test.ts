@@ -161,7 +161,7 @@ test('bad trees, pointers, private paths and internal anchors fail closed before
   const accessor = { ...text, get attrs() { called = true; return { text: 'bad' }; } };
   assert.throws(() => product.bake(accessor, 'html'));
   assert.equal(called, false);
-  assert.throws(() => product.bake(doc, 'pdf'), { code: 'UNSUPPORTED_TARGET' });
+  assert.throws(() => product.bake(doc, 'rtf'), { code: 'UNSUPPORTED_TARGET' });
 });
 
 function localProduct(t: import('node:test').TestContext) {

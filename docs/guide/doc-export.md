@@ -1,6 +1,6 @@
 # 把测量报告交付为离线 HTML 和 SVG
 
-[组件与文档树](presentation.md) · [V3 验收](../superpowers/plans/2026-12-19-typed-views.md#v3) · [合成样例](../../packages/uniengine/test/docExport.fixture.mjs) · [导出测试](../../packages/uniengine/test/docExport.test.ts)
+[组件与文档树](presentation.md) · [PDF 和 Word](paged-export.md) · [V3 验收](../superpowers/plans/2026-12-19-typed-views.md#v3) · [合成样例](../../packages/uniengine/test/docExport.fixture.mjs) · [导出测试](../../packages/uniengine/test/docExport.test.ts)
 
 在仓库根目录运行下面的命令。它会在新的临时目录生成同一份报告的两个独立文件。生成进程会退出，随后移走合成来源。两个文件可分别复制、断网打开，不需要运行 Union。
 

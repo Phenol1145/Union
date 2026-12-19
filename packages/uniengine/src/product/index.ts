@@ -177,7 +177,7 @@ function escapeMermaidText(text: string): string {
   return text.replace(/"/g, "'").replace(/[\r\n]+/g, ' ').trim() || 'node';
 }
 
-function writeFileAtomic(absPath: string, content: string, validate?: (tmpPath: string) => void): void {
+function writeFileAtomic(absPath: string, content: string | Buffer, validate?: (tmpPath: string) => void): void {
   const dir = path.dirname(absPath);
   fs.mkdirSync(dir, { recursive: true });
   const tmpPath = `${absPath}.tmp.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`;
@@ -400,7 +400,7 @@ export class ProductExportService {
   }
 
   /** Publish only the verified document. Its path, hashes and loss receipt stay with the host. */
-  public publishDoc(doc: DocNode, target: Target, outRelPath: string, options: DocExportOptions = {}) {
+  public publishDoc<T extends Target>(doc: DocNode, target: T, outRelPath: string, options: DocExportOptions = {}) {
     const parts = outRelPath.split(/[\\/]/);
     if (parts.some(part => !part || part === '..' || part === '.' || /[:\0]/.test(part)) ||
         path.extname(outRelPath) !== '.' + target || rootsOverlap(this.productRoot, this.workspaceRoot)) {
@@ -425,7 +425,8 @@ export class ProductExportService {
       if (!fs.lstatSync(tmp).isFile()) throw new DocExportError('READBACK_FAILED');
       const bytes = fs.readFileSync(tmp);
       if (!bytes.equals(Buffer.from(artifact.content))) throw new DocExportError('READBACK_FAILED');
-      reopenOffline({ target, content: bytes.toString('utf8') });
+      // The paged reader has already verified this exact buffer before publication.
+      if (target === 'html' || target === 'svg') reopenOffline({ target, content: bytes.toString('utf8') });
     });
     return { ...artifact, outRelPath: norm, absPath };
   }

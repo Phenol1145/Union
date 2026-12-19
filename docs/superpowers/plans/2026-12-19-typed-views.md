@@ -347,25 +347,27 @@ assert.equal(reopenOffline(bake(quizDoc,"html")).answer,"−45.00°")
 
 **前置**　[V3](#v3) [#32](https://github.com/Phenol1145/Union/issues/32)、[V2](#v2) [#31](https://github.com/Phenol1145/Union/issues/31)
 
+**分支验收**　10 项分页导出测试和 6 项 Word 目标测试通过。独立阅读器核对中文、重复表头、长代码、静态投影和可编辑性。见[使用指南](../../guide/paged-export.md)。
+
 同一文档树分别生成分页 PDF 和可编辑 DOCX。建立逐格式能力矩阵和读回检查。
 
 **文件**　新增 `packages/presentation/src/targets/pdf.ts`，新增 `packages/presentation/src/targets/docx.ts`，接入 `packages/uniengine/src/product/docExport.ts`。新增测试 `packages/uniengine/test/pagedExport.test.ts`。
 
-- [ ] 准备样例并加入以下关键断言。
+- [x] 准备样例并加入以下关键断言。
 
 ```ts
 assert.deepEqual(openDocx(bake(report,"docx")).tables[0].dataRows[0].cells.map(c => c.text), ["0","007"])
 ```
 
-- [ ] 执行 `node --test packages/uniengine/test/pagedExport.test.ts`，确认当前路径无法满足上述断言。
-- [ ] 为 bake 增加 pdf 和 docx 分派。按选择的 k2、k1 顺序检查首条数据行，单独核对表头。保留原生文本、表格和内嵌资源。使用独立解析器检查结构，渲染窄页、长行和跨页样例并保存差异记录。
-- [ ] 重建改动的包后重跑同一命令，核对以下结果。
+- [x] 执行 `node --test packages/uniengine/test/pagedExport.test.ts`，确认当前路径无法满足上述断言。
+- [x] 为 bake 增加 pdf 和 docx 分派。按选择的 k2、k1 顺序检查首条数据行，单独核对表头。保留原生文本、表格和内嵌资源。使用独立解析器检查结构，渲染窄页、长行和跨页样例并保存差异记录。
+- [x] 重建改动的包后重跑同一命令，核对以下结果。
 
   - PDF 重开核对分页、可读中文、重复表头、无裁切和有向角度符号。打印问答同时显示问题和答案。
   - DOCX 中段落与表格可编辑、图片随包保存，独立读取器能解析文本、单位与行列顺序。
   - 三维转静态、交互丢失和版式变化分别列明。没有可接受替代时中止，未宣称可无损反推图对象。
 
-- [ ] 运行相关基线回归并独立提交，提交信息引用 #33。在议题记录证据、失败边界与回退办法。
+- [x] 运行相关基线回归并独立提交，提交信息引用 #33。在议题记录证据、失败边界与回退办法。
 
 ## I · 联调插件、统一类型编辑器并演练双向迁移　[#23](https://github.com/Phenol1145/Union/issues/23)
 

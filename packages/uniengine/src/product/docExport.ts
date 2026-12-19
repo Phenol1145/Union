@@ -5,9 +5,21 @@ import { components, type DocNode } from '@uni/presentation';
 import { readMedium } from '@uni/unidataset/medium';
 import { DomUtils, parseDocument } from 'htmlparser2';
 import { renderHtml, renderSvg } from './docMarkup.js';
+import { DocExportError, type DocLoss, type LossCode } from './docErrors.js';
+import { renderPaged, type PagedTarget, type Paper } from './paged.js';
+export * from './docErrors.js';
+export { openDocx, openPdf, type PagedTarget, type Paper } from './paged.js';
 
-export type Target = 'html' | 'svg';
-export type LossCode = 'quiz.expand' | 'code.layout' | 'table.structure' | 'figure.3d';
+type TextTarget = 'html' | 'svg';
+export type Target = TextTarget | PagedTarget;
+
+/** Host-facing preflight information. Keeping the original graph is required for logical edits. */
+export const docCapabilities = Object.freeze({
+  html: Object.freeze({ quiz: 'expand', table: 'native', figure: 'static', layout: 'flow' }),
+  svg: Object.freeze({ quiz: 'both', table: 'drawing', figure: 'static', layout: 'fixed' }),
+  pdf: Object.freeze({ quiz: 'both', table: 'printed', figure: 'static', layout: 'paged' }),
+  docx: Object.freeze({ quiz: 'both', table: 'editable', figure: 'static', layout: 'reflow' }),
+} as const);
 
 export interface DocImage {
   revision: string;
@@ -19,6 +31,7 @@ export interface DocImage {
 }
 
 export interface DocExportOptions {
+  paper?: Paper;
   resources?: Readonly<Record<string, DocImage>>;
   confirmLosses?: readonly LossCode[];
   requiredInteractions?: readonly string[];
@@ -26,33 +39,14 @@ export interface DocExportOptions {
   authorize?: () => boolean;
 }
 
-export interface DocLoss {
-  key: string;
-  code: LossCode;
-  reason: string;
-  replacement: string;
-  confirmed: boolean;
-}
-
-export interface Artifact {
-  target: Target;
-  content: string;
+export type Artifact<T extends Target = Target> = {
+  target: T;
+  content: T extends PagedTarget ? Buffer : string;
   contentHash: string;
   renderer: 'union-doc/1';
   resources: { key: string; revision: string; digest: string }[];
   losses: DocLoss[];
-}
-
-export class DocExportError extends Error {
-  readonly code: string;
-  readonly losses?: DocLoss[];
-  constructor(code: string, losses?: DocLoss[]) {
-    super(code);
-    if (losses) this.losses = losses;
-    this.name = 'DocExportError';
-    this.code = code;
-  }
-}
+};
 
 function fail(code: string): never {
   throw new DocExportError(code);
@@ -133,6 +127,8 @@ function prepare(root: DocNode, target: Target, options: DocExportOptions) {
   const resources: Artifact['resources'] = [];
   const losses: Artifact['losses'] = [];
   const values: [string, string][] = [];
+  const paged = target === 'pdf' || target === 'docx';
+  if (paged && options.paper !== undefined && options.paper !== 'a5' && options.paper !== 'a4') fail('INVALID_PAPER');
   let quizzes = 0;
   function lose(node: DocNode, code: LossCode, reason: string, replacement: string) {
     losses.push({ key: node.key, code, reason, replacement, confirmed: options.confirmLosses?.includes(code) === true });
@@ -155,6 +151,8 @@ function prepare(root: DocNode, target: Target, options: DocExportOptions) {
     const slots = Object.entries(contract.slots);
     check(n.children.length === slots.length);
 
+    if (paged && n === root) lose(n, 'page.layout', '页面尺寸固定，版式重新排列',
+      target === 'pdf' ? '按纸张宽度分页打印' : '允许阅读器按字体和纸张重新排版');
     switch (n.kind) {
       case 'text':
         exact(n.attrs, 'text');
@@ -193,6 +191,13 @@ function prepare(root: DocNode, target: Target, options: DocExportOptions) {
           const ids = axis.map(entry => entry.id);
           check(ids.every(id => typeof id === 'string' && id.trim()) && new Set(ids).size === ids.length);
         }
+        // One 9pt CJK glyph plus two 3pt cell margins must fit in a column.
+        if (paged) {
+          const widthPt = target === 'docx' ? (options.paper === 'a5' ? 334 : 470)
+            : (options.paper === 'a5' ? 126 : 174) * 72 / 25.4;
+          if (widthPt / columns.length < 15) fail('PAGED_LAYOUT_FAILED');
+        }
+        if (target === 'pdf') lose(n, 'table.structure', '纸面表格不能原位编辑', '重复表头并按原顺序分页');
         if (target === 'svg') lose(n, 'table.structure', '静态图没有原生表格结构', '按原顺序绘制表头和单元格');
         break;
       }
@@ -201,7 +206,9 @@ function prepare(root: DocNode, target: Target, options: DocExportOptions) {
         visible(n.attrs.language);
         check(n.attrs.language.trim() && (n.attrs.firstLine === undefined ||
           (Number.isSafeInteger(n.attrs.firstLine) && n.attrs.firstLine > 0)));
+        if (target === 'pdf') collect('label', n.attrs.language + (n.attrs.firstLine ? ' · ' + n.attrs.firstLine : ''));
         collect('code', n.attrs.source);
+        if (paged) lose(n, 'code.layout', '分页会改变长行排版和换行编码', '等宽文字按可用宽度折行');
         if (target === 'svg') lose(n, 'code.layout', '矢量图不能保留源码换行编码', '逐行等宽排版');
         break;
       case 'figure': {
@@ -223,6 +230,7 @@ function prepare(root: DocNode, target: Target, options: DocExportOptions) {
       case 'quiz':
         exact(n.attrs);
         quizzes++;
+        if (paged) lose(n, 'quiz.expand', '打印时不能展开答案', '依次显示问题和答案');
         if (target === 'svg') lose(n, 'quiz.expand', '静态图不支持展开', '并列显示问题和答案');
         break;
       default: exact(n.attrs);
@@ -233,20 +241,21 @@ function prepare(root: DocNode, target: Target, options: DocExportOptions) {
       exact(slot.attrs);
       list(slot.children);
       check(slot.kind === name && slot.key === n.key + '/' + name && slot.children.length);
+      if (target === 'pdf' && n.kind === 'quiz') collect('label', name === 'question' ? '问题' : '答案');
       for (const child of slot.children) visit(child, kinds);
       if (name === 'fallback') check(slot.children.some(child => child.kind !== 'text' || child.attrs.text.trim()));
     });
   }
   visit(root);
   for (const requirement of options.requiredInteractions ?? []) {
-    if (requirement !== 'quiz.expand' || target !== 'html' || !quizzes) fail('UNSUPPORTED_INTERACTION');
+    if (requirement !== 'quiz.expand' || docCapabilities[target].quiz !== 'expand' || !quizzes) fail('UNSUPPORTED_INTERACTION');
   }
   if (losses.some(loss => !loss.confirmed)) throw new DocExportError('LOSS_NOT_CONFIRMED', losses);
   return { images, resources, losses, values, quizzes };
 }
 
 /** Parse delivered bytes independently of Vue, the input doc and all host lookups. */
-export function reopenOffline({ content, target }: Pick<Artifact, 'content' | 'target'>) {
+export function reopenOffline({ content, target }: Pick<Artifact<TextTarget>, 'content' | 'target'>) {
   const xml = target === 'svg';
   const document = parseDocument(content, { xmlMode: xml });
   const elements = DomUtils.findAll(() => true, document.children);
@@ -271,14 +280,19 @@ export function reopenOffline({ content, target }: Pick<Artifact, 'content' | 't
   return { answer: answers[0], answers, values };
 }
 
+export function bake<T extends Target>(doc: DocNode, target: T, options?: DocExportOptions): Artifact<T>;
 export function bake(doc: DocNode, target: Target, options: DocExportOptions = {}): Artifact {
-  if (target !== 'html' && target !== 'svg') fail('UNSUPPORTED_TARGET');
+  if (target !== 'html' && target !== 'svg' && target !== 'pdf' && target !== 'docx') fail('UNSUPPORTED_TARGET');
   if (options.authorize !== undefined && (typeof options.authorize !== 'function' || options.authorize() !== true)) {
     fail('EXPORT_DENIED');
   }
   if (options.confirmLosses !== undefined && !Array.isArray(options.confirmLosses)) fail('LOSS_NOT_CONFIRMED');
   if (options.requiredInteractions !== undefined && !Array.isArray(options.requiredInteractions)) fail('UNSUPPORTED_INTERACTION');
   const { images, resources, losses, values, quizzes } = prepare(doc, target, options);
+  if (target === 'pdf' || target === 'docx') {
+    const content = renderPaged(doc, target, images, values, options.paper);
+    return { target, content, contentHash: hash(content), renderer: 'union-doc/1', resources, losses };
+  }
   const content = target === 'html' ? renderHtml(doc, images) : renderSvg(doc, images);
   const reopened = reopenOffline({ target, content });
   if (!isDeepStrictEqual(reopened.values, values) || reopened.answers.length !== quizzes) fail('READBACK_FAILED');

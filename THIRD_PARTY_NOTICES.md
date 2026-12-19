@@ -18,6 +18,8 @@
 
 [htmlparser2 10.1.0](https://github.com/fb55/htmlparser2/tree/v10.1.0)（Chris Winberry，MIT）通过 pnpm 提供，用于[独立读回 HTML 和 SVG](docs/guide/doc-export.md)。
 
+[分页导出](docs/guide/paged-export.md)使用宿主安装的 [Playwright for Python](https://github.com/microsoft/playwright-python)（Apache-2.0）和 Chromium 生成 PDF，通过 [pypdfium2](https://github.com/pypdfium2-team/pypdfium2)（BSD-3-Clause 或 Apache-2.0，PDFium 及其依赖保留各自许可）和 [python-docx](https://github.com/python-openxml/python-docx)（MIT）读回制品。版本见[可选依赖清单](packages/uniengine/bin/requirements-paged.txt)。独立验收另调用 Poppler 与 LibreOffice。仓库不分发这些程序、源代码副本或系统字体。
+
 ## 扩展的原有署名
 
 | 模块 | 许可文件 |

@@ -8,3 +8,5 @@ export { compileBlock, inspectBlock, BlockError } from './blocks.js';
 export type { Block, BlockInput, BlockInspection } from './blocks.js';
 export { BlockRegistry } from './blockRegistry.js';
 export type { BlockPin, BlockRegistration, BlockSelection, BlockTarget } from './blockRegistry.js';
+export { pdfLayout } from './targets/pdf.js';
+export { docxParts } from './targets/docx.js';
