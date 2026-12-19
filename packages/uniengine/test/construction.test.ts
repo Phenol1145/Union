@@ -62,10 +62,12 @@ function fixture(t: TestContext, path = ':memory:') {
 }
 
 test('goal and graph shortlist respect role, exact schema and workspace, and retain field diagnostics', async t => {
-  const { service, add, grants } = fixture(t);
+  const logs = ['log', 'warn', 'error', 'info', 'debug'].map(key => t.mock.method(console, key, () => {}));
+  const { service, add, grants, db } = fixture(t);
   const other = pin('8', '2');
   add(pin('M4'), other);
   add(pin('unauthorized-name'));
+  add(pin('unauthorized-sentinel'), graph.crystal, 'UNAUTHORIZED_SENTINEL');
   add(pin('other-role'));
   add(pin('bad-angle'), graph.crystal, '007');
   grants.push(grant(pin('M4'), other), { ...grant(pin('other-role')), roleId: 'ignored' },
@@ -84,9 +86,14 @@ test('goal and graph shortlist respect role, exact schema and workspace, and ret
     ['TYPE_MISMATCH', ['sample', 'measurement', 'hundredths']],
   ]);
   assert.doesNotMatch(JSON.stringify(results), /unauthorized-name|other-role|wrong-schema/);
-  for (const name of ['unauthorized-name', 'other-role', 'M4']) {
-    await assert.rejects(service.check(pin(name)), { code: 'ACCESS_DENIED' });
+  for (const name of ['unauthorized-name', 'unauthorized-sentinel', 'other-role', 'M4']) {
+    await assert.rejects(service.check(pin(name)), err => !String((err as Error).message).includes('SENTINEL') &&
+      (err as { code?: string }).code === 'ACCESS_DENIED');
   }
+  // The ungranted value never reaches Lean, diagnostics, stored checks or the console.
+  assert.doesNotMatch(JSON.stringify(results), /SENTINEL/);
+  assert.doesNotMatch(JSON.stringify(db.sqlQuery('SELECT * FROM typed_checks')), /SENTINEL/);
+  assert.ok(logs.every(log => log.mock.callCount() === 0));
 });
 
 test('candidate identity survives equal labels, historical pins and equal values', async t => {

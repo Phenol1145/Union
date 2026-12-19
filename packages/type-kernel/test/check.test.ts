@@ -96,7 +96,11 @@ test('a hole or missing field returns a typed goal, text and explicit null are n
   rejected(await check(duplicate), 'invalid', 'TYPE_MISMATCH', 'hundredths');
 });
 
-test('the request is closed data. No imports, axioms, executable text, or legacy sorry role become proofs', async () => {
+test('the request is closed data. No imports, axioms, executable text, or legacy sorry role become proofs', async t => {
+  const logs = ['log', 'warn', 'error', 'info', 'debug'].map(key => t.mock.method(console, key, () => {}));
+  const write = process.stderr.write.bind(process.stderr);
+  const stderr: string[] = [];
+  t.mock.method(process.stderr, 'write', (chunk, ...rest) => { stderr.push(String(chunk)); return write(chunk, ...rest); });
   for (const extra of [{ imports: ['IO'] }, { axioms: ['sorryAx'] }, { proof: 'by sorry' },
     { tactics: ['admit'] }, { kernel: { ...kernel, imports: ['Mathlib'] } },
     { kernel: { ...kernel, axioms: ['unchecked'] } }, { kernel: { ...kernel, toolchain: 'latest' } }]) {
@@ -106,13 +110,19 @@ test('the request is closed data. No imports, axioms, executable text, or legacy
   const raw = '  sorryAx\nimport IO\r\n#eval IO.println "sentinel"\n';
   const fields = request.snapshot.content.fields;
   fields[0].input.value = raw;
-  assert.equal((await check(request)).status, 'valid');
+  const accepted = await check(request);
+  assert.equal(accepted.status, 'valid');
+  // Lean stderr is never relayed: any stderr chunk turns the reply into KERNEL_UNAVAILABLE.
+  assert.ok(!JSON.stringify(accepted).includes('sentinel'));
   fields[0].roleId = 'sorry';
   const original = structuredClone(request);
   const rejectedLegacy = await check(request);
   assert.equal(rejectedLegacy.status, 'invalid');
   assert.deepEqual(request, original);
   assert.ok(!JSON.stringify(rejectedLegacy).includes('sentinel'));
+  assert.ok(!JSON.stringify(rejectedLegacy.diagnostics).includes('sentinel'));
+  assert.ok(logs.every(log => log.mock.callCount() === 0));
+  assert.ok(stderr.every(chunk => !chunk.includes('sentinel')));
 });
 
 test('Lean checks transitive axioms even when a syntactically complete proof is supplied', () => {

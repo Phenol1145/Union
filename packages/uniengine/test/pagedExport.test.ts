@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import * as product from '../dist/product/index.js';
@@ -92,6 +92,24 @@ for (const target of targets) {
     assert.deepEqual(readdirSync(host.productRoot), [name]);
   });
 }
+
+test('PDF and DOCX reopen from the product folder alone after the source workspace is moved away', t => {
+  const host = service(t);
+  mkdirSync(host.workspaceRoot, { recursive: true });
+  for (const target of targets) host.publishDoc(sampleReport(), target, 'reports/lab.' + target, approved);
+  renameSync(host.workspaceRoot, host.workspaceRoot + '-offline');
+  const reports = join(host.productRoot, 'reports');
+  assert.deepEqual(readdirSync(reports).sort(), ['lab.docx', 'lab.pdf']);
+  const pdf = readFileSync(join(reports, 'lab.pdf'));
+  const pages = product.openPdf({ target: 'pdf', content: pdf }).pages.map(page => page.text.replace(/\s/g, ''));
+  assert.match(pages.join(''), /−45\.00°/);
+  const docx = product.openDocx({ target: 'docx', content: readFileSync(join(reports, 'lab.docx')) });
+  assert.deepEqual(docx.tables[0].dataRows[0].cells.map(c => c.text), ['0', '007']);
+  assert.ok(docx.paragraphs.includes('−45.00°'));
+  for (const bytes of [pdf, readFileSync(join(reports, 'lab.docx'))]) {
+    assert.ok(!bytes.includes(host.workspaceRoot));
+  }
+});
 
 test('a damaged temporary DOCX never replaces the previous file', t => {
   const host = service(t);

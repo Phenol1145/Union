@@ -199,6 +199,10 @@ test('HTTP 200 业务失败、错配回执和缺失的读回记录都不能报�
   fault = ''
   assert.equal((await deliverTwice(op)).newRecords, 0)
   assert.deepEqual(server.counts(), { issues: 1, receipts: 1 })
+  // Neither the thrown private message nor the neighbouring node text may reach the audit trail.
+  const audit = server.gateway.getAuditLog()
+  assert.ok(audit.length > 0)
+  assert.doesNotMatch(JSON.stringify(audit), /SENTINEL/)
 })
 
 test('伪造完成消息、过期任务和丢失回复后都要核对真实回执', async t => {

@@ -488,3 +488,27 @@ test('legacy reads cannot initialize a missing .umt over a committed editor revi
   assert.equal(editor.save(payload).status, 'saved');
   assert.equal(editor.get().revisions.sample, result.revision);
 });
+
+test('a component-only save mints a new typed revision whose definition fields are identical', t => {
+  const { editor, pointer, root } = open(t);
+  // Start from the editor's canonical spelling ('1', not the legacy 'one') so only the component differs.
+  const canonical = { ...sample, slots: [{ ...sample.slots[0], multiplicity: '1' }] };
+  const first = editor.save(save(editor.get(), canonical));
+  assert.equal(first.status, 'saved');
+  const opened = first.config.types.find(type => type.id === 'sample');
+  const pin = revision => ({ workspace: root, id: 'unidit.type:sample', revision });
+  const before = pointer.typed.read(pin(first.revision));
+  assert.ok(before?.kind === 'record' && before.fields.length > 0);
+  const component = { id: 'builtin.quiz', version: '1' };
+  const second = editor.save({ ...save(first, { ...opened, component }), requestId: 'component-only' });
+  assert.equal(second.status, 'saved');
+  assert.deepEqual(second.config.types.find(type => type.id === 'sample').component, component);
+  // Revision policy is unchanged: every committed save gets a fresh pin, even when only the view moves.
+  assert.notEqual(second.revision, first.revision);
+  assert.equal(pointer.typed.head(pin(first.revision)).revision, second.revision);
+  const after = pointer.typed.read(pin(second.revision));
+  assert.deepEqual(after.fields, before.fields);
+  assert.deepEqual(after.schema, before.schema);
+  assert.equal(JSON.stringify(after).includes('builtin.quiz'), false);
+  assert.deepEqual(pointer.typed.read(pin(first.revision)), before);
+});

@@ -69,7 +69,22 @@ async function discover(service, hole, expected, restricted, selection) {
   return { hits, accepted, goals, diagnostics, choice }
 }
 
-function publish(publisher, owner, input, authorize) {
+// Everything a view could plausibly disturb: the view input type, the owner record, its dependencies
+// and the record schemas they point at (e.g. Torsion), each with head, content and field index.
+function typeSnapshot(store, owner, input) {
+  const pins = [input.schema, owner, ...input.dependencies]
+  for (const dep of input.dependencies) {
+    const schema = store.read(dep)?.schema
+    if (schema) pins.push(schema)
+  }
+  return pins.map(pin => ({
+    pin, head: store.head(pin) ?? null, read: store.read(pin) ?? null, fields: store.fieldsOf(pin),
+  }))
+}
+
+function publish(publisher, store, owner, input, authorize) {
+  const before = typeSnapshot(store, owner, input)
+  assert.ok(before.some(row => row.read?.kind === 'record'), 'snapshot must include a stored typed record')
   const files = {}
   const view = template(owner, input.schema, input.dependencies[1])
   const preview = applyTheme(renderDoc(view, input), themes[0])
@@ -83,6 +98,8 @@ function publish(publisher, owner, input, authorize) {
   const slides = applyTheme(preview.doc, themes[1])
   assert.notDeepEqual(preview.theme, slides.theme)
   assert.deepEqual(slides.doc, renderDoc(view, input))
+  // Choosing a theme or an output target is a view decision; it must not touch the type definition.
+  assert.deepEqual(typeSnapshot(store, owner, input), before)
   return files
 }
 
@@ -154,7 +171,7 @@ async function demonstrate(db, publisher) {
     assert.deepEqual(input.dependencies, [selected, crystal])
     assert.deepEqual(input.content.fields[0].input, measurement.content)
     const authorize = () => service.impacts(selected).some(use => equal(owner, use.owner))
-    Object.assign(files, publish(publisher, owner, input, authorize))
+    Object.assign(files, publish(publisher, store, owner, input, authorize))
   }
 
   // Give the old measurement a new name and free the original alias for a different identity.
