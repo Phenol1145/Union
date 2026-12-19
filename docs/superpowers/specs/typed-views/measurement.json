@@ -1,0 +1,38 @@
+{
+  "fixture": "typed-views/measurement@1",
+  "purpose": "Synthetic test inputs and expected outcomes. Not a persisted Medium wire format.",
+  "selection": {
+    "workspace": "sample",
+    "crystal": { "id": "7", "revision": "2" },
+    "atoms": ["A", "B", "C", "D"],
+    "unit": "0.01 degree",
+    "rangeInclusive": [-18000, 18000]
+  },
+  "candidates": [
+    { "id": "M1", "revision": "1", "crystal": "7", "crystalRevision": "2", "hundredths": -4500 },
+    { "id": "M2", "revision": "1", "crystal": "7", "crystalRevision": "1", "hundredths": -4500 },
+    { "id": "M3", "revision": "1", "crystal": "7", "crystalRevision": "2", "hundredths": 18100 },
+    { "id": "M4", "revision": "1", "crystal": "8", "crystalRevision": "2", "hundredths": -4500 }
+  ],
+  "expected": {
+    "visibleForCrystal": ["M1", "M2", "M3"],
+    "accepted": ["M1"],
+    "diagnostics": { "M2": "TYPE_MISMATCH", "M3": "OUT_OF_RANGE" },
+    "display": "−45.00°",
+    "missing": "INCOMPLETE"
+  },
+  "pair": [
+    { "occurrenceId": "a", "roleId": "reference", "order": 0, "target": "M1@1" },
+    { "occurrenceId": "b", "roleId": "current", "order": 1, "target": "M1@1" }
+  ],
+  "table": {
+    "columns": [["k1", "编号"], ["k2", "编号"], ["k3", "内部"]],
+    "row": ["007", 0, "HIDDEN_CELL_SENTINEL"],
+    "selectedColumns": ["k2", "k1"],
+    "expectedCells": [0, "007"]
+  },
+  "code": {
+    "language": "text",
+    "source": "  A\r\n\r\nB\r\n"
+  }
+}

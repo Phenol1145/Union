@@ -4,6 +4,8 @@ Union 将思维导图、文献批注、间隔复习和计算笔记本接入同�
 
 [扩展包清单](vscode-union/package.json) · [架构说明](DESCRIPTION.md) · [源码导航](CODEBASE_NAVIGATOR.md) · [来源与许可](THIRD_PARTY_NOTICES.md)
 
+**架构提案**　[GraphDB、Lean 与 Vue 如何协作](docs/superpowers/specs/2026-12-19-typed-views.md) · [实施与验收计划](docs/superpowers/plans/2026-12-19-typed-views.md) · [议题树 #19](https://github.com/Phenol1145/Union/issues/19)
+
 ## 从源码构建
 
 建议使用 Node.js 24 和 pnpm 11。在仓库根目录安装依赖，按依赖顺序构建工作区包，再启动 Web 开发服务器。
