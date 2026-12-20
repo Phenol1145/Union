@@ -2,7 +2,7 @@
 
 [总任务 #19](https://github.com/Phenol1145/Union/issues/19) · [实施顺序与验收](../plans/2026-12-19-typed-views.md) · [三种 Form 的约定](2026-12-16-three-forms.md) · [既有工作流路线图 #1](https://github.com/Phenol1145/Union/issues/1)
 
-**状态**　设计提案，适用于公开迁移基线 [8bed2b7](https://github.com/Phenol1145/Union/commit/8bed2b7075bb1f5d62f0ae906dda3a688d0fc385)。下文的新接口、格式和验收项是待实现的目标。切换默认编辑入口与发布由单独的验收决定。
+**状态**　本文保留基于公开迁移基线 [8bed2b7](https://github.com/Phenol1145/Union/commit/8bed2b7075bb1f5d62f0ae906dda3a688d0fc385) 的设计目标。2026-12-19 专题分支通过 [#19 整体验收](../../guide/typed-acceptance.md)。已实现范围和复验结果以验收记录为准。默认入口与发布仍单独验收。
 
 用户做完一次测量后，可以在报告、导图和问答卡中复用这条记录。再次选中它时，系统显示当前修订、可使用的字段、匹配的组件与引用位置。用户能选几条记录提取新的类型或构造方法，并查看建议规则会排除哪些样例。编写 Lean 或 Vue 源码是可选的开发者路径。
 

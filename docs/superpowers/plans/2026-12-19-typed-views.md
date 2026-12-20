@@ -10,6 +10,8 @@
 
 **规范**　[架构方案](../specs/2026-12-19-typed-views.md) · [架构议题树](https://github.com/Phenol1145/Union/issues/19) · [三种 Form](../specs/2026-12-16-three-forms.md) · [原工作流任务](2026-12-16-union-workflow.md)
 
+**整体验收**　2026-12-19 已按 [#19 验收记录](../../guide/typed-acceptance.md)复验 15 个任务。各任务下的首次验收保留当时的范围，最新计数、补充用例和历史失败以总表为准。旧工作流的生产接入和发布单独跟踪。
+
 ## 共同约束
 
 - 首批只使用合成输入和临时工作区。测试目录与日常编辑器、个人库、凭据隔离。版本与许可随依赖登记，仓库不放外部项目副本。
@@ -231,7 +233,7 @@ assert.equal((await registerChecked(staleReply)).code,"STALE_INPUT")
 
 **前置**　[T2](#t2) [#28](https://github.com/Phenol1145/Union/issues/28)
 
-**分支验收**　22 项定向测试通过。用授权样例对齐角色、区分缺项与空值，重放正反例后登记定义和构造方法，第三条观测复用成功。见[使用指南](../../guide/typed-abstraction.md)。
+**分支验收**　首次 22 项，整体验收增测还原后重新授权、重放证据与复用构造方法，23 项通过。用授权样例对齐角色、区分缺项与空值，重放正反例后登记定义和构造方法，第三条观测复用成功。见[使用指南](../../guide/typed-abstraction.md)。
 
 允许从一条或多条具体记录开始，将共同角色与可变参数提取为可编辑建议。让已有实例成为定义类型的参考。
 
@@ -319,7 +321,7 @@ assert.equal(compileBlock(sourceWithBlankLine).source,sourceWithBlankLine.source
 
 **前置**　[V1](#v1) [#30](https://github.com/Phenol1145/Union/issues/30)
 
-**分支验收**　21 项导出测试通过。移走源目录并退出宿主后，Chromium 在禁网、禁脚本的环境下独立重开 HTML 和 SVG。见[使用指南](../../guide/doc-export.md)。
+**分支验收**　首次 21 项，补测 SVG 暂存件损坏与撤权后共 22 项通过。移走源目录并退出宿主后，Chromium 在禁网、禁脚本的环境下独立重开 HTML 和 SVG。见[使用指南](../../guide/doc-export.md)。
 
 实现首批 Unic 后端。用真实表格、代码、问答和角度图交付独立文件，明确每种格式保留的语义、外观和交互。
 
@@ -347,7 +349,7 @@ assert.equal(reopenOffline(bake(quizDoc,"html")).answer,"−45.00°")
 
 **前置**　[V3](#v3) [#32](https://github.com/Phenol1145/Union/issues/32)、[V2](#v2) [#31](https://github.com/Phenol1145/Union/issues/31)
 
-**分支验收**　10 项分页导出测试和 6 项 Word 目标测试通过。独立阅读器核对中文、重复表头、长代码、静态投影和可编辑性。见[使用指南](../../guide/paged-export.md)。
+**分支验收**　首次 10 项分页导出和 6 项 Word 目标测试通过。补充断源重开和 PDF 暂存件损坏后共 18 项通过。独立阅读器核对中文、重复表头、长代码、静态投影和可编辑性。见[使用指南](../../guide/paged-export.md)。
 
 同一文档树分别生成分页 PDF 和可编辑 DOCX。建立逐格式能力矩阵和读回检查。
 
@@ -435,7 +437,7 @@ assert.deepEqual((await runPilot()).accepted,["M1"])
 
 **前置**　[I0](#i0) [#34](https://github.com/Phenol1145/Union/issues/34)、[T3](#t3) [#29](https://github.com/Phenol1145/Union/issues/29)、[V2](#v2) [#31](https://github.com/Phenol1145/Union/issues/31)
 
-**分支验收**　两条命令共用同一目录与按类型隔离的草稿。隔离的 VS Code 实测通过，覆盖授权样例预览、切换焦点、文件修复重试、并发冲突、强退恢复和成功后清理。见[使用指南](../../guide/shared-type-editor.md)。
+**分支验收**　两条命令共用同一目录与按类型隔离的草稿。隔离的 VS Code 脚本覆盖字段诊断、实例检索、模板提取、文件修复重试、停写、强退恢复和成功后清理。焦点、快捷键和并发冲突另有交互与引擎测试。见[使用指南](../../guide/shared-type-editor.md)。
 
 让两个命令打开同一份类型目录、窗口与草稿。按当前目标推荐类型、实例和可兼容组件，不向用户强制划分基本类型和结构类型。
 
@@ -476,7 +478,7 @@ assert.equal((await deliverTwice(sameOperation)).newRecords,1)
 ```
 
 - [x] 执行 `node --test scripts/workflow/typed-roundtrip.test.mjs`，确认当前路径无法满足上述断言。
-- [x] 实现 `deliverTwice(op: ConfirmedWrite): Promise<WriteReport>` 的集成夹具，使用目标修订、操作 ID 与载荷摘要复验服务回执。再接 #11 真实接口，记录重启后的读回结果。
+- [x] 在合成 #11 接口上按目标修订、操作 ID 与载荷摘要复验重复投递和回执，记录重启后重新检索的结果。真实网关与工作台接入仍由 #11、#14、#15 跟踪。
 - [x] 重建改动的包后重跑同一命令，核对以下结果。
 
   - 检索选区 → Medium → 独立制品与外来制品 → 新选择 → 目标集合分别可复验。未知来源不会被猜成原对象。
@@ -491,7 +493,7 @@ assert.equal((await deliverTwice(sameOperation)).newRecords,1)
 
 **前置**　[I2](#i2) [#36](https://github.com/Phenol1145/Union/issues/36)、[I3](#i3) [#37](https://github.com/Phenol1145/Union/issues/37)、[V4](#v4) [#33](https://github.com/Phenol1145/Union/issues/33)
 
-**分支验收**　在 I0 还原的副本上启用新写入后回退，文件与原件逐字节相同，旧入口可读，新增内容另有保全副本。9 项回退测试通过，覆盖校验离线、循环引用、插件失败、写入中断、权限收回和合成 #11 目标的版本回退。双向流程因真实网关缺少 #11 方法保持关闭。见[能力矩阵与回退说明](../../guide/typed-views.md)。
+**分支验收**　在 I0 还原的副本上启用新写入后回退，文件与原件逐字节相同，旧入口可读，新增内容另有保全副本。首次 9 项回退测试通过，整体验收合并深入演练、故障与开关测试后共 32 项，覆盖校验离线、循环引用、插件失败、写入中断、权限收回和合成 #11 目标的版本回退。双向流程因真实网关缺少 #11 方法保持关闭。见[能力矩阵与回退说明](../../guide/typed-views.md)。
 汇总图、校验器、组件和制品在旧入口与新入口上的验收。给 #18 提供明确的切换条件和可恢复证据。
 
 **文件**　新增 `docs/guide/typed-views.md`，新增 `scripts/workflow/typed-rollback.mjs`，接入 `packages/uniengine/src/unidit/index.ts`。新增测试 `scripts/workflow/typed-rollback.test.mjs`。

@@ -1,4 +1,10 @@
 import { defineConfig } from 'vitepress'
+import { statSync } from 'node:fs'
+import { posix } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
+const source = 'https://github.com/Phenol1145/Union/blob/architecture/typed-views/'
 
 export default defineConfig({
     title: "OneLook",
@@ -6,6 +12,28 @@ export default defineConfig({
     lang: 'zh-CN',
     base: '/',
     head: [['link', { rel: 'icon', href: '/favicon.svg' }]],
+
+    markdown: {
+        config(md) {
+            // Source files are readable from GitHub but aren't pages in the built site.
+            const renderLink = md.renderer.rules.link_open!
+            md.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
+                const link = tokens[index]
+                const href = link.attrGet('href')
+                if (href?.startsWith('../') && env.relativePath) {
+                    const path = href.split(/[?#]/, 1)[0]
+                    const target = posix.join('docs', posix.dirname(env.relativePath), decodeURIComponent(path))
+                    if (!target.startsWith('docs/')) {
+                        if (target.startsWith('../') || !statSync(repoRoot + target, { throwIfNoEntry: false })?.isFile()) {
+                            throw new Error(`Missing repository file in ${env.relativePath}: ${href}`)
+                        }
+                        link.attrSet('href', source + target.split('/').map(encodeURIComponent).join('/') + href.slice(path.length))
+                    }
+                }
+                return renderLink(tokens, index, options, env, renderer)
+            }
+        }
+    },
 
     themeConfig: {
         logo: '/logo.svg',
@@ -33,7 +61,8 @@ export default defineConfig({
                 items: [
                     { text: '快捷键大全', link: '/guide/shortcuts' },
                     { text: '常见问题', link: '/guide/faq' },
-                    { text: '更新日志', link: '/guide/changelog' }
+                    { text: '更新日志', link: '/guide/changelog' },
+                    { text: '类型与视图验收', link: '/guide/typed-acceptance' }
                 ]
             },
             {
