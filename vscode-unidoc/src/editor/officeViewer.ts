@@ -309,7 +309,7 @@ export class OfficeViewerProvider implements vscode.CustomEditorProvider {
                     }
                     bytes = Buffer.from(result.dataBase64, 'base64')
                 } else if (strategy.kind === 'native-xlsx-convert') {
-                    const normalized = normalizeEditedSheets(payload.sheets)
+                    const normalized = normalizeEditedSheets(payload)
                     if (!normalized) throw new Error('编辑数据缺失（sheets）')
                     const xlsxPayload = buildSpreadsheetPayload(fileName, normalized.sheets)
                     if (!xlsxPayload || xlsxPayload.encoding !== 'binary') throw new Error('编辑数据序列化失败')
@@ -319,7 +319,7 @@ export class OfficeViewerProvider implements vscode.CustomEditorProvider {
                     }
                     bytes = Buffer.from(result.dataBase64, 'base64')
                 } else if (strategy.kind === 'native-xlsx') {
-                    const normalized = normalizeEditedSheets(payload.sheets)
+                    const normalized = normalizeEditedSheets(payload)
                     if (!normalized) throw new Error('编辑数据缺失（sheets）')
                     const payloadBytes = buildSpreadsheetPayload(fileName, normalized.sheets)
                     if (!payloadBytes || payloadBytes.encoding !== 'binary') throw new Error('编辑数据序列化失败')
@@ -341,7 +341,7 @@ export class OfficeViewerProvider implements vscode.CustomEditorProvider {
                     }
                     bytes = Buffer.from(result.dataBase64, 'base64')
                 } else {
-                    const normalized = normalizeEditedSheets(payload.sheets)
+                    const normalized = normalizeEditedSheets(payload)
                     if (!normalized) throw new Error('编辑数据缺失（sheets）')
                     const csvPayload = buildSpreadsheetPayload(fileName, normalized.sheets)
                     if (!csvPayload) throw new Error('编辑数据序列化失败')

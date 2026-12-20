@@ -17,7 +17,7 @@
   "activationEvents": [
     "onStartupFinished"
   ],
-  "main": "./out/unikeys/src/extension.js",
+  "main": "./out/vscode-unikeys/src/extension.js",
   "contributes": {
     "commands": [
       {
@@ -828,7 +828,7 @@
   "scripts": {
     "compile": "tsc -p .",
     "watch": "tsc -p . --watch",
-    "test": "node --test \"out/unikeys/tests/**/*.test.js\"",
+    "test": "node --test \"out/vscode-unikeys/tests/**/*.test.js\"",
     "package": "vsce package --no-dependencies"
   },
   "devDependencies": {

@@ -149,6 +149,7 @@ export interface ChemAnalysis {
     spaceGroup?: string
     volume?: number
     density?: number
+    densityGcm3?: number | null
     atomCount?: number
     cellMatrix?: [Vec3, Vec3, Vec3]
     latticeMatrix?: [Vec3, Vec3, Vec3]
@@ -158,6 +159,7 @@ export interface ChemAnalysis {
     bondStats?: ChemBondStat[]
     polyhedra?: ChemPolyhedron[]
     planes?: ChemLatticePlaneResult[]
+    xrdPeaks?: ChemXrdPeak[]
     xrd?: {
         wavelength?: number
         twoThetaMax?: number

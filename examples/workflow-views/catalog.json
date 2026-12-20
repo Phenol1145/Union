@@ -1,0 +1,14 @@
+{
+  "unidata":   { "name": "UniData",    "title": "数据目录", "group": "数据与编辑", "folder": "unidataset" },
+  "unidit":    { "name": "UniDit",     "title": "字段与类型", "group": "数据与编辑", "folder": "unidit" },
+  "unikeys":   { "name": "UniKeys",    "title": "键盘绑定", "group": "数据与编辑", "folder": "unikeys" },
+  "unisearch": { "name": "UniSearch",  "title": "文献检索", "group": "研究与交付", "folder": "unisearch" },
+  "unipapers": { "name": "UniPapers",  "title": "文献批注", "group": "研究与交付", "folder": "unipapers", "edit": true },
+  "unianki":   { "name": "UniAnki",    "title": "制作卡片", "group": "研究与交付", "folder": "unicards", "edit": true },
+  "unioffice": { "name": "UniOffice",  "title": "表格交付", "group": "研究与交付", "folder": "unidoc" },
+  "unidesign": { "name": "UniDesign",  "title": "画板", "group": "专业工具", "folder": "unidesign", "task": "design", "edit": true },
+  "unichem":   { "name": "UniChem",    "title": "晶体测距", "group": "专业工具", "folder": "unichem", "task": "chem" },
+  "unilab":    { "name": "UniLab",     "title": "数值分析", "group": "专业工具", "folder": "unilab", "task": "lab", "edit": true },
+  "unitime":   { "name": "UniTime",    "title": "活动计时", "group": "专业工具", "folder": "unitime", "task": "time", "edit": true },
+  "unimanager":{ "name": "UniManager", "title": "项目任务", "group": "专业工具", "folder": "unimanager", "task": "manager", "edit": true }
+}

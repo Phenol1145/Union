@@ -30,7 +30,7 @@ function readCard(input) {
 }
 
 // Keep the drawing local. Only the text node and the two dimensions come from the selection.
-function cardNodes({ title, width, height }) {
+export function cardNodes({ title, width, height }) {
   const size = Math.min(width * 3 / 10, height * 7 / 10)
   const x = width * 3 / 4 - size / 2
   const y = (height - size) / 2

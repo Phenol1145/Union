@@ -1528,6 +1528,15 @@ export class UniCardsStore {
 
   /** 新建/更新笔记并调和其卡片（新增序号补卡、删除序号移卡、幸存卡保留调度） */
   public async upsertNote(input: UpsertNoteInput): Promise<{ note: Note; cards: Card[] }> {
+    return this.upsertNoteChecked(input, () => undefined);
+  }
+
+  // In-process only. Check the source and record the result under the same
+  // write lock as the note, after any wait in the store's asynchronous queue.
+  public async upsertNoteChecked(
+    input: UpsertNoteInput,
+    beforeCommit: (result: { note: Note; cards: Card[] }) => undefined,
+  ): Promise<{ note: Note; cards: Card[] }> {
     if (!input || typeof input.modelId !== 'string' || !input.modelId) {
       throw new CardsStoreError('invalid', '`modelId` 必填');
     }
@@ -1537,6 +1546,13 @@ export class UniCardsStore {
     if (input.lectureIds !== undefined && !Array.isArray(input.lectureIds)) {
       throw new CardsStoreError('invalid', '`lectureIds` 必须为字符串数组');
     }
+    const finish = (note: Note, cards: Card[]) => {
+      const result = { note: clone(note), cards: clone(cards) };
+      if (beforeCommit(result) !== undefined) {
+        throw new CardsStoreError('invalid', 'beforeCommit must be synchronous and return undefined');
+      }
+      return result;
+    };
     return this.transact(() => {
       const existing = input.id ? this.notes.find((n) => n.id === input.id) : undefined;
       const requestedDeckId =
@@ -1622,7 +1638,7 @@ export class UniCardsStore {
           this.lectureHelper.syncNoteContainsEdges(noteId, noteNode, targetLectures);
         }
         const finalCards = this.cards.filter((c) => c.noteId === noteId);
-        return { note: clone(existing), cards: clone(finalCards) };
+        return finish(existing, finalCards);
       }
       const note: Note = {
         id: noteId,
@@ -1641,7 +1657,7 @@ export class UniCardsStore {
         this.lectureHelper.setNoteLecturesDb(noteId, input.lectureIds, noteNode);
       }
       const finalCards = this.cards.filter((c) => c.noteId === noteId);
-      return { note: clone(note), cards: clone(finalCards.length ? finalCards : created) };
+      return finish(note, finalCards.length ? finalCards : created);
     });
   }
 

@@ -9,6 +9,10 @@
 | `/v1/issues/create` | `create` | `operationId`、`title`、`inputVersion`、`targetVersion` | 首次 HTTP 201，重复 HTTP 200。两者均返回原编号和原提交的标题 |
 | `/v1/issues/status` | `create` | `{"operationId":"…"}` | HTTP 200，返回对账状态。成功的回执含任务编号和输入、目标版本，不含正文 |
 
+## 插件工作台
+
+运行 `pnpm workflow:desk` 启动[本机工作台](../../docs/guide/workflow-plugins.md)。[研究工作流](../../docs/guide/research-workflow.md)按当前摘录与版本校验写入，[专业工具](../../docs/guide/professional-workflow.md)按操作号对账。该宿主使用独立的回环服务和合成数据库。它的 `/api/` 接口只供本机试用，不能直接暴露到外部网络。
+
 ## 单元格与导图
 
 [双向试点](../../docs/guide/workflow-pilot.md)使用独立的受限接口、临时集合与两个可替换的插件。下文的任务编号、项目权限和重试协议只适用于 UniManager。

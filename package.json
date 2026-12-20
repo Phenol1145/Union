@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "workflow:desk": "node scripts/workflow/workbench.mjs",
     "build": "vue-tsc && vite build",
     "preview": "vite preview",
     "test": "vitest run",

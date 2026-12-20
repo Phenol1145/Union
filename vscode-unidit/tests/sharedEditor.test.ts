@@ -151,7 +151,13 @@ before(async () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     extension = require('../src/extension')
     extension.activate({ subscriptions: [], extensionUri: { fsPath: '/ext' }, extensionPath: '/ext', globalState: sink(), workspaceState: sink() })
-    await new Promise(resolve => setTimeout(resolve, 50))
+    // Activation refreshes the tree asynchronously. Finish this initial RPC before
+    // beforeEach clears the call log for the first command.
+    const deadline = Date.now() + 5000
+    while (!typesTree().getTypes().some(type => type.id === 'shared')) {
+        if (Date.now() >= deadline) assert.fail('Activation did not load the shared type catalog')
+        await new Promise(resolve => setTimeout(resolve, 10))
+    }
 })
 
 after(async () => {

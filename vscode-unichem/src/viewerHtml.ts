@@ -1709,7 +1709,7 @@ input[type="range"] {
             ['c (Å)', fmtNum(lat.c, 3)],
             ['α / β / γ', fmtNum(lat.alpha, 1) + ' / ' + fmtNum(lat.beta, 1) + ' / ' + fmtNum(lat.gamma, 1)],
             ['体积 (Å³)', fmtNum(analysis.volume != null ? analysis.volume : lat.volume, 2)],
-            ['密度 (g/cm³)', fmtNum(analysis.density, 3)],
+            ['密度 (g/cm³)', fmtNum(analysis.densityGcm3 ?? analysis.density, 3)],
             ['显示原子数', String(scene.atoms.length)],
             ['化学键数', String(scene.bonds.length)]
         ];
@@ -1832,7 +1832,7 @@ input[type="range"] {
     function renderXrdChart() {
         const svg = el('xrd-svg');
         const tbody = el('xrd-table-body');
-        const rawXrd = state.analysis ? state.analysis.xrd : null;
+        const rawXrd = state.analysis?.xrdPeaks ?? state.analysis?.xrd;
         const peaks = Array.isArray(rawXrd) ? rawXrd : (rawXrd && Array.isArray(rawXrd.peaks) ? rawXrd.peaks : []);
 
         if (peaks.length === 0) {

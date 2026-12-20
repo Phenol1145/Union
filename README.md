@@ -12,6 +12,8 @@ Union 将思维导图、文献批注、间隔复习和计算笔记本接入同�
 
 [启动、试用与回退](docs/guide/workflow-pilot.md) · [合流验收](docs/guide/workflow-integration.md) · [Medium 基本值与观察记录](docs/guide/medium-types.md) · [独立 SVG](docs/guide/design-medium.md) · [数据约定](docs/superpowers/specs/2026-12-16-three-forms.md) · [迁移计划](docs/superpowers/plans/2026-12-16-union-workflow.md)
 
+**插件工作台**　构建工作区包后运行 `pnpm workflow:desk`，打开终端中的本机地址。可用合成资料检索、批注、制卡并下载 CSV，也可保存画板、导出 SVG 和恢复后台任务。[12 个入口、独立构建与回退](docs/guide/workflow-plugins.md) · [研究工作流](docs/guide/research-workflow.md) · [专业工具](docs/guide/professional-workflow.md)
+
 **类型与视图**　[GraphDB、Lean 与 Vue 如何协作](docs/superpowers/specs/2026-12-19-typed-views.md) · [实施与验收计划](docs/superpowers/plans/2026-12-19-typed-views.md) · [15 项验收记录](docs/guide/typed-acceptance.md) · [议题树 #19](https://github.com/Phenol1145/Union/issues/19)
 
 ## 从源码构建
