@@ -512,6 +512,8 @@ assert.deepEqual((await restoreLegacy(backup)).fileDigests,original.fileDigests)
 
 - [x] 运行相关基线回归并独立提交，提交信息引用 #38。在议题记录证据、失败边界与回退办法。
 
+2026-12-19 补验见[旧引擎重开与草稿回退](../../guide/typed-views.md#深入演练)、[隔离 VS Code 记录](../../guide/shared-type-editor.md#隔离宿主实测)和[插件兼容清单](../../guide/typed-compatibility.md)。真实 #11 网关、Activepieces 和工作台发布仍由原工作流议题验收。
+
 ## 并行合并与交接
 
 同一目录内的并行任务通过独立模块导出，网关路由、工作区锁文件与协议版本在集成时统一核对。先对已有协议执行兼容回归，再把真实服务替换进合成测试。串联任务只使用前置任务已公布的接口。

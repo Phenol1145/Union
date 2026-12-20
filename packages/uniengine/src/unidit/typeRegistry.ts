@@ -9,6 +9,7 @@
  * - 支持全量类型（含内置与自定义模板）的检索、结构化 CRUD、删除以及按需恢复缺失内置模板。
  */
 import { isDeepStrictEqual as equal } from 'node:util';
+import type { TypedRollout } from './typedRollout.js';
 import type { Evidence } from '@uni/type-kernel';
 import type { Medium, Pin, Snapshot } from '@uni/unidataset/medium';
 import type { EngineKernels, TypedGraph } from '../kernels/index.js';
@@ -225,9 +226,11 @@ function normalizeAnkiProjection(raw: unknown): UnionTypeAnkiProjection | undefi
 }
 
 export class UniditTypeRegistry {
-  constructor(private readonly kernels: EngineKernels) {
+  readonly #writer?: symbol;
+  constructor(private readonly kernels: EngineKernels, private readonly rollout?: TypedRollout, writer?: symbol) {
+    this.#writer = writer;
     this.ensureSchema();
-    this.seedBuiltins();
+    if (!rollout) this.seedBuiltins();
   }
 
   private ensureSchema(): void {
@@ -284,6 +287,7 @@ export class UniditTypeRegistry {
   }
 
   public resetBuiltinTypes(): UniditResetBuiltinTypesResult {
+    this.rollout?.rejectLegacyWrite();
     const now = Date.now();
     const restoredIds = this.kernels.db.transaction(() => {
       const inserted: string[] = [];
@@ -334,6 +338,7 @@ export class UniditTypeRegistry {
 
   /** 将单个类型以严格中立的 `.ud` 纯 JSON IR 写入 `<workspaceRoot>/UniDit/types/<id>.ud` */
   public writeUdFile(schema: UnionTypeSchema): string {
+    this.rollout?.rejectLegacyWrite();
     const relPath = this.getUdRelPath(schema.id);
     const canonical = serializeCanonicalUd(schema);
     this.kernels.vault.writeTextAtomic(relPath, `${JSON.stringify(canonical, null, 2)}\n`);
@@ -342,6 +347,7 @@ export class UniditTypeRegistry {
 
   /** 将当前注册表内所有类型同步写入 `<workspaceRoot>/UniDit/types/<id>.ud` */
   public syncAllUdFiles(): string[] {
+    this.rollout?.rejectLegacyWrite();
     const written: string[] = [];
     for (const schema of this.listTypes()) {
       written.push(this.writeUdFile(schema));
@@ -412,13 +418,21 @@ export class UniditTypeRegistry {
   }
 
   public upsertType(input: UnionTypeUpsertInput): UnionTypeSchema {
+    this.rollout?.rejectLegacyWrite();
     const saved = this.upsertSemantic(input);
     this.writeUdFile(saved);
     return saved;
   }
 
+  public requireEditorWrite(typeId: string): void {
+    this.rollout?.require(this.kernels.vault.vaultRoot, typeId, 'editor.shared');
+    this.rollout?.require(this.kernels.vault.vaultRoot, typeId, 'graph.revisions');
+  }
+
   /** Store only the registry row. A versioned editor queues both projections in its outer transaction. */
-  public upsertSemantic(input: UnionTypeUpsertInput, preserveExtensions = false): UnionTypeSchema {
+  public upsertSemantic(input: UnionTypeUpsertInput, preserveExtensions = false, writer?: symbol): UnionTypeSchema {
+    if (this.rollout && (!writer || writer !== this.#writer)) this.rollout.rejectLegacyWrite();
+    this.requireEditorWrite(input?.id);
     if (!input || typeof input !== 'object') {
       throw new Error('upsertType: type 必须为对象');
     }
@@ -495,6 +509,7 @@ export class UniditTypeRegistry {
   }
 
   public deleteType(id: string): UniditDeleteTypeResult {
+    this.rollout?.rejectLegacyWrite();
     const normalizedId = typeof id === 'string' ? id.trim() : '';
     if (!normalizedId) {
       throw new Error('deleteType: id 不能为空');

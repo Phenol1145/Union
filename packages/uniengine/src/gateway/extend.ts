@@ -58,7 +58,6 @@ import {
   ProductExportService,
   resolveInstanceDirectories,
 } from '../product/index.js';
-import { UniditSidecarEngine } from '../unidit/index.js';
 import { QuoteSubengine } from '../quote/index.js';
 import {
   MaterialsSubengine,
@@ -989,10 +988,9 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
       workspaceRoot: nextDirs.workspaceRoot,
       productRoot: nextDirs.productRoot,
     });
-    const nextUnidit =
-      nextKernels && gateway.services.unidit
-        ? new UniditSidecarEngine(nextKernels, { suppressor: nextVault.suppressor })
-        : undefined;
+    const nextUnidit = nextKernels
+      ? gateway.services.unidit?.forWorkspace(nextKernels, nextVault.suppressor)
+      : undefined;
     if (nextUnidit) {
       nextUnidit.onEvent((ev) =>
         gateway.emitGatewayEvent(ev as unknown as Record<string, unknown>)

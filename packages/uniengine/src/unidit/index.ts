@@ -32,6 +32,7 @@ import {
 import { UniditShelfStore } from './shelf.js';
 import { UniditStore } from './store.js';
 import { readCatalog } from './sharedTypeProjection.js';
+import type { TypedRollout } from './typedRollout.js';
 import { SharedTypeEditor } from './sharedTypeEditor.js';
 import type { EditorRequest, EditorSave } from './sharedTypeEditor.js';
 import type { EditorScope } from './sharedTypeValidation.js';
@@ -119,6 +120,7 @@ export * from './types.js';
 export * from './projection.js';
 export * from './sharedTypeEditor.js';
 export * from './typedFeatures.js';
+export { TypedRollout } from './typedRollout.js';
 export type { EditorScope, EditorType } from './sharedTypeValidation.js';
 export {
   buildSlotBlock,
@@ -174,6 +176,8 @@ export {
 export type { LoadedUnimapDoc, UnimapWriteSuppressor } from './unimapCluster.js';
 
 export interface UniditSidecarEngineOptions {
+  /** Extra per-type restrictions for a staged workspace, never taken from RPC input. */
+  rollout?: TypedRollout;
   editorScope?: EditorScope;
   suppressor?: UnimapWriteSuppressor;
   /**
@@ -205,6 +209,8 @@ export class UniditSidecarEngine {
   public readonly shelf: UniditShelfStore;
   public readonly types: UniditTypeRegistry;
   public readonly editor: SharedTypeEditor;
+  private readonly rollout?: TypedRollout;
+  private readonly readOnly: boolean;
   public readonly clusters: UnimapClusterCoordinator;
   /** Resolved switches, or null for callers that predate the typed-views rollout. */
   public readonly features: TypedFeatureFlags | null;
@@ -215,19 +221,33 @@ export class UniditSidecarEngine {
     options: UniditSidecarEngineOptions = {}
   ) {
     // Validate switches before any table or file is created.
-    this.features = options.features === undefined ? null : readTypedFeatures(options.features);
+    this.features = options.features === undefined ? options.rollout?.features ?? null : readTypedFeatures(options.features);
     this.store = new UniditStore(kernels);
     this.shelf = new UniditShelfStore(kernels);
-    this.types = new UniditTypeRegistry(kernels);
+    this.rollout = options.rollout;
+    this.readOnly = options.readOnly === true;
+    const writer = Symbol('versioned editor');
+    this.types = new UniditTypeRegistry(kernels, this.rollout, writer);
     const editorArgs: ConstructorParameters<typeof SharedTypeEditor> = [kernels, this.types, typeId => this.emitEvent({
       type: 'unidit.types.updated', payload: { action: 'upsert', typeId }, ts: Date.now(),
-    }), options.editorScope];
-    const closed: TypedFeatureErrorCode | null = options.readOnly ? 'READ_ONLY'
-      : this.features && !this.features['editor.shared'] ? 'FEATURE_DISABLED' : null;
+    }), options.editorScope, writer];
+    // A guarded save writes both a registry entry and a graph revision. Neither
+    // per-type grants nor workspace switches may override an explicit host veto.
+    const disabled = this.features && (!this.features['editor.shared'] ||
+      (this.rollout && !this.features['graph.revisions']));
+    const closed: TypedFeatureErrorCode | null = this.readOnly ? 'READ_ONLY' : disabled ? 'FEATURE_DISABLED' : null;
     this.editor = closed ? new ClosedTypeEditor(editorArgs, closed) : new SharedTypeEditor(...editorArgs);
     this.clusters = new UnimapClusterCoordinator(kernels, this.store, {
       suppressor: options.suppressor,
       emitEvent: (ev) => this.emitEvent(ev),
+    });
+  }
+
+  /** Retain host restrictions. Rollout grants still require the original root.
+   * Instance grants and their readers belong to the old session and must be reissued. */
+  public forWorkspace(kernels: EngineKernels, suppressor?: UnimapWriteSuppressor): UniditSidecarEngine {
+    return new UniditSidecarEngine(kernels, {
+      suppressor, features: this.features ?? undefined, readOnly: this.readOnly, rollout: this.rollout,
     });
   }
 
@@ -1143,6 +1163,7 @@ export class UniditSidecarEngine {
       };
     }
 
+    this.rollout?.rejectLegacyWrite();
     if (this.editor.hasManagedCatalog()) {
       throw new Error('共享编辑器已保存语义，.umt 文件缺失，请先检查投影状态。');
     }
@@ -1158,6 +1179,7 @@ export class UniditSidecarEngine {
   }
 
   public saveUmtConfig(input: UniditUmtSaveInput): UniditUmtResult {
+    this.rollout?.rejectLegacyWrite();
     if (!input || !input.config || typeof input.config !== 'object') {
       throw new Error('saveUmtConfig: config 必须为对象');
     }
@@ -1207,6 +1229,7 @@ export class UniditSidecarEngine {
   }
 
   public projectType(input: UniditProjectTypeInput): UniditProjectTypeResult {
+    if (input?.writeToWorkspace) this.rollout?.rejectLegacyWrite();
     if (!input || typeof input.typeId !== 'string' || !input.typeId.trim()) {
       throw new Error('projectType: typeId 不能为空');
     }
@@ -1248,6 +1271,7 @@ export class UniditSidecarEngine {
   }
 
   public extractType(input: UniditExtractTypeInput): UniditExtractTypeResult {
+    if (input?.save) this.rollout?.rejectLegacyWrite();
     if (!input || (input.source !== 'uat' && input.source !== 'umt')) {
       throw new Error(`extractType: 不支持的源类型 "${String(input?.source)}"（仅支持 uat / umt）`);
     }

@@ -28,8 +28,10 @@ node --test scripts/workflow/typed-roundtrip.test.mjs
 [#38 的回退脚本](typed-rollback.mjs)在新建的临时目录中模拟升级，保存升级后的内容，关闭类型与视图的功能开关，再按 I0 清单还原并从旧入口重开。双向流程在真实网关提供 #11 方法前保持关闭。能力表、切换条件与故障注入结果见[指南](../../docs/guide/typed-views.md)。
 
 ```sh
-node --test scripts/workflow/typed-rollback.test.mjs
+node --test scripts/workflow/{typed-rollback,typed-rehearsal,typed-faults}.test.mjs
 node scripts/workflow/typed-rollback.mjs capabilities
+# 在新目录自建合成库并核对降级、旧版重开、修订、草稿与独立制品
+node scripts/workflow/typed-rehearsal.mjs --out ./trial
 ```
 
 ## 复验

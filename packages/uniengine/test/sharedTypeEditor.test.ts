@@ -3,7 +3,8 @@ import { test, type TestContext } from 'node:test';
 import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createEngineKernels, UniditSidecarEngine } from '../dist/index.js';
+import { createEngineKernels, TypedRollout, UniditSidecarEngine } from '../dist/index.js';
+import { UniGateway } from '../dist/gateway/index.js';
 import { startUniEngineServer } from '../dist/gateway/server.js';
 import { buildTypedViewsFixture } from '../../../scripts/workflow/typed-views.fixture.mjs';
 
@@ -240,6 +241,33 @@ test('slot values, targets, template and component choices are checked by the en
   assert.equal(editor.save(save(state, { ...sample, slots: inputs.map(([targetType, value]) => ({
     role: targetType, label: targetType, targetType, input: { kind: 'value', value },
   })) })).status, 'saved');
+});
+
+test('RPC distinguishes disabled and read-only type edits from internal errors', async t => {
+  const root = workspace(t);
+  const vaultRoot = join(root, 'vault');
+  const kernels = createEngineKernels({ vaultRoot, dbPath: ':memory:' });
+  const rollout = new TypedRollout(vaultRoot, { 'editor.shared': true, 'graph.revisions': true });
+  const unidit = new UniditSidecarEngine(kernels, { rollout });
+  const gateway = await UniGateway.createDefault({
+    kernels, unidit, vaultRoot, workspaceRoot: vaultRoot, registryPath: join(root, 'registry.json'),
+    productRoot: join(root, 'products'), materialsRoot: join(root, 'materials'),
+  });
+  try {
+    const before = unidit.editor.get();
+    for (const typedFeatureCode of ['FEATURE_DISABLED', 'READ_ONLY']) {
+      if (typedFeatureCode === 'READ_ONLY') rollout.downgrade();
+      for (const method of ['save', 'retry']) {
+        const reply = await gateway.handle({ id: method, ns: 'unidit.editor', method, params: save(before) });
+        assert.equal(reply.ok, false);
+        assert.equal(reply.error?.code, 'FORBIDDEN');
+        assert.deepEqual(reply.error?.details, { typedFeatureCode });
+      }
+    }
+    assert.deepEqual(unidit.editor.get(), before);
+  } finally {
+    await gateway.dispose();
+  }
 });
 
 test('real loopback RPC returns the same scoped catalog, rejection and save receipt to either client', async t => {
@@ -491,9 +519,8 @@ test('legacy reads cannot initialize a missing .umt over a committed editor revi
 
 test('a component-only save mints a new typed revision whose definition fields are identical', t => {
   const { editor, pointer, root } = open(t);
-  // Start from the editor's canonical spelling ('1', not the legacy 'one') so only the component differs.
-  const canonical = { ...sample, slots: [{ ...sample.slots[0], multiplicity: '1' }] };
-  const first = editor.save(save(editor.get(), canonical));
+  // The legacy spelling must survive normalization on the second save.
+  const first = editor.save(save(editor.get(), sample));
   assert.equal(first.status, 'saved');
   const opened = first.config.types.find(type => type.id === 'sample');
   const pin = revision => ({ workspace: root, id: 'unidit.type:sample', revision });
@@ -511,4 +538,17 @@ test('a component-only save mints a new typed revision whose definition fields a
   assert.deepEqual(after.schema, before.schema);
   assert.equal(JSON.stringify(after).includes('builtin.quiz'), false);
   assert.deepEqual(pointer.typed.read(pin(first.revision)), before);
+});
+
+test('normalized editor inputs keep legacy one and many spellings in .umt when roles move', t => {
+  const { editor, vault } = open(t);
+  const right = { ...sample.slots[0], role: 'also', multiplicity: 'many' };
+  vault.writeTextAtomic(umt, JSON.stringify(catalog([{ ...sample, slots: [...sample.slots, right] }])));
+  const state = editor.get();
+  const entry = state.config.types.find(t => t.id === sample.id);
+  assert.deepEqual(entry.slots.map(s => s.multiplicity), ['1', '*']);
+  const result = editor.save(save(state, { ...entry, slots: entry.slots.toReversed() }));
+  assert.equal(result.status, 'saved');
+  assert.deepEqual(JSON.parse(vault.readText(umt)).types[0].slots.map(s => s.multiplicity), ['many', 'one']);
+  assert.deepEqual(JSON.parse(vault.readText(ud)).slots.map(s => s.multiplicity), ['*', '1']);
 });

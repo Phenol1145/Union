@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { renameSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -120,6 +121,8 @@ test('the capability matrix lists toolchain, license and source, and only passed
   const roundtrip = rows.find(row => row.id === 'workflow.roundtrip')
   assert.equal(roundtrip.status, 'closed')
   assert.match(roundtrip.reason, /#11/)
+  assert.deepEqual(rows.find(row => row.id === 'export.html').losses, ['figure.3d'])
+  assert.deepEqual(rows.find(row => row.id === 'export.svg').losses, ['quiz.expand', 'table.structure', 'code.layout', 'figure.3d'])
   for (const id of ['export.html', 'export.svg', 'editor.shared', 'graph.revisions']) {
     assert.equal(rows.find(row => row.id === id).status, 'pass', id)
   }
@@ -420,4 +423,111 @@ test('a typed round-trip write rolls back to the previous target revision, keeps
   } finally {
     await safekeeping.server.close()
   }
+})
+
+test('a refused destination cannot delete someone else’s staging directories', async t => {
+  const { dir, root, scratch } = await drill(t)
+  const backup = await upgradeLegacy(root, scratch)
+  const output = join(dir, 'occupied')
+  for (const name of ['.restoring', '.preserving']) {
+    await mkdir(join(output, name), { recursive: true })
+    await writeFile(join(output, name, 'keep'), 'sentinel')
+  }
+  const before = await listBytes(output)
+  await assert.rejects(restoreLegacy(backup, { output }), { code: 'OUTPUT_EXISTS' })
+  assert.deepEqual(await listBytes(output), before)
+})
+
+test('a valid but unrelated snapshot cannot replace the pre-upgrade backup', async t => {
+  const { dir, root, scratch } = await drill(t)
+  const backup = await upgradeLegacy(root, scratch)
+  const path = join(dir, 'another')
+  await backupLegacy(backup.workspace, path)
+  await assert.rejects(restoreLegacy({ ...backup, path }), { code: 'BACKUP_MISMATCH' })
+  await assert.rejects(readdir(join(scratch, 'rollback')), { code: 'ENOENT' })
+})
+
+test('the drill cannot overwrite an existing rollback-note type', async t => {
+  const { root, scratch } = await drill(t)
+  const kernels = kernelsFor(root)
+  try {
+    new UniditSidecarEngine(kernels).upsertType({ type: { id: 'rollback-note', name: '原有类型', slots: [] } })
+  } finally {
+    kernels.dispose()
+  }
+  const before = await listBytes(root)
+  await assert.rejects(upgradeLegacy(root, scratch), { code: 'TYPE_ID_CONFLICT' })
+  assert.deepEqual(await listBytes(root), before)
+  await assert.rejects(readdir(scratch), { code: 'ENOENT' })
+})
+
+test('a change in the staging tree after verification blocks publication', async t => {
+  const { root, scratch } = await drill(t)
+  const backup = await upgradeLegacy(root, scratch)
+  const output = join(scratch, 'rollback')
+  await assert.rejects(restoreLegacy(backup, {
+    async interrupt(step) {
+      if (step === 'restore') await writeFile(join(output, '.restoring', umt), 'changed')
+    },
+  }), { code: 'RESTORE_MISMATCH' })
+  assert.deepEqual(await readdir(output), ['preserved'])
+  assert.deepEqual(await listBytes(join(output, 'preserved', 'snapshot')), await listBytes(backup.workspace))
+})
+
+for (const phase of ['restore', 'reopen']) {
+  test('a backup swapped just before ' + phase + ' cannot reach legacy readers', async t => {
+    const { dir, root, scratch, before } = await drill(t)
+    const backup = await upgradeLegacy(root, scratch)
+    const other = join(dir, 'another')
+    await backupLegacy(backup.workspace, other)
+    function swap() {
+      renameSync(backup.path, join(dir, 'original'))
+      renameSync(other, backup.path)
+    }
+    let opened = false
+    await assert.rejects(restoreLegacy(backup, {
+      interrupt(step) { if (step === 'restore' && phase === step) swap() },
+      authorize(step) {
+        if (step === 'reopen' && phase === step) swap()
+        return true
+      },
+      openers: { unimap() { opened = true; return true } },
+    }), { code: 'BACKUP_MISMATCH' })
+    assert.equal(opened, false)
+    const output = join(scratch, 'rollback')
+    assert.deepEqual((await readdir(output)).sort(), phase === 'restore' ? ['preserved'] : ['preserved', 'restored'])
+    if (phase === 'reopen') assert.deepEqual(await listBytes(join(output, 'restored')), before)
+  })
+}
+
+test('restore rejects nested outputs before it creates staging folders', async t => {
+  const { root, scratch } = await drill(t)
+  const backup = await upgradeLegacy(root, scratch)
+  const before = await listBytes(scratch)
+  for (const parent of [backup.path, backup.workspace]) {
+    await assert.rejects(restoreLegacy(backup, { output: join(parent, 'nested') }), { code: 'NESTED_DESTINATION' })
+  }
+  assert.deepEqual(await listBytes(scratch), before)
+})
+
+test('the preserved archive is checked again before publishing the restored tree', async t => {
+  const { root, scratch } = await drill(t)
+  const backup = await upgradeLegacy(root, scratch)
+  const output = join(scratch, 'rollback')
+  const before = await listBytes(backup.workspace)
+  await assert.rejects(restoreLegacy(backup, {
+    async interrupt(step) {
+      if (step === 'disable') await writeFile(join(output, 'preserved', 'snapshot', umt), 'interrupted')
+    },
+  }), { code: 'PRESERVE_MISMATCH' })
+  assert.deepEqual(await listBytes(backup.workspace), before)
+  assert.deepEqual(await readdir(output), ['preserved'])
+})
+
+test('the copy upgrade requires both editor and graph capabilities before creating output', async t => {
+  const { root, scratch, before } = await drill(t)
+  const capabilities = [{ id: 'editor.shared', status: 'pass' }]
+  await assert.rejects(upgradeLegacy(root, scratch, { capabilities }), { code: 'FEATURE_CLOSED' })
+  await assert.rejects(readdir(scratch), { code: 'ENOENT' })
+  assert.deepEqual(await listBytes(root), before)
 })

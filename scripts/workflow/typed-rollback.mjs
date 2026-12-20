@@ -2,18 +2,18 @@
 // new scratch directory. Never point it at a live workspace, an open editor or a running database.
 import { spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { lstat, mkdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, resolve } from 'node:path'
 import { isDeepStrictEqual as equal } from 'node:util'
 import { kernel } from '../../packages/type-kernel/dist/check.js'
 import {
-  createEngineKernels, resolveTypedFeatures, TYPED_FEATURES, UniAnkiArtifactStore, UniditSidecarEngine, UNIMAP_TYPES_FILE,
+  createEngineKernels, resolveTypedFeatures, TYPED_FEATURES, TypedRollout, UniAnkiArtifactStore, UniditSidecarEngine, UNIMAP_TYPES_FILE,
 } from '../../packages/uniengine/dist/index.js'
 import {
   createMindMapDocument, createMindMapNode, parseUmFile, serializeUmFile,
 } from '../../packages/unimap-engine/dist/index.js'
 import { backupLegacy, inspectLegacy, restoreLegacy as restoreCopy } from './inspect-legacy.mjs'
-import { dbFile, readDatabase, scanCopy } from './inspect-legacy-copy.mjs'
+import { dbFile, directory, inventoryFiles, outside, readDatabase, scanCopy } from './inspect-legacy-copy.mjs'
 
 export { resolveTypedFeatures, TYPED_FEATURES }
 
@@ -55,8 +55,12 @@ const CAPABILITIES = Object.freeze([
     id: 'views.blocks', issue: '#31', plugins: ['presentation', 'view-sdk', 'UniMap'],
     rerun: 'node --test packages/presentation/test/blocks.test.ts packages/view-sdk/test/typedBlocks.test.mjs',
   },
-  { id: 'export.html', issue: '#32', plugins: ['product'], targets: ['html'], losses: [], rerun: 'node --test packages/uniengine/test/docExport.test.ts' },
-  { id: 'export.svg', issue: '#32', plugins: ['product'], targets: ['svg'], losses: ['quiz.expand'], rerun: 'node --test packages/uniengine/test/docExport.test.ts' },
+  { id: 'export.html', issue: '#32', plugins: ['product'], targets: ['html'], losses: ['figure.3d'], rerun: 'node --test packages/uniengine/test/docExport.test.ts' },
+  {
+    id: 'export.svg', issue: '#32', plugins: ['product'], targets: ['svg'],
+    losses: ['quiz.expand', 'table.structure', 'code.layout', 'figure.3d'],
+    rerun: 'node --test packages/uniengine/test/docExport.test.ts',
+  },
   {
     id: 'export.pdf', issue: '#33', plugins: ['product'], targets: ['pdf'], requires: ['paged'],
     losses: ['page.layout', 'quiz.expand', 'code.layout', 'figure.3d', 'table.structure'],
@@ -157,6 +161,17 @@ export async function inventory(root) {
   return { version: 1, fileDigests, dirs: copy.dirs, semantics: await inspectLegacy(copy.root), cards: await cardDigest(copy) }
 }
 
+// Retain a separate digest with the handoff so a different, internally consistent backup is rejected.
+export const baselineDigest = ({ fileDigests, dirs }) => sha256(JSON.stringify([fileDigests, dirs]))
+
+async function independentOutput(path, ...sources) {
+  const target = resolve(path)
+  const parent = await realpath(dirname(target))
+  const result = join(parent, basename(target))
+  for (const source of sources) outside(await directory(source), result)
+  return result
+}
+
 function fileDiff(before, after) {
   const old = new Map(before.fileDigests)
   const now = new Map(after.fileDigests)
@@ -181,9 +196,9 @@ const note = Object.freeze({
  * I0, the backup is restored and checked, and the new writer runs on that copy.
  */
 export async function upgradeLegacy(root, scratch, { capabilities = typedCapabilities(probeToolchain()) } = {}) {
-  const features = resolveTypedFeatures({ 'editor.shared': true }, capabilities)
-  check(features['editor.shared'], 'FEATURE_CLOSED')
-  const target = resolve(scratch)
+  const features = resolveTypedFeatures({ 'editor.shared': true, 'graph.revisions': true }, capabilities)
+  check(features['editor.shared'] && features['graph.revisions'], 'FEATURE_CLOSED')
+  const target = await independentOutput(scratch, root)
   await mkdir(target, { mode: 0o700 })
   try {
     const original = await inventory(root)
@@ -193,16 +208,21 @@ export async function upgradeLegacy(root, scratch, { capabilities = typedCapabil
     await restoreCopy(path, workspace)
     const copy = await inventory(workspace)
     check(equal(copy.fileDigests, original.fileDigests) && equal(copy.dirs, original.dirs), 'BACKUP_MISMATCH')
+    const rollout = new TypedRollout(workspace, features)
+    rollout.enable(note.id, 'graph.revisions')
+    rollout.enable(note.id, 'editor.shared')
     const kernels = openKernels(workspace)
     try {
-      const { editor } = new UniditSidecarEngine(kernels, { features })
+      const { editor } = new UniditSidecarEngine(kernels, { rollout })
       const state = editor.get()
+      check(!Object.hasOwn(state.revisions, note.id), 'TYPE_ID_CONFLICT')
       const reply = editor.save({
         workspace: state.workspace, typeId: note.id, type: structuredClone(note),
-        revision: state.revisions[note.id] ?? 'new', requestId: randomUUID(), generation: 1,
+        revision: 'new', requestId: randomUUID(), generation: 1,
       })
       check(reply.status === 'saved', 'UPGRADE_FAILED')
     } finally {
+      rollout.downgrade()
       kernels.dispose()
     }
     // Content created after the switch. It must survive in the safekeeping copy.
@@ -211,7 +231,7 @@ export async function upgradeLegacy(root, scratch, { capabilities = typedCapabil
     await writeFile(join(workspace, 'drafts', 'after-upgrade.um'),
       serializeUmFile(createMindMapDocument({ root: draft }), { format: 'json' }), { flag: 'wx', mode: 0o600 })
     const entries = Object.freeze({ 'editor.shared': 'saved' })
-    return Object.freeze({ path, workspace, scratch: target, upgrade: Object.freeze({ entries, features }) })
+    return Object.freeze({ path, workspace, scratch: target, baselineDigest: baselineDigest(original), upgrade: Object.freeze({ entries, features }) })
   } catch (error) {
     await rm(target, { recursive: true, force: true })
     throw error
@@ -223,7 +243,8 @@ const dispositions = {
   ACCESS_REVOKED: '授权已收回，停止演练且不再读取。重新授权后在新目录重跑。',
   PERMISSION_DENIED: '文件或目录无权访问，停止演练。恢复权限后在新目录重跑。',
   WRITE_INTERRUPTED: '写入中断，已删除未完成的暂存目录。旧备份、工作区和已完成的保全副本保持不变，在新目录重跑。',
-  BACKUP_MISMATCH: '备份与清单不符，未还原任何文件。改用另一份已验证的备份。',
+  BACKUP_MISMATCH: '备份与基线不符，停止切换。核对已输出目录，改用另一份已验证的备份。',
+  PRESERVE_MISMATCH: '保全副本已变化，停止切换。保留升级工作区，另建保全副本并复核。',
   RESTORE_MISMATCH: '还原件与清单不符，已删除暂存目录。保留备份并人工核对。',
   UNSAFE_ENTRY: '发现链接或特殊条目，未跟随读取。人工移除后在新目录重跑。',
   NESTED_DESTINATION: '输出目录位于输入内，未写入。请改用独立目录。',
@@ -327,7 +348,7 @@ async function reopen(root, features, overrides, failures) {
  * Every write goes to a staging directory and is renamed only after verification.
  * Throws with `code` and `drill` on any step failure, so a partial run never looks complete.
  *
- * @param {{ path: string, workspace: string, scratch: string, upgrade?: object }} backup
+ * @param {{ path: string, workspace: string, scratch: string, baselineDigest?: string, upgrade?: object }} backup
  */
 export async function restoreLegacy(backup, {
   output, authorize = () => true, interrupt = () => {}, openers = {}, capabilities = [],
@@ -340,39 +361,54 @@ export async function restoreLegacy(backup, {
   let cleanup = async () => {}
   try {
     check(['path', 'workspace', 'scratch'].every(key => typeof backup?.[key] === 'string'), 'INVALID_BACKUP')
-    out = resolve(output ?? join(backup.scratch, 'rollback'))
-    const staging = { restore: join(out, '.restoring'), preserve: join(out, '.preserving') }
-    cleanup = () => Promise.all(Object.values(staging).map(path => rm(path, { recursive: true, force: true })))
-    await mkdir(out, { mode: 0o700 })
-    created = true
     const enter = name => {
       step = name
       let allowed = false
       try { allowed = authorize(name) === true } catch { /* an unavailable authority is a revocation */ }
       check(allowed, 'ACCESS_REVOKED')
     }
-    const commit = async (name, from, to) => {
+    const commit = async (name, from, to, verify) => {
       try {
         await interrupt(name)
       } catch {
         fail('WRITE_INTERRUPTED')
       }
+      if (verify) await verify()
       if (from) await rename(from, to)
       steps.push(name)
     }
 
     enter('verify')
+    out = await independentOutput(output ?? join(backup.scratch, 'rollback'), backup.path, backup.workspace)
+    const staging = { restore: join(out, '.restoring'), preserve: join(out, '.preserving') }
+    cleanup = () => Promise.all(Object.values(staging).map(path => rm(path, { recursive: true, force: true })))
+    await mkdir(out, { mode: 0o700 })
+    created = true
     await restoreCopy(backup.path, staging.restore)
-    const manifest = JSON.parse(await readFile(join(backup.path, 'manifest.json'), 'utf8'))
+    const readManifest = async () => {
+      const path = join(await directory(backup.path), 'manifest.json')
+      check((await lstat(path)).isFile(), 'UNSAFE_ENTRY')
+      return readFile(path, 'utf8')
+    }
+    const manifest = await readManifest()
     const restored = await inventory(staging.restore)
-    check(equal(restored.fileDigests, manifest.files) && equal(restored.dirs, manifest.dirs), 'RESTORE_MISMATCH')
+    if (backup.baselineDigest !== undefined) check(baselineDigest(restored) === backup.baselineDigest, 'BACKUP_MISMATCH')
+    const { files, dirs } = JSON.parse(manifest)
+    check(equal(restored.fileDigests, files) && equal(restored.dirs, dirs), 'RESTORE_MISMATCH')
+    const verifyTree = async (path, code) => {
+      const { fileDigests, directories } = await inventoryFiles(path)
+      check(equal(fileDigests, restored.fileDigests) && equal(directories, restored.dirs), code)
+    }
     const baseline = await inventory(join(backup.path, 'snapshot'))
     await commit('verify')
 
     enter('preserve')
     await backupLegacy(backup.workspace, staging.preserve)
-    await commit('preserve', staging.preserve, join(out, 'preserved'))
-    const upgraded = await inventory(join(out, 'preserved', 'snapshot'))
+    const archive = join(out, 'preserved')
+    const expectedArchive = await inventoryFiles(staging.preserve)
+    const verifyArchive = async path => check(equal(await inventoryFiles(path), expectedArchive), 'PRESERVE_MISMATCH')
+    await commit('preserve', staging.preserve, archive, () => verifyArchive(staging.preserve))
+    const upgraded = await inventory(join(archive, 'snapshot'))
     const preserved = { verified: true, ...fileDiff(baseline, upgraded) }
 
     enter('disable')
@@ -381,13 +417,24 @@ export async function restoreLegacy(backup, {
     await commit('disable')
 
     enter('restore')
-    await commit('restore', staging.restore, join(out, 'restored'))
+    const published = join(out, 'restored')
+    await commit('restore', staging.restore, published, async () => {
+      // Preservation and the interrupt hook may have taken time. Recheck both sources before publishing.
+      await verifyArchive(archive)
+      check(await readManifest() === manifest, 'BACKUP_MISMATCH')
+      await verifyTree(join(backup.path, 'snapshot'), 'BACKUP_MISMATCH')
+      await verifyTree(staging.restore, 'RESTORE_MISMATCH')
+    })
 
     enter('reopen')
     const reopened = join(out, 'reopen')
-    await restoreCopy(backup.path, reopened)
+    await restoreCopy(backup.path, staging.restore)
+    await verifyTree(staging.restore, 'BACKUP_MISMATCH')
+    await rename(staging.restore, reopened)
     const entries = await reopen(reopened, features, openers, failures)
     await commit('reopen')
+    await verifyArchive(archive)
+    await verifyTree(published, 'RESTORE_MISMATCH')
 
     return {
       ...restored, ok: failures.length === 0, steps, failures, features, preserved, entries,
@@ -400,7 +447,7 @@ export async function restoreLegacy(backup, {
   } catch (error) {
     const code = codeOf(error)
     failures.push({ step, code, disposition: dispositions[code] })
-    await cleanup()
+    if (created) await cleanup()
     // Remove the output only if nothing verified was kept in it.
     if (created) await rmdir(out).catch(() => {})
     throw Object.assign(new Error(code), { code, drill: { steps, failures } })

@@ -84,7 +84,10 @@ export class SharedTypeEditor {
   private readonly workspace: string;
   private readonly onSave: (id: string) => void;
 
-  constructor(kernels: EngineKernels, registry: UniditTypeRegistry, onSave: (id: string) => void, scope?: EditorScope) {
+  readonly #writer?: symbol;
+  constructor(kernels: EngineKernels, registry: UniditTypeRegistry, onSave: (id: string) => void,
+      scope?: EditorScope, writer?: symbol) {
+    this.#writer = writer;
     this.kernels = kernels;
     this.registry = registry;
     this.scope = scope;
@@ -202,6 +205,7 @@ export class SharedTypeEditor {
 
   private guard(input: EditorRequest) {
     if (input?.workspace !== this.workspace) throw new Error('无效的工作区，已拒绝过期的编辑请求');
+    this.registry.requireEditorWrite(input.typeId);
     if (!present(input.typeId) || !UNION_TYPE_ID_RE.test(input.typeId) || !present(input.revision) ||
         !present(input.requestId) || !Number.isSafeInteger(input.generation) || input.generation < 0) {
       throw new Error('无效的类型、修订、请求号或草稿版本');
@@ -231,14 +235,17 @@ export class SharedTypeEditor {
       }
       validateShape(type);
       const old = state.config.types.find(t => t.id === typeId);
-      const next = overlay(old ?? null, { ...type });
+      // Editing normalizes one/many to 1/*. Use the raw projection as the spelling source.
+      const base = old ? overlay(maps.get(typeId) ?? null, old) : null;
+      const next = overlay(base, { ...type });
       if (next.component === null) delete next.component;
       checkEditorType(next, old, state.config.types, state.instances);
       const current = schemas.get(typeId);
       const saved = this.registry.upsertSemantic({
         ...next, builtin: current?.builtin ?? false,
         ankiProjection: current?.ankiProjection,
-      }, true);
+      }, true, this.#writer);
+      this.registry.requireEditorWrite(typeId);
       const pin = { workspace, id: graphId(typeId), revision: randomUUID() };
       const entry = fromRegistry(saved, next);
       for (const slot of entry.slots) if (!slot.ankiField) delete slot.ankiField;

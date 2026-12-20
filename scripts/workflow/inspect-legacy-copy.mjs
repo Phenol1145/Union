@@ -10,12 +10,12 @@ export const dbFile = '.unimap/kernels.db'
 const manifestName = 'manifest.json'
 const sidecar = /\.(?:db|sqlite|sqlite3)-(?:wal|shm|journal)$/i
 
-async function directory(path) {
+export async function directory(path) {
   if (!(await lstat(path)).isDirectory()) throw new Error('UNSAFE_ENTRY')
   return realpath(path)
 }
 
-function outside(source, target) {
+export function outside(source, target) {
   const path = relative(source, target)
   if (path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path)) {
     throw new Error('NESTED_DESTINATION')
@@ -69,6 +69,12 @@ async function manifest(copy) {
     files.push([path, createHash('sha256').update(bytes).digest('hex')])
   }
   return JSON.stringify({ version: 1, dirs: copy.dirs, files })
+}
+
+// Use exactly the same ordering, directory coverage and WAL checks as an I0 backup.
+export async function inventoryFiles(root) {
+  const { files, dirs } = JSON.parse(await manifest(await scanCopy(root)))
+  return { fileDigests: files, directories: dirs }
 }
 
 async function copyVerified(source, destination, expected, backup) {
