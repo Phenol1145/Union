@@ -23,6 +23,7 @@ const state = vi.hoisted(() => ({
     files: new Map<string, string>(),
     commands: new Map<string, (...args: any[]) => any>(),
     customEditors: new Map<string, any>(),
+    sidebars: new Map<string, any>(),
     fsProviders: new Map<string, any>(),
     executed: [] as Array<{ command: string; args: any[] }>,
     contexts: new Map<string, unknown>(),
@@ -206,6 +207,7 @@ vi.mock('vscode', () => {
                 this.cb()
             }
         },
+        env: {},
         window: {
             activeColorTheme: { kind: 2 },
             get activeTextEditor() {
@@ -219,7 +221,10 @@ vi.mock('vscode', () => {
             showSaveDialog: vi.fn(),
             showOpenDialog: vi.fn(),
             createTreeView: vi.fn(() => ({ dispose: vi.fn(), description: '', selection: [] })),
-            registerWebviewViewProvider: vi.fn(() => ({ dispose: vi.fn() })),
+            registerWebviewViewProvider: vi.fn((name: string, provider: any) => {
+                state.sidebars.set(name, provider)
+                return { dispose: vi.fn() }
+            }),
             registerCustomEditorProvider: vi.fn((viewType: string, provider: any) => {
                 state.customEditors.set(viewType, provider)
                 return { dispose: vi.fn() }
@@ -399,9 +404,10 @@ afterAll(() => {
     if (tmpExtRoot) fs.rmSync(tmpExtRoot, { recursive: true, force: true })
 })
 
-async function loadExtension() {
+async function loadExtension(storage?: string, scheme = 'file') {
     const ext = await import('../src/extension')
     const context: any = {
+        globalStorageUri: storage ? { fsPath: storage, scheme } : undefined,
         extensionUri: { fsPath: tmpExtRoot, scheme: 'file' },
         subscriptions: [],
     }
@@ -530,6 +536,7 @@ beforeEach(() => {
     state.files.clear()
     state.commands.clear()
     state.customEditors.clear()
+    state.sidebars.clear()
     state.fsProviders.clear()
     state.executed.length = 0
     state.contexts.clear()
@@ -616,6 +623,140 @@ describe('1. mermaidHtml.ts：YAML frontmatter 识别、尾注清洗与中文 IM
         editor.dispatch('compositionend')
         expect(mmd.state.isComposing).toBe(false)
         expect(wrap.classList.contains('composing')).toBe(false)
+    })
+})
+
+describe('导图侧栏与编辑焦点', () => {
+    async function openMap(file: string, active = true) {
+        const raw = 'mindmap\n  root((Demo))\n    child\n'
+        state.files.set(file, raw)
+        const panel = makePanel(active)
+        const doc = makeDoc(file, raw)
+        await state.customEditors.get('unimap.editor').resolveCustomTextEditor(doc, panel)
+        await panel.emitMessage({ __onelookState: true, state: { docId: 'demo', docName: 'Demo' } })
+        return { panel, doc }
+    }
+
+    async function openToolbar() {
+        const toolbar = makePanel()
+        toolbar.onDidChangeVisibility = vi.fn()
+        state.sidebars.get('unimap.toolbar').resolveWebviewView(toolbar)
+        await toolbar.emitMessage({ __onelookSidebarAction: true, action: 'sidebar-ready' })
+        return toolbar
+    }
+
+    function selectTab(input: unknown) {
+        state.activeTab = { input }
+        for (const cb of state.tabChangeListeners) cb()
+    }
+
+    it('切到普通标签时清空工具栏，原生命令不能删除后台导图的节点', async () => {
+        await loadExtension()
+        const { panel } = await openMap('A.um')
+        const toolbar = await openToolbar()
+        selectTab({ uri: { scheme: 'file', path: '/main.ts' } })
+        await state.commands.get('unimap.deleteNode')!()
+        expect(panel.messages.some((m: any) => m.action === 'delete-node')).toBe(false)
+        expect(toolbar.messages.at(-1)).toMatchObject({ hostMode: 'none', state: null, active: null })
+    })
+
+    it('关闭当前导图后不把缓存栏的替换操作转交给另一后台标签', async () => {
+        await loadExtension()
+        const other = await openMap('other.um', false)
+        const current = await openMap('current.um')
+        const toolbar = await openToolbar()
+        current.panel.dispose()
+        await state.commands.get('unimap.shelf.replace')!(1)
+        expect(other.panel.messages.some((m: any) => m.action === 'shelf-replace')).toBe(false)
+        expect(toolbar.messages.at(-1)).toMatchObject({ active: null, state: null })
+    })
+
+    it('侧栏获焦时仍能操作当前导图，换到同名导图后旧按钮和旧画布的消息均不再转发', async () => {
+        await loadExtension()
+        const a = await openMap('project-a/demo.um')
+        const toolbar = await openToolbar()
+        selectTab({ viewType: 'unimap.editor', uri: a.doc.uri })
+        a.panel.setActive(false)
+        for (const cb of state.tabGroupChangeListeners) cb()
+        expect(state.contexts.get('unimap.editorActive')).toBe(false)
+        const first = toolbar.messages.at(-1)
+        const remove = { __onelookSidebarAction: true, action: 'delete-node', targetId: first.targetId }
+        await toolbar.emitMessage(remove)
+        expect(a.panel.messages.at(-1)).toMatchObject({ action: 'delete-node' })
+
+        const b = await openMap('project-b/demo.um')
+        selectTab({ viewType: 'unimap.editor', uri: b.doc.uri })
+        await toolbar.emitMessage(remove)
+        await a.panel.emitMessage(remove)
+        expect(b.panel.messages.some((m: any) => m.action === 'delete-node')).toBe(false)
+        const second = toolbar.messages.at(-1)
+        expect(second.active).toBe('project-b/demo.um')
+        await toolbar.emitMessage({ ...remove, targetId: second.targetId })
+        expect(b.panel.messages.at(-1)).toMatchObject({ action: 'delete-node' })
+    })
+
+    it('同一面板更换文档后丢弃原文档的缓存栏消息', async () => {
+        await loadExtension()
+        const { panel } = await openMap('A.um')
+        const toolbar = await openToolbar()
+        const old = toolbar.messages.at(-1)
+        await panel.emitMessage({ __onelookState: true, state: { docId: 'other', docName: '第二篇' } })
+        await toolbar.emitMessage({ __onelookSidebarAction: true, action: 'shelf-clear', targetId: old.targetId })
+        expect(panel.messages.some((m: any) => m.action === 'shelf-clear')).toBe(false)
+    })
+
+    it('同一导图分栏显示时，应用当前分栏的选区和输入态', async () => {
+        await loadExtension()
+        const left = await openMap('shared.um', false)
+        const right = await openMap('shared.um')
+        await right.panel.emitMessage({ type: 'edit-session-changed', active: true, kind: 'node' })
+        selectTab({ viewType: 'unimap.editor', uri: right.doc.uri })
+        expect(state.contexts.get('unimap.textInputActive')).toBe(true)
+        await right.panel.emitMessage({ type: 'edit-session-changed', active: false, kind: 'node' })
+        await state.commands.get('unimap.addChildNode')!()
+        expect(right.panel.messages.at(-1)).toMatchObject({ action: 'add-child' })
+        expect(left.panel.messages.some((m: any) => m.action === 'add-child')).toBe(false)
+    })
+
+    it('打开无关的 Vault 文本文件不会出现切换导图的操作', async () => {
+        await loadExtension()
+        const toolbar = await openToolbar()
+        state.activeTextEditor = { document: { ...makeDoc('notes.txt', 'notes'), languageId: 'plaintext' } }
+        for (const cb of state.activeTextEditorListeners) cb(state.activeTextEditor)
+        expect(toolbar.messages.at(-1)).toMatchObject({ hostMode: 'none', active: null, targetId: null })
+    })
+
+    it('切入新画布时不继承上一画布的编辑态，切回时恢复各自最新状态', async () => {
+        await loadExtension()
+        const a = await openMap('A.um')
+        await a.panel.emitMessage({ type: 'edit-session-changed', active: true, kind: 'node' })
+        const b = await openMap('B.um')
+        expect(state.contexts.get('unimap.textInputActive')).toBe(false)
+        await a.panel.emitMessage({ type: 'edit-session-changed', active: true, kind: 'node' })
+        expect(state.contexts.get('unimap.textInputActive')).toBe(false)
+        a.panel.setActive(false)
+        b.panel.setActive(false)
+        a.panel.setActive(true)
+        expect(state.contexts.get('unimap.textInputActive')).toBe(true)
+        a.panel.setActive(false)
+        await a.panel.emitMessage({ type: 'edit-session-changed', active: false, kind: 'node' })
+        a.panel.setActive(true)
+        expect(state.contexts.get('unimap.textInputActive')).toBe(false)
+    })
+
+    it('文本切换按钮只作用于展示的文件，Mermaid 进入双栏预览', async () => {
+        await loadExtension()
+        const toolbar = await openToolbar()
+        const doc = makeDoc('diagram.mmd', 'flowchart LR\n  A --> B')
+        state.activeTextEditor = { document: doc }
+        for (const cb of state.activeTextEditorListeners) cb(state.activeTextEditor)
+        const open = { __onelookSidebarAction: true, action: 'open-as-mermaid', targetId: toolbar.messages.at(-1).targetId }
+        await toolbar.emitMessage(open)
+        expect(state.executed.filter(c => c.command === 'vscode.openWith').map(c => c.args[1])).toEqual(['unimap.mermaidEditor'])
+        state.activeTextEditor = { document: makeDoc('other.mmd', 'flowchart LR') }
+        for (const cb of state.activeTextEditorListeners) cb(state.activeTextEditor)
+        await toolbar.emitMessage(open)
+        expect(state.executed.filter(c => c.command === 'vscode.openWith')).toHaveLength(1)
     })
 })
 
@@ -728,6 +869,7 @@ describe('3. 严格文件隔离与双通道真源同步：绝不丢未保存编�
         await panel.emitMessage({ __onelookRpc: true, id: 1, op: 'init' })
         const initReply = panel.messages.find((m: any) => m.__onelookRpc === true && m.id === 1)
         expect(initReply?.ok).toBe(true)
+        expect(initReply.result.unsaved).toBe(true)
         expect(initReply.result.document.document.root.text).toBe('内存脏缓冲')
         expect(initReply.result.document.document.root.children[0].text).toBe('新节点')
     })
@@ -797,6 +939,303 @@ describe('3. 严格文件隔离与双通道真源同步：绝不丢未保存编�
         expect(reloadFromSaveEvent.payload.file).toBe('sync.um')
     })
 
+    it('其他客户端写入时，所有同路径画布立即进入画布内的版本检查，不按过期侧栏快照做决定', async () => {
+        const raw = '---\napp: Unimap\nid: doc-split\n---\n\nmindmap\n  root((分栏))::id(r)\n'
+        state.files.set('split.um', raw)
+        await loadExtension()
+        const panels = [makePanel(false), makePanel(true)]
+        const provider = state.customEditors.get('unimap.editor')
+        for (const panel of panels) {
+            await provider.resolveCustomTextEditor(makeDoc('split.um', raw), panel)
+            await panel.emitMessage({ __onelookState: true, state: { dirty: true } })
+        }
+        const gateway: any = await import('../src/gateway')
+        for (const [callback] of gateway.onGatewayEvent.mock.calls) {
+            callback({ type: 'rpc', ok: true, client: 'other-client', ns: 'vault', method: 'write', detail: { file: 'split.um' } })
+        }
+        for (const panel of panels) {
+            expect(panel.messages.filter((m: any) => m.action === 'external-reload').map((m: any) => m.payload.file)).toEqual(['split.um'])
+        }
+    })
+
+    it('导入外部格式只选择一次，转换后写入独立文件，同名原件与当前画布均不被替换', async () => {
+        const raw = 'mindmap\n  root((样例))'
+        state.files.set('sample.um', raw)
+        state.files.set('SAMPLE(1).um', '同名文件')
+        await loadExtension()
+        const vscode: any = await import('vscode')
+        const panel = makePanel(true)
+        await state.customEditors.get('unimap.editor').resolveCustomTextEditor(makeDoc('sample.um', raw), panel)
+        await panel.emitMessage({ __onelookState: true, state: { dirty: true } })
+        const file = path.join(tmpExtRoot, 'sample.opml')
+        fs.writeFileSync(file, '<opml/>')
+        vscode.window.showOpenDialog.mockResolvedValueOnce([{ path: file, fsPath: file }])
+        const task = state.commands.get('unimap.importMap')!()
+        await vi.waitFor(() => expect(panel.messages.some((m: any) => m.action === 'convert-import')).toBe(true))
+        const { payload } = panel.messages.find((m: any) => m.action === 'convert-import')
+        expect(payload.name).toBe('sample.opml')
+        expect(Buffer.from(payload.bytes).toString()).toBe('<opml/>')
+        expect(payload.path).toBeUndefined()
+        await panel.emitMessage({ __onelookConverted: true, requestId: payload.requestId, document: {
+            id: 'new', name: 'sample', root: { id: 'n', text: '导入内容', children: [] },
+            layout: 'mind', theme: 'light', type: 'mindmap', createdAt: 1, updatedAt: 1, version: '1.0.0',
+        } })
+        await task
+        expect(state.files.get('sample.um')).toBe(raw)
+        expect(state.files.get('sample(2).um')).toContain('导入内容')
+        expect(state.files.get('SAMPLE(1).um')).toBe('同名文件')
+        await panel.emitMessage({ __onelookRpc: true, id: 13, op: 'init' })
+        expect(panel.messages.find((m: any) => m.id === 13).result.file).toBe('sample.um')
+    })
+
+    it('重命名前先保存相关画布，写入失败时不移动文件', async () => {
+        const raw = 'mindmap\n  root((待保存))'
+        state.files.set('before.um', raw)
+        await loadExtension()
+        const vscode: any = await import('vscode')
+        const gateway: any = await import('../src/gateway')
+        const rename = vi.fn(async () => ({ to: 'after.um' }))
+        gateway.__mockClient.vault.rename = rename
+        vscode.window.showInputBox = vi.fn(async () => 'after')
+        const panel = makePanel(true)
+        await state.customEditors.get('unimap.editor').resolveCustomTextEditor(makeDoc('before.um', raw), panel)
+        panel.webview.postMessage.mockResolvedValueOnce(false)
+        try {
+            await state.commands.get('unimap.renameMap')!({path:'before.um'})
+            expect(panel.webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({ action: 'flush-save' }))
+            expect(rename).not.toHaveBeenCalled()
+        } finally {
+            delete gateway.__mockClient.vault.rename
+            delete vscode.window.showInputBox
+        }
+    })
+
+    it('移动过程中出现新草稿，更新绑定但不关闭旧标签', async () => {
+        const raw = 'mindmap\n  root((移动中))'
+        state.files.set('before.um', raw)
+        const ext = await loadExtension()
+        const vscode: any = await import('vscode')
+        const panel = makePanel(true)
+        const doc = makeDoc('before.um', raw)
+        await state.customEditors.get('unimap.editor').resolveCustomTextEditor(doc, panel)
+        await panel.emitMessage({ __onelookState: true, state: { dirty: true } })
+        const groups = vscode.window.tabGroups
+        groups.all = [{ tabs: [{ input: { uri: doc.uri } }] }]
+        groups.close = vi.fn(async () => true)
+        try {
+            await ext.handleMapRenamed('before.um', 'folder/before.um')
+            expect(groups.close).not.toHaveBeenCalled()
+            expect(panel.messages.find((m: any) => m.action === 'rename-file')?.payload.newPath).toBe('folder/before.um')
+        } finally {
+            groups.all = []
+            delete groups.close
+        }
+    })
+
+    it.each(['file', 'vscode-userdata'])('%s 关闭时保留本机恢复稿，保存旧版本不清除新内容，确认最新保存后删除', async scheme => {
+        const storage = fs.mkdtempSync(path.join(tmpExtRoot,'profile-'))
+        await loadExtension(storage, scheme)
+        const original = '---\napp: Unimap\nid: same\n---\n\nmindmap\n  root((原稿))::id(r)\n'
+        const open = async (file: string) => {
+            if (!state.files.has(file)) state.files.set(file, original)
+            const panel = makePanel()
+            await state.customEditors.get('unimap.editor').resolveCustomTextEditor(makeDoc(file, state.files.get(file)!), panel)
+            await panel.emitMessage({ __onelookRpc: true, id: 1, op: 'init' })
+            return { panel, init: panel.messages.find((m: any) => m.id === 1).result }
+        }
+        const first = await open('alpha/test.um')
+        const version = (text: string) => {
+            const doc = structuredClone(first.init.document.document)
+            doc.name = doc.root.text = text
+            return doc
+        }
+        await first.panel.emitMessage({ __onelookDraft:true, document: version('第一次') })
+        await first.panel.emitMessage({ __onelookDraft:true, document: version('第二次') })
+        first.panel.dispose()
+        expect(state.files.get('alpha/test.um')).toBe(original)
+        expect((await open('beta/test.um')).init.recovery).toBeUndefined()
+        const second = await open('alpha/test.um')
+        expect(second.init.recovery?.root.text).toBe('第二次')
+        const save = (panel: any, text: string) => panel.emitMessage({ __onelookRpc:true, id:2, op:'write',
+            args:{file:'alpha/test.um',content:{...first.init.document,document:version(text)}} })
+        await save(second.panel,'第一次')
+        second.panel.dispose()
+        const third = await open('alpha/test.um')
+        expect(third.init.recovery?.root.text).toBe('第二次')
+        await save(third.panel,'第二次')
+        third.panel.dispose()
+        expect((await open('alpha/test.um')).init.recovery).toBeUndefined()
+        expect(fs.readdirSync(path.join(storage,'recovery-v1'))).toHaveLength(0)
+    })
+
+    it('文本保存失败与旧画布草稿并存，原生缓冲不能替换之前的恢复稿', async () => {
+        const storage = fs.mkdtempSync(path.join(tmpExtRoot,'profile-'))
+        const file = 'dual.um'
+        const raw = 'mindmap\n  root((原文件))'
+        state.files.set(file, raw)
+        await loadExtension(storage)
+        const open = async (dirty = false) => {
+            const panel = makePanel()
+            const doc = makeDoc(file, dirty ? 'mindmap\n  root((原生缓冲))' : raw,
+                { isDirty: dirty, onSave: async () => false })
+            await state.customEditors.get('unimap.editor').resolveCustomTextEditor(doc, panel)
+            await panel.emitMessage({ __onelookRpc:true, id:1, op:'init' })
+            return { panel, init: panel.messages.find((m: any) => m.id === 1).result }
+        }
+        const a = await open()
+        const doc = a.init.document.document
+        doc.root.text = '原画布草稿'
+        await a.panel.emitMessage({ __onelookDraft:true, document:doc })
+        a.panel.dispose()
+        const b = await open(true)
+        expect(b.init.unsaved).toBe(true)
+        expect(b.init.recovery).toBeUndefined()
+        await b.panel.emitMessage({ __onelookDraft:true, document:b.init.document.document })
+        b.panel.dispose()
+        expect((await open()).init.recovery.root.text).toBe('原画布草稿')
+    })
+
+    it('原画布不能在 Vault 换库后重载、另存副本或覆盖另一个同名文件', async () => {
+        const storage = fs.mkdtempSync(path.join(tmpExtRoot,'profile-'))
+        const file = 'protected.um'
+        const raw = 'mindmap\n  root((原文件))'
+        state.files.set(file, raw)
+        await loadExtension(storage)
+        const gateway: any = await import('../src/gateway')
+        const panel = makePanel()
+        await state.customEditors.get('unimap.editor').resolveCustomTextEditor(makeDoc(file,raw), panel)
+        await panel.emitMessage({ __onelookRpc:true, id:1, op:'init' })
+        const content = panel.messages.find((m: any) => m.id === 1).result.document
+        const vault = gateway.__mockClient.vault
+        const oldInfo = vault.info
+        vault.info = async () => ({name:'Other',root:'/tmp/different-vault'})
+        try {
+            for (const [i,op] of ['read','write','writeCopy'].entries()) {
+                await panel.emitMessage({ __onelookRpc:true, id:i+2, op, args:{ file, content } })
+                expect(panel.messages.find((m: any) => m.id === i+2)?.error).toContain('Vault')
+            }
+            expect(state.files.get(file)).toEqual(raw)
+        } finally { vault.info = oldInfo }
+    })
+
+    it('无法读取 .umt 时不允许把备用模板目录当成当前文件进行编辑', async () => {
+        await loadExtension()
+        const vscode: any = await import('vscode')
+        const gateway: any = await import('../src/gateway')
+        const create = vscode.window.createWebviewPanel
+        create.mockClear()
+        gateway.__mockClient.call = vi.fn(async () => { throw new Error('读取类型失败') })
+        try {
+            await state.commands.get('unimap.editNodeTypes')!()
+            expect(create).not.toHaveBeenCalled()
+            expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(expect.stringContaining('读取类型失败'))
+        } finally { delete gateway.__mockClient.call }
+    })
+
+    it('文本保存报错应保留原编辑器，不继续打开画布', async () => {
+        state.activeTextEditor = { document: makeDoc('write.um', 'mindmap\n  root((未保存))', {
+            isDirty: true, onSave: async () => { throw new Error('只读') },
+        }) }
+        await loadExtension()
+        await state.commands.get('unimap.openAsMap')!()
+        expect(state.executed.some(c => c.command === 'vscode.openWith')).toBe(false)
+    })
+
+    it('模板草稿尚未提交时禁止重载窗口，确认保存后恢复', async () => {
+        await loadExtension()
+        const vscode: any = await import('vscode')
+        const gateway: any = await import('../src/gateway')
+        const panel = makePanel(true)
+        gateway.__mockClient.call = vi.fn(async () => ({
+            config: { kind: 'unimap.types', version: 1, types: [] }, filePath: 'test.umt',
+        }))
+        vscode.window.createWebviewPanel.mockReturnValueOnce(panel)
+        try {
+            await state.commands.get('unimap.editNodeTypes')!()
+            await panel.emitMessage({ type: 'dirty', value: true })
+            await state.commands.get('unimap.saveAndReload')!()
+            expect(state.executed.some(c => c.command === 'workbench.action.reloadWindow')).toBe(false)
+            await panel.emitMessage({ type: 'dirty', value: false })
+            await state.commands.get('unimap.saveAndReload')!()
+            expect(state.executed.filter(c => c.command === 'workbench.action.reloadWindow')).toHaveLength(1)
+        } finally {
+            panel.dispose()
+            delete gateway.__mockClient.call
+        }
+    })
+
+    it('切到文本前只接受目标画布对应的保存回执，其他画布或普通洁净状态不能放行', async () => {
+        await loadExtension()
+        const provider = state.customEditors.get('unimap.editor')
+        const panels = [makePanel(false), makePanel(true)]
+        for (const [i, panel] of panels.entries()) {
+            const file = 'guard-' + i + '.um'
+            const raw = '---\napp: Unimap\nid: guard-' + i + '\n---\n\nmindmap\n  root((草稿))::id(r)\n'
+            state.files.set(file, raw)
+            await provider.resolveCustomTextEditor(makeDoc(file, raw), panel)
+        }
+        const [other, target] = panels
+        const open = state.commands.get('unimap.openAsText')!()
+        const id = target.messages.find((m: any) => m.action === 'flush-save')?.payload?.requestId
+        await other.emitMessage({ __onelookFlush: true, requestId: id, ok: true })
+        await target.emitMessage({ __onelookState: true, state: { dirty: false } })
+        await target.emitMessage({ __onelookFlush: true, requestId: 'stale', ok: true })
+        await target.emitMessage({ __onelookFlush: true, requestId: id, ok: false })
+        await open
+        expect(state.executed.some(c => c.command === 'vscode.openWith')).toBe(false)
+        expect(id).toBeTruthy()
+        const retry = state.commands.get('unimap.openAsPlainText')!()
+        const requests = target.messages.filter((m: any) => m.action === 'flush-save')
+        expect(requests[1].payload.requestId).not.toBe(id)
+        await target.emitMessage({ __onelookFlush: true, requestId: requests[1].payload.requestId, ok: true })
+        await retry
+        expect(state.executed.filter(c => c.command === 'vscode.openWith')).toHaveLength(1)
+    })
+
+    it('重载必须等所有画布确认，发送失败、已关闭和超时都中止', async () => {
+        await loadExtension()
+        const provider = state.customEditors.get('unimap.editor')
+        const panels = [makePanel(false), makePanel(true)]
+        for (const [i, panel] of panels.entries()) {
+            const file = 'reload-' + i + '.um'
+            const raw = '---\napp: Unimap\nid: reload-' + i + '\n---\n\nmindmap\n  root((草稿))::id(r)\n'
+            state.files.set(file, raw)
+            await provider.resolveCustomTextEditor(makeDoc(file, raw), panel)
+        }
+        const reload = state.commands.get('unimap.saveAndReload')!
+        const reloaded = () => state.executed.filter(c => c.command === 'workbench.action.reloadWindow')
+        const ack = (p: any, ok: boolean) => p.emitMessage({ __onelookFlush: true, ok,
+            requestId: p.messages.filter((m: any) => m.action === 'flush-save').at(-1)?.payload?.requestId })
+        vi.useFakeTimers()
+        try {
+            const slow = reload()
+            await ack(panels[0], true)
+            await vi.advanceTimersByTimeAsync(1200)
+            expect(reloaded()).toHaveLength(0)
+            await ack(panels[1], false)
+            await slow
+            const missing = reload()
+            await vi.advanceTimersByTimeAsync(60000)
+            await missing
+            expect(reloaded()).toHaveLength(0)
+            panels[0].webview.postMessage.mockResolvedValueOnce(false)
+            const unavailable = reload()
+            await ack(panels[1], true)
+            await unavailable
+            const closed = reload()
+            await ack(panels[0], true)
+            panels[1].dispose()
+            await closed
+            expect(reloaded()).toHaveLength(0)
+            const success = reload()
+            await ack(panels[0], true)
+            await success
+            expect(reloaded()).toHaveLength(1)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
     it('unimap.openAsText：切到原生纯文本视图前先向活跃 .um 画布发送 flush-save 并等待落盘完成，且打开 default 而非 mermaidEditor', async () => {
         state.files.set('flush.um', '---\napp: Unimap\nid: doc-flush\nname: 初始\nlayout: mind\ntheme: light\n---\n\nmindmap\n  root((初始))::id(r)\n')
         await loadExtension()
@@ -836,7 +1275,9 @@ describe('3. 严格文件隔离与双通道真源同步：绝不丢未保存编�
                                 },
                             },
                         },
-                    })
+                    }).then(() => panel.emitMessage({
+                        __onelookFlush: true, requestId: msg.payload?.requestId, ok: true,
+                    }))
                 }, 15)
             }
             return Promise.resolve(true)

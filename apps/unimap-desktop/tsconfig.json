@@ -34,6 +34,9 @@
             "@uni/unidataset/pointer": [
                 "../../packages/unidataset/src/pointer/index.ts"
             ],
+            "@uni/unidataset/medium": [
+                "../../packages/unidataset/src/medium/index.ts"
+            ],
             "@uni/unimap-engine": [
                 "../../packages/unimap-engine/src/index.ts"
             ],

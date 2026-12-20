@@ -34,10 +34,8 @@ export interface DatasetMetadata {
 
 // 1. Tables (多维表格)
 export type TableColumnType =
-  | 'text'
-  | 'number'
+  | import('../medium/index.js').BasicType
   | 'select'
-  | 'date'
   | 'relation'
   | 'formula';
 

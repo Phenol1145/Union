@@ -174,6 +174,38 @@ describe('UniMap 节点类型可视化编辑器（安全规范 / 归一化 / Slu
         ])
     })
 
+    it('保留六种基本值约束，未指定的槽位不补默认类型', () => {
+        const normalized = normalizeUmtConfig({
+            types: [{ id: 'record', slots: [
+                { role: 'title', label: '标题', valueType: 'text' },
+                { role: 'count', label: '计数', valueType: 'integer' },
+                { role: 'rate', label: '比率', valueType: 'number' },
+                { role: 'ok', label: '核对', valueType: 'boolean' },
+                { role: 'due', label: '截止', valueType: 'date', targetType: 'event', multiplicity: '?' },
+                { role: 'nil', label: '显式空值', valueType: 'null' },
+                { role: 'other', label: '其他' },
+            ] }],
+        })
+        const slots = normalized.types[0].slots
+        expect(slots.map(slot => slot.valueType)).toEqual(['text', 'integer', 'number', 'boolean', 'date', 'null', undefined])
+        expect(slots[4]).toMatchObject({ targetType: 'event', multiplicity: '?' })
+        expect(slots[6]).not.toHaveProperty('valueType')
+    })
+
+    it.each([
+        { role: 'new', label: '数量错误', valueType: 'integer', multiplicity: '2x' },
+        { role: 'new', label: '未知', valueType: 'float' },
+        { role: 'new', label: '误填空值', valueType: null },
+        { role: 'new', label: '' },
+        { role: 'sorry', label: '保留角色' },
+        { role: '', label: '无角色' },
+        { role: 'due', label: '重复' },
+    ])('已有约束的类型不能在保存时静默移除约束或改写角色 $label', (slot) => {
+        expect(() => normalizeUmtConfig({
+            types: [{ id: 'task', slots: [{ role: 'due', label: '截止', valueType: 'date' }, slot] }],
+        })).toThrow()
+    })
+
     it('deriveUniqueTypeId 与 deriveUniqueSlotRole：ASCII slug 化、中文回退与递增去重', () => {
         expect(deriveUniqueTypeId('Paper Note!', [])).toBe('paper-note')
         expect(deriveUniqueTypeId('Paper Note', ['paper-note', 'paper-note-2'])).toBe('paper-note-3')

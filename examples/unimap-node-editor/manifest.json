@@ -1,0 +1,9 @@
+{
+  "id": "unimap.node-editor",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "view.js",
+  "input": "catalog.v1",
+  "output": "edit.v1",
+  "capabilities": ["selection.emit", "edit.emit"]
+}

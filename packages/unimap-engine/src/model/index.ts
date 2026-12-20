@@ -85,6 +85,8 @@ export interface NodeData {
     excerpt?: { source: LiteratureSource; anchor?: string; text: string; contextBefore?: string; contextAfter?: string }
     /** 增量类型化树节点形态：'block'（类型化块）或 'edge-type'（边类型汇聚节点） */
     nodeKind?: 'block' | 'edge-type'
+    /** Medium 基本类型。正文是可编辑的值表示，旧文件默认按文本读取。 */
+    valueType?: 'text' | 'integer' | 'number' | 'boolean' | 'date' | 'null'
     /** 类型化块节点绑定的 UniDit 类型 ID */
     typeId?: string
     /** 边类型汇聚节点对应的槽位角色（如 'definition' / 'sorry'） */

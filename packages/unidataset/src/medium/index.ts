@@ -1,3 +1,5 @@
+import { basic, isBasicType } from './selection.js';
+export * from './selection.js';
 import type {
   Block, Medium, MediumErrorCode, MediumPath, MediumSelection, Origin, Pin, Scalar, Snapshot,
 } from './types.js';
@@ -109,23 +111,13 @@ function selection(raw: unknown, path: MediumPath): MediumSelection {
   }
 }
 
-function calendarDay(s: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || s.startsWith('0000')) return false;
-  const date = new Date(s + 'T00:00:00Z');
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === s;
-}
-
 function scalar({ type, value }: Obj, path: MediumPath): Scalar {
-  switch (type) {
-    case 'text': if (typeof value === 'string') return { type, value }; break;
-    case 'boolean': if (typeof value === 'boolean') return { type, value }; break;
-    case 'null': if (value === null) return { type, value }; break;
-    case 'integer': if (typeof value === 'number' && Number.isSafeInteger(value)) return { type, value }; break;
-    case 'number': if (typeof value === 'number' && Number.isFinite(value)) return { type, value }; break;
-    case 'date': if (typeof value === 'string' && calendarDay(value)) return { type, value }; break;
-    default: return fail([...path, 'type'], 'INVALID_VALUE');
+  if (!isBasicType(type)) return fail([...path, 'type'], 'INVALID_VALUE');
+  try {
+    return basic(type, value);
+  } catch {
+    return fail([...path, 'value'], 'INVALID_VALUE');
   }
-  return fail([...path, 'value'], 'INVALID_VALUE');
 }
 
 function block(raw: unknown, path: MediumPath, nested: Reader<Medium>): Block {

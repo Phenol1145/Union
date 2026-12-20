@@ -59,6 +59,7 @@ import type {
   UpdateProjectInput,
 } from '../manager/index.js';
 import { GatewayError, type UniGateway } from './index.js';
+import { WorkflowConflict } from '../manager/workflow.js';
 
 function reqStr(p: Record<string, unknown>, key: string, ...aliases: string[]): string {
   for (const k of [key, ...aliases]) {
@@ -158,6 +159,7 @@ function mapDesignError(err: unknown): GatewayError {
 }
 
 function mapManagerError(err: unknown): GatewayError {
+  if (err instanceof WorkflowConflict) return GatewayError.conflict(err.reason);
   if (err instanceof GatewayError) return err;
   if (err instanceof WebKernelError) {
     if (err.code === 'POLICY_BLOCKED') return new GatewayError('FORBIDDEN', err.message);
@@ -885,7 +887,39 @@ export function mountManagerNamespace(gateway: UniGateway): void {
       }
     },
 
+    workflowTarget: async (p) => {
+      try { return requireManager().workflow.target(p); }
+      catch (e) { throw mapManagerError(e); }
+    },
+
+    workflowStatus: async (p) => {
+      try { return requireManager().workflow.status(p); }
+      catch (e) { throw mapManagerError(e); }
+    },
+
+    workflowIssueCreate: async (p) => {
+      try {
+        const manager = requireManager();
+        const result = manager.workflow.create(p);
+        // Only notify listeners after the task and receipt have both committed.
+        if (!result.replayed) {
+          manager.profileService.safeSyncProjectProfile(result.projectId);
+          emitManagerUpdated('issue.created', {
+            entityKind: 'issue', entityId: result.issueId,
+            projectKey: result.projectKey, identifier: result.identifier,
+          });
+        }
+        return result;
+      } catch (e) {
+        throw mapManagerError(e);
+      }
+    },
+
     issueCreate: async (p) => {
+      // Never silently discard a workflow guard on the ordinary CRUD route.
+      if (['operationId', 'flowId', 'targetVersion', 'inputVersion'].some(key => Object.hasOwn(p, key))) {
+        throw GatewayError.invalidParams('Use manager.workflowIssueCreate for workflow writes');
+      }
       const input: CreateIssueInput = {
         projectIdOrKey: reqStr(p, 'projectIdOrKey', 'projectKey', 'projectId'),
         title: reqStr(p, 'title'),

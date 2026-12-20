@@ -1,0 +1,9 @@
+{
+  "id": "unistorage.cell-picker",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "view.js",
+  "input": "catalog.v1",
+  "output": "selection.v1",
+  "capabilities": ["selection.emit"]
+}

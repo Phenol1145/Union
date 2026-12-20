@@ -43,17 +43,17 @@ import {
 import {
     applyTypeMetadataEdit,
     deriveTypeSlug,
+    formatSlotDescription,
     formatTypeDescription,
     formatTypeSourceRelPath,
     inferArtifactSourceFromPath,
     isBuiltInType,
-    normalizeSlotMultiplicity,
     parseSlotSpecs,
     removeSlotFromList,
     renderTypeMarkdownTemplate,
-    updateSlotInList,
-    type UnionTypeMultiplicity,
+    validateSlotInput,
 } from './types/typeHelpers'
+import { configureSlots } from './types/slotEditor'
 import {
     UniditTypesTreeProvider,
     type TypeSchemaTreeNode,
@@ -1389,14 +1389,16 @@ export function activate(context: vscode.ExtensionContext): void {
 
             const slotsRaw = await vscode.window.showInputBox({
                 title: `新建类型：${name}`,
-                prompt: '输入槽位（逗号分隔，支持 名称:目标类型，可留空）',
+                prompt: '输入槽位名称，用逗号分隔。下一步可设置类型与重数，留空直接创建。',
                 placeHolder: '定义, 例子:concept, 反例',
+                validateInput: value => validateSlotInput(value, true),
             })
             if (slotsRaw === undefined) return
 
             const existingIds = typesTreeProvider.getTypes().map(t => t.id)
             const id = deriveTypeSlug(name, existingIds)
-            const slots = parseSlotSpecs(slotsRaw)
+            const slots = await configureSlots(vscode.window, parseSlotSpecs(slotsRaw), typesTreeProvider.getTypes())
+            if (!slots) return
 
             try {
                 await upsertType({ type: { id, name, slots } })
@@ -1448,9 +1450,9 @@ export function activate(context: vscode.ExtensionContext): void {
 
             const labelRaw = await vscode.window.showInputBox({
                 title: `为「${type.name}」添加槽位`,
-                prompt: '输入槽位名称（支持 名称:目标类型）',
-                placeHolder: '例如：例子 或 例子:concept',
-                validateInput: value => (value.trim() ? undefined : '槽位名称不能为空'),
+                prompt: '输入槽位名称，用逗号分隔。下一步可设置类型与重数。',
+                placeHolder: '例子:concept, 截止日期',
+                validateInput: validateSlotInput,
             })
             if (!labelRaw?.trim()) return
 
@@ -1460,26 +1462,9 @@ export function activate(context: vscode.ExtensionContext): void {
             )
             if (parsed.length === 0) return
 
-            const nextSlots = [...type.slots]
-            if (parsed.length === 1 && !parsed[0].targetType) {
-                const typeOptions: Array<vscode.QuickPickItem & { targetType?: string }> = [
-                    { label: '任意', description: '不限制目标类型', targetType: undefined },
-                    ...typesTreeProvider.getTypes().map(t => ({
-                        label: t.name,
-                        description: formatTypeDescription(t),
-                        targetType: t.id,
-                    })),
-                ]
-                const pickedTarget = await vscode.window.showQuickPick(typeOptions, {
-                    title: `槽位「${parsed[0].label}」的目标类型`,
-                    placeHolder: '选择目标类型，或选择「任意」',
-                })
-                if (!pickedTarget) return
-                if (pickedTarget.targetType) {
-                    parsed[0].targetType = pickedTarget.targetType
-                }
-            }
-            nextSlots.push(...parsed)
+            const added = await configureSlots(vscode.window, parsed, typesTreeProvider.getTypes())
+            if (!added) return
+            const nextSlots = [...type.slots, ...added]
 
             try {
                 await upsertType({ type: toTypeUpsertInput(type, nextSlots) })
@@ -1514,7 +1499,7 @@ export function activate(context: vscode.ExtensionContext): void {
                 const pickedSlot = await vscode.window.showQuickPick(
                     type.slots.map(s => ({
                         label: s.label,
-                        description: s.targetType || '任意',
+                        description: formatSlotDescription(s) ?? '不限',
                         role: s.role,
                     })),
                     { placeHolder: `选择要编辑「${type.name}」中的槽位` },
@@ -1524,79 +1509,14 @@ export function activate(context: vscode.ExtensionContext): void {
             }
 
             if (!type || !targetRole) return
-            const currentSlot = type.slots.find(s => s.role === targetRole)
-            if (!currentSlot) return
-
-            const labelRaw = await vscode.window.showInputBox({
-                title: `编辑槽位：${currentSlot.label}`,
-                prompt: '输入槽位显示名称',
-                value: currentSlot.label,
-                validateInput: value => (value.trim() ? undefined : '槽位名称不能为空'),
-            })
-            if (labelRaw === undefined || !labelRaw.trim()) return
-
-            const currentTarget = currentSlot.targetType?.trim() || undefined
-            const typeOptions: Array<vscode.QuickPickItem & { targetType?: string }> = [
-                {
-                    label: '任意',
-                    description: !currentTarget ? '不限制目标类型（当前）' : '不限制目标类型',
-                    targetType: undefined,
-                },
-                ...typesTreeProvider.getTypes().map(t => {
-                    const baseDesc = formatTypeDescription(t)
-                    const isCur = currentTarget === t.id
-                    return {
-                        label: t.name,
-                        description: isCur ? (baseDesc ? `${baseDesc} · 当前` : '当前') : baseDesc,
-                        targetType: t.id,
-                    }
-                }),
-            ]
-            const pickedTarget = await vscode.window.showQuickPick(typeOptions, {
-                title: `槽位「${labelRaw.trim()}」的目标类型`,
-                placeHolder: '选择目标类型，或选择「任意」',
-            })
-            if (!pickedTarget) return
-
-            const currentMult = normalizeSlotMultiplicity(currentSlot.multiplicity)
-            const multOptions: Array<vscode.QuickPickItem & { multiplicity: UnionTypeMultiplicity }> = [
-                {
-                    label: '任意多值 (*)',
-                    description: currentMult === '*' ? '0 或多个 (当前)' : '0 或多个',
-                    multiplicity: '*',
-                },
-                {
-                    label: '必选单值 (1)',
-                    description: currentMult === '1' ? '恰好 1 个 (当前)' : '恰好 1 个',
-                    multiplicity: '1',
-                },
-                {
-                    label: '可选单值 (?)',
-                    description: currentMult === '?' ? '0 或 1 个 (当前)' : '0 或 1 个',
-                    multiplicity: '?',
-                },
-                {
-                    label: '至少一个 (+)',
-                    description: currentMult === '+' ? '1 或多个 (当前)' : '1 或多个',
-                    multiplicity: '+',
-                },
-            ]
-            const pickedMult = await vscode.window.showQuickPick(multOptions, {
-                title: `槽位「${labelRaw.trim()}」的重数`,
-                placeHolder: '选择槽位重数（* / 1 / ? / +）',
-            })
-            if (!pickedMult) return
-
-            const nextSlots = updateSlotInList(type.slots, targetRole, {
-                label: labelRaw,
-                targetType: pickedTarget.targetType,
-                multiplicity: pickedMult.multiplicity,
-            })
+            const nextSlots = await configureSlots(vscode.window, type.slots, typesTreeProvider.getTypes(), targetRole)
+            const edited = nextSlots?.find(s => s.role === targetRole)
+            if (!nextSlots || !edited) return
 
             try {
                 await upsertType({ type: toTypeUpsertInput(type, nextSlots) })
                 await typesTreeProvider.refresh()
-                void vscode.window.showInformationMessage(`已更新槽位「${labelRaw.trim()}」`)
+                void vscode.window.showInformationMessage(`已更新槽位「${edited.label}」`)
             } catch (err) {
                 const msg = err instanceof Error ? err.message : String(err)
                 void vscode.window.showErrorMessage(`编辑槽位失败：${msg}`)
@@ -1626,7 +1546,7 @@ export function activate(context: vscode.ExtensionContext): void {
                 const pickedSlot = await vscode.window.showQuickPick(
                     type.slots.map(s => ({
                         label: s.label,
-                        description: s.targetType || '任意',
+                        description: formatSlotDescription(s) ?? '不限',
                         role: s.role,
                     })),
                     { placeHolder: `选择要从「${type.name}」移除的槽位` },

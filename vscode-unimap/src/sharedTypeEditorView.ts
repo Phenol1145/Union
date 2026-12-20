@@ -154,7 +154,7 @@ function mount(editor: Editor, post: Post) {
                 const choice = button('', (instance ? '引用 ' : '选用 ') + item.label, () => {
                     finder.close()
                     if (instance) apply({ input: { kind: 'ref', instanceId: item.id } }, 'instanceId')
-                    else apply({ targetType: item.id }, 'targetType')
+                    else apply(editor.typeOptions(slot).get(item.id)!.patch, 'targetType')
                 })
                 choice.append(el('small', item.reason))
                 if (item.preview) choice.append(el('span', item.preview, 'excerpt'))
@@ -205,25 +205,27 @@ function mount(editor: Editor, post: Post) {
         }
         const grid = el('div', '', 'grid')
         const target = slot.targetType ?? '*'
-        const targets: [string, string][] = []
-        for (const [id, name] of editor.targets()) targets.push([id, id === name ? name : name + ' · ' + id])
-        const targetPicker = select('targetType', targets, target, targetType => change({ targetType }, 'targetType'))
+        const options = editor.typeOptions(slot)
+        const selected = editor.typeKey(slot)
+        const targetPicker = select('targetType', [...options].map(([id, item]) => [id, item.label]), selected,
+            key => change(options.get(key)!.patch, 'targetType'))
         const counts: [string, string][] = [['1', '必选单值 (1)'], ['?', '可选单值 (?)'], ['*', '任意多值 (*)'], ['+', '至少一个 (+)']]
         const count = select('multiplicity', counts, editor.multiplicity(slot), multiplicity => change({ multiplicity }, 'multiplicity'))
-        grid.append(property('label', '字段名称'), property('role', '角色标识'), field('目标类型', targetPicker), field('数量', count))
+        grid.append(property('label', '字段名称'), property('role', '角色标识'), field('类型', targetPicker), field('数量', count))
         const kind = slot.input?.kind ?? 'hole'
-        const choices = Object.entries(editor.kinds).filter(([id]) => id === kind || editor.supports(target, id as typeof kind))
+        const literalType = slot.valueType ?? target
+        const choices = Object.entries(editor.kinds).filter(([id]) => id === kind || editor.supports(target, id as typeof kind, slot.valueType))
         const construction = select('kind', choices, kind, raw => {
             const kind = raw as keyof typeof editor.kinds
-            const value = target === 'null' ? 'null' : target === 'boolean' ? 'true' : ''
+            const value = literalType === 'null' ? 'null' : literalType === 'boolean' ? 'true' : ''
             change({ input: kind === 'value' ? { kind, value } : { kind } }, 'kind')
         })
         grid.append(field('初始内容', construction))
-        const instances = editor.matchingInstances(target)
+        const instances = editor.matchingInstances(target, slot.valueType)
         const item = instances.find(instance => instance.id === slot.input?.instanceId)
         if (kind === 'value') {
             const literal = input('value', slot.input?.value, value => editor.changeSlot(i, { input: { kind, value } }))
-            if (target === 'date') literal.placeholder = 'YYYY-MM-DD'
+            if (literalType === 'date') literal.placeholder = 'YYYY-MM-DD'
             grid.append(field('初始值', literal))
         } else if (kind === 'ref') {
             const refs: [string, string][] = [['', '选择已有实例']]
@@ -232,7 +234,8 @@ function mount(editor: Editor, post: Post) {
             grid.append(field('引用实例', ref))
         }
         const schema = editor.catalog.get(target)
-        const source = schema ? '工作区 · ' + (schema.description || schema.name + ' 有 ' + schema.slots.length + ' 个字段')
+        const source = slot.valueType ? options.get(selected)!.label + ' · 可直接输入'
+            : schema ? '工作区 · ' + (schema.description || schema.name + ' 有 ' + schema.slots.length + ' 个字段')
             : target === '*' ? '不限类型，可引用任意已授权实例'
             : editor.builtins.has(target) ? '内置 · 目标为' + editor.builtins.get(target) : '类型标识 · ' + target
         const reason = instances.length ? ' · ' + instances.length + ' 个实例符合字段要求' : ''
@@ -312,7 +315,6 @@ function mount(editor: Editor, post: Post) {
             const preview = editor.previewTemplate(id)
             const list = byId('preview')
             list.replaceChildren()
-            const names = editor.targets()
             for (const field of preview.fields) {
                 const current = editor.active!.entry.slots.find(slot => slot.role === field.role)
                 const title = current ? current.label + ' · ' + current.role : '新增字段 · ' + field.role
@@ -320,7 +322,8 @@ function mount(editor: Editor, post: Post) {
                 const initial = field.input
                 const kind = editor.kinds[initial?.kind ?? 'hole']
                 const value = initial?.value ?? initial?.instanceId
-                item.append(el('small', [names.get(field.targetType) ?? field.targetType, field.multiplicity, kind, value]
+                const typeName = editor.typeOptions(field).get(editor.typeKey(field))!.label
+                item.append(el('small', [typeName, field.multiplicity, kind, value]
                     .filter(text => text !== undefined).join(' · ')))
                 list.append(item)
             }

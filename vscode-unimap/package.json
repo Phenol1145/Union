@@ -344,7 +344,7 @@
       },
       {
         "command": "unimap.saveAndReload",
-        "title": "UniMap: 保存当前导图并重载扩展环境",
+        "title": "UniMap: 保存所有 UniMap 画布并重载窗口",
         "icon": "$(sync)"
       },
       {

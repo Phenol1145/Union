@@ -31,7 +31,8 @@ test('v2 negotiates the input kind and proposal capabilities independently of ca
   assert.deepEqual(await authorizeBlock(manifest, source, approval), manifest)
   assert.throws(() => validateManifest(manifest), /INCOMPATIBLE_API/)
   for (const change of [{ apiVersion: 1 }, { apiVersion: 3 }, { input: 'catalog.v1' },
-    { output: 'selection.v1' }, { capabilities: ['task.observe'] }, { capabilities: ['edit.write'] },
+    { output: 'selection.v1' }, { output: 'edit.v1' }, { capabilities: ['selection.emit', 'edit.emit'] },
+    { capabilities: ['task.observe'] }, { capabilities: ['edit.write'] },
     { capabilities: ['action.request', 'action.request'] }, { entry: '../outside.js' }, { version: 'latest' }]) {
     assert.throws(() => validateBlockManifest({ ...manifest, ...change }))
   }

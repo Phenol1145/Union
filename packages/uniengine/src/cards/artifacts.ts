@@ -12,6 +12,7 @@ import {
   DEFAULT_UNIANKI_TEMPLATE_CSS,
   UNIANKI_PRESETS_DIR,
   UNIANKI_TEMPLATES_DIR,
+  readUatSourceSlots,
   slugifyArtifactId,
 } from '../unidit/projection.js';
 import type {
@@ -198,6 +199,9 @@ function validateAndNormalizeUat(
   };
   if (typeof raw.sourceTypeId === 'string' && raw.sourceTypeId.trim()) {
     out.sourceTypeId = raw.sourceTypeId.trim();
+  }
+  if (raw.sourceSlots !== undefined) {
+    out.sourceSlots = readUatSourceSlots({ fields, sourceSlots: raw.sourceSlots });
   }
   return out;
 }

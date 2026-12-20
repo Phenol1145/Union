@@ -62,16 +62,21 @@ async function session(baseUrl, email, password, register) {
 async function checkVersions(api, trigger) {
   const steps = [trigger, trigger.nextAction, trigger.nextAction.nextAction]
   const names = [...new Set(steps.map(step => step.settings.pieceName))]
-  await poll('HTTP and Webhook pieces', async () => {
+  const listed = await poll('HTTP and Webhook pieces', async () => {
     const entries = await api('/pieces')
     const versions = new Map(entries.map(({ name, version }) => [name, version]))
     return names.every(name => versions.get(name)) && versions
   }, 600)
   for (const name of names) {
     const version = steps.find(step => step.settings.pieceName === name).settings.pieceVersion
+    console.log('Checking', name, version, '(catalog', listed.get(name) + ')')
     const path = '/pieces/' + encodeURIComponent(name) + '?version=' + encodeURIComponent(version)
     const piece = await poll(name + ' metadata', () => api(path).catch(error => {
       if (error.status !== 404) throw error
+      if (listed.get(name) !== version) {
+        throw new Error('Missing pinned ' + name + '@' + version + '. Catalog lists ' + listed.get(name) +
+          '. Verify both actions and the template before changing the pin.')
+      }
       return false
     }))
     for (const { settings } of steps.filter(step => step.settings.pieceName === name)) {
@@ -89,6 +94,10 @@ export async function provision(baseUrl, email, password) {
   // Schema 17 deliberately uses bare references. The importer adds .output in schema 22.
   const template = JSON.parse(await readFile(new URL('./flow.json', import.meta.url), 'utf8'))
   await checkVersions(api, template.trigger)
+  return publish(api, projectId, template)
+}
+
+async function publish(api, projectId, template) {
   const { id } = await api('/flows', { projectId, displayName: template.displayName })
   if (!id) throw new Error('Activepieces returned no flow ID')
   const path = '/flows/' + encodeURIComponent(id)
@@ -138,4 +147,83 @@ export async function verify(baseUrl, email, password, flowId, previousId) {
   const successId = await exercise('FLOW-1', 'SUCCEEDED')
   await exercise('OTHER-1', 'FAILED')
   return successId
+}
+
+// These flows exist only in the disposable stack, which opts into synthetic writes.
+// Reuse the exact same webhook and response actions as the read-only fixture.
+export async function verifyReplay(baseUrl, email, password, restartWorker) {
+  const { api, projectId } = await session(baseUrl, email, password, false)
+  const template = JSON.parse(await readFile(new URL('./flow.json', import.meta.url), 'utf8'))
+  const webhook = client(baseUrl)
+  async function action(name) {
+    const copy = structuredClone(template)
+    copy.displayName = 'Union replay check – ' + name
+    copy.trigger.nextAction.displayName = name
+    copy.trigger.nextAction.settings.input.url = 'http://adapter:8787/v1/issues/' + name
+    const id = await publish(api, projectId, copy)
+    return (body, code = 200) => webhook('/webhooks/' + encodeURIComponent(id) + '/sync', body, code)
+  }
+  const target = await action('target')
+  const create = await action('create')
+  const status = await action('status')
+  const { targetVersion } = await target({})
+  const operationId = crypto.randomUUID()
+  const title = 'Synthetic retry'
+  const command = { title, operationId, targetVersion, inputVersion: 'b'.repeat(64) }
+  const expected = { identifier: 'FLOW-2', title }
+  const first = await create(command)
+  if (!isDeepStrictEqual(first, expected)) throw new Error('Unexpected workflow write result')
+  const after = await target({})
+  if (after.targetVersion === targetVersion) throw new Error('Expected sequence to advance')
+  await restartWorker()
+  // Wait for the local service to return before replaying the same delivery.
+  await session(baseUrl, email, password, false)
+  const receipt = await status({ operationId })
+  if (receipt.status !== 'committed' || receipt.identifier !== expected.identifier || receipt.operationId !== operationId) {
+    throw new Error('Cannot reconcile the original write')
+  }
+  const replay = await create(command)
+  if (!isDeepStrictEqual(replay, expected)) throw new Error('Workflow replay changed the result')
+  await create({ ...command, title: 'Different input' }, 500)
+  await create({ ...command, operationId: crypto.randomUUID() }, 500)
+  if (!isDeepStrictEqual(await target({}), after)) throw new Error('Replay or conflict modified the project')
+}
+
+// Use the verified public HTTP/Webhook pieces. Neither template embeds credentials
+// nor accepts a user-supplied destination or RPC method.
+export async function formsTemplate(direction) {
+  if (!['ingest','produce'].includes(direction)) throw new Error('Unknown workflow')
+  const template = JSON.parse(await readFile(new URL('./flow.json', import.meta.url), 'utf8'))
+  template.displayName = direction === 'ingest' ? 'Union – Cell to independent map' : 'Union – Approved node to notes'
+  const action = template.trigger.nextAction
+  action.displayName = direction === 'ingest' ? 'Project the selected cell' : 'Commit the approved node'
+  action.settings.input.url = 'http://adapter:8787/v1/forms/' + direction
+  return template
+}
+
+export async function provisionForms(baseUrl, email, password) {
+  const {api,projectId} = await session(baseUrl,email,password,true)
+  const ingest = await formsTemplate('ingest')
+  await checkVersions(api,ingest.trigger)
+  const ids = {
+    ingest:await publish(api,projectId,ingest),
+    produce:await publish(api,projectId,await formsTemplate('produce')),
+  }
+  async function completed(direction,expected) {
+    const flowId = ids[direction]
+    const query = new URLSearchParams({projectId,flowId,limit:'20'})
+    await poll('verified ' + direction + ' runs',async () => {
+      const {data} = await api('/flow-runs?' + query)
+      const success = data.filter(run => run.flowId === flowId && run.status === 'SUCCEEDED')
+      if (success.length < expected) return false
+      for (const {id} of success) {
+        const run = await api('/flow-runs/' + encodeURIComponent(id))
+        if (/光合作用|改写|隐藏备注|细胞呼吸|Independent note|UNSELECTED_SIBLING|PRIVATE_ANNOTATION|source\.sqlite/.test(JSON.stringify(run))) {
+          throw new Error('Unexpected document data in a worker run')
+        }
+      }
+      return true
+    })
+  }
+  return {ids,completed}
 }

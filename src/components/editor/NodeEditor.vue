@@ -155,6 +155,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   save: [text: string]
+  draft: [input: { id: string; text: string } | null]
   cancel: []
   'update:language': [language: string]
 }>()
@@ -278,6 +279,11 @@ async function autoResize(): Promise<void> {
 }
 
 watch(editText, () => { void autoResize() })
+watch([editText, isLocalDirty], ([text, dirty]) => {
+  if (dirty && props.isEditing && props.targetId && !closing) {
+    emit('draft', text === props.text ? null : { id: props.targetId, text })
+  }
+})
 watch(() => props.scale, () => { if (props.isEditing) void autoResize() })
 
 // 代码高亮层：与 textarea 同字号/行高（inline 优先级覆盖 .node-editor-code 的 13px）
@@ -649,6 +655,7 @@ function outdentLines() {
 function saveAndClose() {
   if (!props.isEditing || closing) return
   closing = true
+  emit('draft', null)
   isLocalDirty.value = false
   releaseSession()
   // 保留首行缩进（Tab/空格），只去掉末尾空白；代码块与公式节点连开头空行也保留
@@ -665,6 +672,7 @@ function saveAndClose() {
 function cancelAndClose() {
   if (!props.isEditing || closing) return
   closing = true
+  emit('draft', null)
   isLocalDirty.value = false
   releaseSession()
   emit('cancel')

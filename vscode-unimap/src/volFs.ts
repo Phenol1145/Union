@@ -16,6 +16,7 @@ import {
     type UniditBindingPolicy,
     type UniditBindingRecord,
     type UniditBindingStatus,
+    type UniditCanonicalTypeSlot,
     type UniditCheckStaleInput,
     type UniditCheckStaleResult,
     type UniditClearShelfInput,
@@ -470,6 +471,7 @@ export interface UnionTypeSlot {
     role: string
     label: string
     targetType?: string
+    valueType?: UniditCanonicalTypeSlot['valueType']
     multiplicity?: string
     color?: string
     ankiField?: string

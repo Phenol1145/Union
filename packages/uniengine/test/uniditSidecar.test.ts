@@ -329,7 +329,8 @@ export class AuthService {
         });
         assert.equal(pbRes.applied, true);
         assert.match(kernels.vault.readText('docs/spec.md'), /Updated via two-way lens pushBack\./);
-        assert.equal(unidit.listBindings({ dstRelPath: 'docs/mirror.md' })[0].status, 'clean');
+        // Explicit pushBack only changed spec.md. The on-disk mirror still holds the previous version.
+        assert.equal(unidit.listBindings({ dstRelPath: 'docs/mirror.md' })[0].status, 'stale');
 
         // pinned 策略与 conflict 检测
         unidit.updatePolicy({ bindingId: bindAuto.binding.id, policy: 'pinned' });

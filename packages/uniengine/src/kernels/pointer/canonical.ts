@@ -2299,6 +2299,115 @@ function buildUnimapFileGraph(
   };
 }
 
+// Keep the receipt outside node props so custom graph entries and independent
+// bindings cannot be mistaken for generated children with the same label.
+interface MaterializedGraphReceipt {
+  inputHash: string;
+  members: Record<string, string>;
+  edges: Record<string, string>;
+}
+
+function graphDigest(value: unknown): string {
+  return sha256Hex(stableCanonicalJson(value));
+}
+
+// Pre-receipt databases can only be adopted as a whole. Match member data
+// and order bijectively, then compare the full multiset of resolved edges.
+function matchesLegacyGraph(current: DecomposeResult, nodes: FileSubNodeSpec[], edges: FileSubEdgeSpec[]): boolean {
+  if (!nodes.length || nodes.length !== current.members.length || edges.length !== current.internalEdges.length) {
+    return false;
+  }
+  const shape = (n: FileSubNodeSpec, order?: number) =>
+    graphDigest([n.kind, n.label, n.props ?? {}, n.contentHash, n.canonicalHash, order]);
+  const members = new Map<string, string>();
+  for (const entry of current.members) {
+    if (Object.keys(entry.props).length) return false;
+    members.set(shape(entry.node, entry.orderIndex), entry.node.id);
+  }
+  if (members.size !== nodes.length) return false;
+  const ids = new Map<string, string>();
+  for (const node of nodes) {
+    const digest = shape(node, node.orderIndex);
+    const id = members.get(digest);
+    if (!id || !node.key || ids.has(node.key)) return false;
+    members.delete(digest);
+    ids.set(node.key, id);
+  }
+  const expected = edges.map(e => graphDigest([
+    ids.get(e.src) ?? e.src, ids.get(e.dst) ?? e.dst, e.relType, e.props ?? {}, e.orderIndex,
+  ])).sort();
+  const actual = current.internalEdges.map(e =>
+    graphDigest([e.srcId, e.dstId, e.relType, e.props, e.orderIndex])).sort();
+  return expected.every((hash, i) => hash === actual[i]);
+}
+
+function refreshCategorizedGraph(
+  vault: VaultKernel,
+  pointer: PointerKernel,
+  file: PointerNode,
+  contentHash: string,
+  canonicalHash: string,
+  nodes: FileSubNodeSpec[],
+  edges: FileSubEdgeSpec[]
+): DecomposeResult {
+  const db = pointer.db;
+  const key = 'categorized-graph:v1:' + file.id;
+  const previous = db.getMeta<MaterializedGraphReceipt>(key);
+  const current = pointer.decompose(file.id);
+  const inputHash = graphDigest([nodes, edges]);
+  // Only retire entries whose identities and contents still match our last
+  // committed write. Keep legacy, edited and manually added entries intact.
+  const ownedMembers = current.members.filter(m => previous?.members[m.edgeId] === graphDigest(m));
+  const ownedEdges = current.internalEdges.filter(e => previous?.edges[e.id] === graphDigest(e));
+
+  if (file.contentHash !== contentHash || file.canonicalHash !== canonicalHash) {
+    pointer.updateNode(file.id, { contentHash, canonicalHash });
+  }
+  if (previous?.inputHash === inputHash &&
+      ownedMembers.length === Object.keys(previous.members).length &&
+      ownedEdges.length === Object.keys(previous.edges).length) {
+    return pointer.decompose(file.id);
+  }
+
+  for (const edge of ownedEdges) {
+    db.sqlExec('DELETE FROM edges WHERE id = ? AND scope_pointer_id = ?', [edge.id, file.id]);
+  }
+  for (const { edgeId } of ownedMembers) {
+    db.sqlExec('DELETE FROM edges WHERE id = ? AND src_id = ?', [edgeId, file.id]);
+  }
+
+  // Install the new edges before collecting old nodes. A Markdown link can
+  // refer to a previous member by its pointer ID.
+  const adopt = !previous && file.contentHash === contentHash && file.canonicalHash === canonicalHash &&
+    matchesLegacyGraph(current, nodes, edges);
+  const oldMembers = new Set(adopt ? [] : current.members.map(m => m.edgeId));
+  const oldEdges = new Set(adopt ? [] : current.internalEdges.map(e => e.id));
+  const next = adopt ? current : vault.registerFileSubgraph(file.id, nodes, edges, { replace: false });
+  for (const { node } of ownedMembers) {
+    // Cascading deletion would silently remove aliases and links from other graphs.
+    db.sqlExec(
+      `DELETE FROM nodes WHERE id = ?
+       AND NOT EXISTS (SELECT 1 FROM edges
+                       WHERE src_id = nodes.id OR dst_id = nodes.id OR scope_pointer_id = nodes.id)
+       AND NOT EXISTS (SELECT 1 FROM pointer_aliases WHERE pointer_id = nodes.id)
+       AND NOT EXISTS (SELECT 1 FROM unidit_bindings
+                       WHERE src_pointer_id = nodes.id OR dst_file_pointer_id = nodes.id OR pointer_id = nodes.id)
+       AND NOT EXISTS (SELECT 1 FROM unidit_shelf WHERE pointer_id = nodes.id)`,
+      [node.id]
+    );
+  }
+
+  const receipt: MaterializedGraphReceipt = {
+    inputHash,
+    members: Object.fromEntries(next.members.filter(m => !oldMembers.has(m.edgeId))
+      .map(m => [m.edgeId, graphDigest(m)])),
+    edges: Object.fromEntries(next.internalEdges.filter(e => !oldEdges.has(e.id))
+      .map(e => [e.id, graphDigest(e)])),
+  };
+  db.setMeta(key, receipt);
+  return next;
+}
+
 /**
  * 读取 Vault 内受支持文件，计算标准型与语法范畴图，
  * 为 vault.file Pointer 写入 canonical_hash 并物化 Symbol/Section 子图与语义边。
@@ -2345,91 +2454,91 @@ export function materializeCategorizedFile(
     throw new Error(`materializeCategorizedFile: 不支持的文件扩展名 "${ext || '<none>'}" (${normPath})`);
   }
 
-  // 确保 vault.file 节点存在
-  let fileNode: PointerNode | null = pointerKernel.resolve(fileUri);
-  if (!fileNode && options?.syncIfMissing !== false) {
-    vaultKernel.syncVaultToPointers();
-    fileNode = pointerKernel.resolve(fileUri);
-  }
-  if (!fileNode) {
-    const fileName = normPath.includes('/') ? normPath.slice(normPath.lastIndexOf('/') + 1) : normPath;
-    fileNode = pointerKernel.createAtom({
-      kind: 'vault.file',
-      label: fileName,
-      alias: fileUri,
-      contentHash: vaultKernel.computeFileHash(normPath),
-      canonicalHash: canonical.canonicalHash,
-      props: { relPath: normPath, name: fileName },
-    });
-  }
-
-  pointerKernel.setCanonicalHash(fileNode.id, canonical.canonicalHash);
-
-  const subNodes: FileSubNodeSpec[] = graph.nodes.map((n, idx) => ({
-    key: n.key,
-    kind: n.kind,
-    label: n.label,
-    props: {
-      ...(n.props ?? {}),
-      ...(n.parentKey ? { parentKey: n.parentKey } : {}),
-    },
-    contentHash: n.canonicalHash ?? null,
-    canonicalHash: n.canonicalHash ?? null,
-    orderIndex: n.orderIndex ?? idx,
-  }));
-
-  const knownKeys = new Set(graph.nodes.map((n) => n.key));
-  const internalEdges: FileSubEdgeSpec[] = [];
-
-  for (const edge of graph.edges) {
-    let dst = edge.dst;
-    if (!knownKeys.has(dst)) {
-      const existingTarget = pointerKernel.resolve(dst);
-      if (existingTarget) {
-        dst = existingTarget.id;
-      } else {
-        const targetKind =
-          edge.relType === 'CITES'
-            ? 'quote.citation_ref'
-            : edge.relType === 'LINKS_TO'
-              ? 'doc.link_target'
-              : edge.relType === 'IMPORTS'
-                ? 'code.external_module'
-                : 'code.external_symbol';
-        const targetHash = sha256Hex(stableCanonicalJson([targetKind, dst]));
-        subNodes.push({
-          key: dst,
-          kind: targetKind,
-          label: dst,
-          props: { ...(edge.props ?? {}), externalTarget: dst },
-          contentHash: targetHash,
-          canonicalHash: targetHash,
-          orderIndex: subNodes.length,
-        });
-        knownKeys.add(dst);
-      }
+  return pointerKernel.db.transaction(() => {
+    // 确保 vault.file 节点存在
+    let fileNode: PointerNode | null = pointerKernel.resolve(fileUri);
+    if (!fileNode && options?.syncIfMissing !== false) {
+      vaultKernel.syncVaultToPointers();
+      fileNode = pointerKernel.resolve(fileUri);
     }
-    internalEdges.push({
-      src: edge.src,
-      dst,
-      relType: edge.relType,
-      props: { ...(edge.props ?? {}), layer: edge.layer },
-      orderIndex: edge.orderIndex,
-    });
-  }
+    if (!fileNode) {
+      const fileName = normPath.includes('/') ? normPath.slice(normPath.lastIndexOf('/') + 1) : normPath;
+      fileNode = pointerKernel.createAtom({
+        kind: 'vault.file',
+        label: fileName,
+        alias: fileUri,
+        contentHash: vaultKernel.computeFileHash(normPath),
+        canonicalHash: canonical.canonicalHash,
+        props: { relPath: normPath, name: fileName },
+      });
+    }
 
-  const decomposed = vaultKernel.registerFileSubgraph(fileNode.id, subNodes, internalEdges, {
-    replace: true,
+    const subNodes: FileSubNodeSpec[] = graph.nodes.map((n, idx) => ({
+      key: n.key,
+      kind: n.kind,
+      label: n.label,
+      props: {
+        ...(n.props ?? {}),
+        ...(n.parentKey ? { parentKey: n.parentKey } : {}),
+      },
+      contentHash: n.canonicalHash ?? null,
+      canonicalHash: n.canonicalHash ?? null,
+      orderIndex: n.orderIndex ?? idx,
+    }));
+
+    const knownKeys = new Set(graph.nodes.map((n) => n.key));
+    const internalEdges: FileSubEdgeSpec[] = [];
+
+    for (const edge of graph.edges) {
+      let dst = edge.dst;
+      if (!knownKeys.has(dst)) {
+        const existingTarget = pointerKernel.resolve(dst);
+        if (existingTarget) {
+          dst = existingTarget.id;
+        } else {
+          const targetKind =
+            edge.relType === 'CITES'
+              ? 'quote.citation_ref'
+              : edge.relType === 'LINKS_TO'
+                ? 'doc.link_target'
+                : edge.relType === 'IMPORTS'
+                  ? 'code.external_module'
+                  : 'code.external_symbol';
+          const targetHash = sha256Hex(stableCanonicalJson([targetKind, dst]));
+          subNodes.push({
+            key: dst,
+            kind: targetKind,
+            label: dst,
+            props: { ...(edge.props ?? {}), externalTarget: dst },
+            contentHash: targetHash,
+            canonicalHash: targetHash,
+            orderIndex: subNodes.length,
+          });
+          knownKeys.add(dst);
+        }
+      }
+      internalEdges.push({
+        src: edge.src,
+        dst,
+        relType: edge.relType,
+        props: { ...(edge.props ?? {}), layer: edge.layer },
+        orderIndex: edge.orderIndex,
+      });
+    }
+
+    const decomposed = refreshCategorizedGraph(
+      vaultKernel, pointerKernel, fileNode, sha256Hex(text), canonical.canonicalHash, subNodes, internalEdges
+    );
+
+    return {
+      relPath: normPath,
+      fileUri,
+      filePointerId: fileNode.id,
+      canonical,
+      graph,
+      nodeCount: decomposed.members.length,
+      edgeCount: decomposed.internalEdges.length,
+      decomposed,
+    };
   });
-
-  return {
-    relPath: normPath,
-    fileUri,
-    filePointerId: fileNode.id,
-    canonical,
-    graph,
-    nodeCount: decomposed.members.length,
-    edgeCount: decomposed.internalEdges.length,
-    decomposed,
-  };
 }

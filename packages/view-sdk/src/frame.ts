@@ -4,7 +4,10 @@ export function isolatedFrame(): HTMLIFrameElement {
   frame.sandbox.add('allow-scripts')
   frame.referrerPolicy = 'no-referrer'
   frame.allow = "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
-  const nonce = crypto.randomUUID().replaceAll('-', '')
+  // srcdoc inherits the enclosing Webview's CSP, including its per-document nonce.
+  const inherited = document.querySelector('meta[name="union-view-nonce"]')?.getAttribute('content')
+  const nonce = inherited && /^[A-Za-z0-9+/_-]{22,128}={0,2}$/.test(inherited)
+    ? inherited : crypto.randomUUID().replace(/-/g, '')
   frame.srcdoc = `<!doctype html>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
@@ -37,6 +40,7 @@ export function isolatedFrame(): HTMLIFrameElement {
     }
     const api = Object.freeze(capabilities ? methods : {
       select(id) { port.postMessage({ kind: 'select', id }) },
+      edit(id, text) { port.postMessage({ kind: 'edit', id, text }) },
       observeTask(listener) {
         if (!listeners.size) port.postMessage({ kind: 'watch' })
         listeners.add(listener)

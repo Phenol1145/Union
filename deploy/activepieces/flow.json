@@ -9,7 +9,7 @@
     "valid": true,
     "settings": {
       "pieceName": "@activepieces/piece-webhook",
-      "pieceVersion": "0.2.1",
+      "pieceVersion": "0.3.1",
       "triggerName": "catch_webhook",
       "input": { "authType": "none", "authFields": {} },
       "propertySettings": {
@@ -73,7 +73,7 @@
         "skip": false,
         "settings": {
           "pieceName": "@activepieces/piece-webhook",
-          "pieceVersion": "0.2.1",
+          "pieceVersion": "0.3.1",
           "actionName": "return_response",
           "input": {
             "responseType": "json",

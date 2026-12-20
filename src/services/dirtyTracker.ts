@@ -1,3 +1,4 @@
+import { shallowReactive } from 'vue'
 import type { AnyDocument } from '@/types'
 import { isMindMapDocument } from '@/types'
 
@@ -19,20 +20,20 @@ export interface DirtyTracker {
     renamePath(oldPath: string, newPath: string): void
 }
 
-function keyOf(doc: AnyDocument): string {
+export function documentKey(doc: AnyDocument): string {
     return JSON.stringify({ ...doc, updatedAt: 0 })
 }
 
 export function createDirtyTracker(): DirtyTracker {
-    const lastSaved = new Map<string, string>()
+    const lastSaved = shallowReactive(new Map<string, string>())
     const pathMap = new Map<string, string>()
 
     return {
         isDirty(doc) {
-            return lastSaved.get(doc.id) !== keyOf(doc)
+            return lastSaved.get(doc.id) !== documentKey(doc)
         },
         markSaved(doc) {
-            lastSaved.set(doc.id, keyOf(doc))
+            lastSaved.set(doc.id, documentKey(doc))
         },
         forget(id) {
             lastSaved.delete(id)
@@ -42,7 +43,7 @@ export function createDirtyTracker(): DirtyTracker {
             if (isMindMapDocument(doc) && doc.root) {
                 doc.root.text = newName
             }
-            lastSaved.set(doc.id, keyOf(doc))
+            lastSaved.set(doc.id, documentKey(doc))
         },
         renamePath(oldPath: string, newPath: string) {
             const val = pathMap.get(oldPath)

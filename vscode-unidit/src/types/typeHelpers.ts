@@ -2,14 +2,32 @@
  * Union Type & Template Hub — 纯函数辅助模块（无 VSCode 运行时依赖，便于单测）
  */
 
+import type { UnionTypeSlot as GatewaySlot } from '@uni/gateway-client'
+
 export type UnionTypeMultiplicity = '1' | '?' | '*' | '+'
 
 export interface UnionTypeSlot {
     role: string
     label: string
     targetType?: string
+    valueType?: GatewaySlot['valueType']
     multiplicity?: string
     ankiField?: string
+}
+
+export type SlotValueType = NonNullable<UnionTypeSlot['valueType']>
+
+export const SLOT_VALUE_TYPE_LABELS: Record<SlotValueType, string> = {
+    text: '文本',
+    integer: '整数',
+    number: '实数',
+    boolean: '布尔值',
+    date: '日期',
+    null: '显式空值',
+}
+
+function formatSlotValueType(valueType: SlotValueType): string {
+    return `${SLOT_VALUE_TYPE_LABELS[valueType]} (${valueType})`
 }
 
 const CANONICAL_MULTIPLICITIES = new Set<UnionTypeMultiplicity>(['1', '?', '*', '+'])
@@ -205,15 +223,26 @@ export function parseSlotSpecs(
     return slots
 }
 
+/** 输入阶段指出不支持的重数，避免保存时被归一化成无约束。 */
+export function validateSlotInput(input: string, allowEmpty = false): string | undefined {
+    if (!input.trim() && allowEmpty) return undefined
+    const slots = parseSlotSpecs(input)
+    if (!slots.length) return '槽位名称不能为空'
+    const invalid = slots.find(slot => slot.multiplicity && !normalizeSlotMultiplicity(slot.multiplicity))
+    if (invalid) return `「${invalid.label}」的重数「${invalid.multiplicity}」无效，请用 1、?、+、* 或留空`
+    return undefined
+}
+
 /** 格式化类型顶层节点的副文本（0 槽位时不显示冗余文案） */
 export function formatTypeDescription(type: Pick<UnionTypeSchema, 'slots'>): string | undefined {
     const count = type.slots.length
     return count > 0 ? `${count} 槽位` : undefined
 }
 
-/** 格式化槽位子节点的副文本：`targetType · multiplicity` */
-export function formatSlotDescription(slot: Pick<UnionTypeSlot, 'targetType' | 'multiplicity'>): string | undefined {
-    const text = [slot.targetType, slot.multiplicity].filter(Boolean).join(' · ')
+/** 格式化槽位子节点的目标类型、基本值类型和重数。 */
+export function formatSlotDescription(slot: Pick<UnionTypeSlot, 'targetType' | 'valueType' | 'multiplicity'>): string | undefined {
+    const value = slot.valueType && formatSlotValueType(slot.valueType)
+    const text = [slot.targetType, value, slot.multiplicity].filter(Boolean).join(' · ')
     return text || undefined
 }
 
@@ -281,6 +310,9 @@ export function buildSlotTooltip(
         `角色：${slot.role}`,
         targetLine,
     ]
+    if (slot.valueType) {
+        lines.push(`基本值类型：${formatSlotValueType(slot.valueType)}`)
+    }
     if (slot.multiplicity) {
         lines.push(`重数：${slot.multiplicity}`)
     }
@@ -313,11 +345,12 @@ export function applyTypeMetadataEdit(
 /**
  * 原地更新指定 role 的槽位属性（保持槽位顺序与 role / ankiField 不变），返回新数组。
  * 当 targetType 为空或 undefined 时清除目标类型限制（即「任意」）。
+ * 省略 valueType 保留原约束，显式传 undefined 清除约束，字符串 'null' 限定为显式空值。
  */
 export function updateSlotInList(
     slots: readonly UnionTypeSlot[],
     targetRole: string,
-    patch: { label: string; targetType?: string; multiplicity?: string },
+    patch: Pick<UnionTypeSlot, 'label' | 'targetType' | 'valueType' | 'multiplicity'>,
 ): UnionTypeSlot[] {
     return slots.map(slot => {
         if (slot.role !== targetRole) {
@@ -335,6 +368,10 @@ export function updateSlotInList(
         const normalizedMult = normalizeSlotMultiplicity(patch.multiplicity)
         if (normalizedMult) {
             next.multiplicity = normalizedMult
+        }
+        const valueType = 'valueType' in patch ? patch.valueType : slot.valueType
+        if (valueType !== undefined) {
+            next.valueType = valueType
         }
         if (slot.ankiField !== undefined) {
             next.ankiField = slot.ankiField

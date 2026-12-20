@@ -225,6 +225,14 @@ describe('UniDit Type & Template Registry + Gateway RPC + RemoteClient', () => {
         const got = await direct.unidit.types.get({ id: 'paper-note' });
         assert.equal(got.type?.name, '文献笔记');
 
+        await assert.rejects(
+          () => direct.unidit.types.upsert({ type: {
+            id: 'invalid-value-type', name: '错误示例',
+            slots: [{ role: 'def', label: '定义', valueType: 'concept' as never }],
+          } }),
+          (err: unknown) => err instanceof GatewayClientError && err.code === 'INVALID_PARAMS'
+        );
+
         // 删除内置类型 task 并通过 resetBuiltins 恢复
         const delTask = await direct.unidit.types.delete({ id: 'task' });
         assert.deepEqual(delTask, { ok: true, id: 'task' });
@@ -279,7 +287,7 @@ describe('UniDit Type & Template Registry + Gateway RPC + RemoteClient', () => {
             id: 'reading-card',
             name: '读书卡片',
             slots: [
-              { role: 'quote', label: '摘录', multiplicity: '+' },
+              { role: 'quote', label: '摘录', multiplicity: '+', valueType: 'text' },
               { role: 'thought', label: '思考', multiplicity: '*' },
             ],
           },
@@ -288,6 +296,8 @@ describe('UniDit Type & Template Registry + Gateway RPC + RemoteClient', () => {
 
         const fetched = await client.unidit.types.get({ id: 'reading-card' });
         assert.equal(fetched.type?.name, '读书卡片');
+        assert.equal(fetched.type?.slots[0]?.valueType, 'text');
+        assert.equal(fetched.type?.slots[1]?.valueType, undefined);
 
         const deleted = await client.unidit.types.delete({ id: 'reading-card' });
         assert.deepEqual(deleted, { ok: true, id: 'reading-card' });

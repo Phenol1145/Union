@@ -1,0 +1,33 @@
+# Opt-in synthetic pilot only. The callback on 8787 is never published on the host.
+services:
+  adapter:
+    command: ["node", "/opt/union/forms-app.mjs", "--compose"]
+    environment:
+      WORKBENCH_PORT: "${WORKBENCH_PORT:?set a loopback port}"
+      INGEST_FLOW: "${INGEST_FLOW:-}"
+      PRODUCE_FLOW: "${PRODUCE_FLOW:-}"
+    ports:
+      - "127.0.0.1:${WORKBENCH_PORT}:8788"
+    volumes:
+      # The image ships /home/node owned by the unprivileged node user.
+      # Reopen both SQLite files on restart. The one-shot runner removes this project volume.
+      - pilot-data:/home/node
+      - type: bind
+        source: ./dist/forms-app.mjs
+        target: /opt/union/forms-app.mjs
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ../../dist
+        target: /opt/union/web
+        read_only: true
+        bind:
+          create_host_path: false
+    # Docker does not publish ports from a container attached solely to an internal bridge.
+    networks:
+      workbench: {}
+networks:
+  workbench: {}
+volumes:
+  pilot-data: {}

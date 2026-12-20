@@ -1,20 +1,29 @@
 import { timingSafeEqual } from 'node:crypto'
-import { GatewayRemoteClient } from '../../packages/gateway-client/dist/index.js'
+import { GatewayClientError, GatewayRemoteClient } from '../../packages/gateway-client/dist/index.js'
 
-const routes = new Map([['/v1/issues/read', 'read'], ['/v1/issues/create', 'create']])
+const fields = {
+  read: ['identifier'], target: [], status: ['operationId'],
+  create: ['operationId', 'inputVersion', 'targetVersion', 'title'],
+}
+const routes = new Map(Object.keys(fields).map(action => ['/v1/issues/' + action, action]))
+const digest = /^[0-9a-f]{64}$/
+const operationId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
+const issueId = /^iss_[0-9A-HJKMNP-TV-Z]{26}$/
 const maxBytes = 16 * 1024
 const validSecret = value => typeof value === 'string' && /^[!-~]{24,256}$/.test(value)
 
 function grants(permissions, gatewayToken) {
   if (!Array.isArray(permissions) || permissions.length === 0) throw new Error('Missing grants')
   const seen = new Set()
-  return permissions.map(({ token, actions }) => {
+  return permissions.map(({ token, actions, flowId }) => {
     if (!validSecret(token) || token === gatewayToken || seen.has(token) ||
-        !Array.isArray(actions) || !actions.length || actions.some(a => a !== 'read' && a !== 'create')) {
+        !Array.isArray(actions) || !actions.length || actions.some(a => a !== 'read' && a !== 'create') ||
+        (actions.includes('create') && (typeof flowId !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(flowId) ||
+          flowId === gatewayToken || permissions.some(grant => grant.token === flowId)))) {
       throw new Error('Invalid workflow grant')
     }
     seen.add(token)
-    return { bearer: Buffer.from('Bearer ' + token), actions: new Set(actions) }
+    return { bearer: Buffer.from('Bearer ' + token), actions: new Set(actions), flowId }
   })
 }
 
@@ -54,7 +63,7 @@ export function createAdapter({ gatewayUrl, gatewayToken, projectId, projectKey,
     const supplied = Buffer.from(req.headers.authorization ?? '')
     const grant = allowed.find(({ bearer }) => bearer.length === supplied.length && timingSafeEqual(bearer, supplied))
     if (!grant) return fail(401, 'UNAUTHORIZED')
-    if (!grant.actions.has(action)) return fail(403, 'FORBIDDEN')
+    if (!grant.actions.has(action === 'read' ? 'read' : 'create')) return fail(403, 'FORBIDDEN')
     if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) return fail(415, 'JSON_REQUIRED')
     if (Number(req.headers['content-length']) > maxBytes) return fail(413, 'TOO_LARGE')
     let input
@@ -70,28 +79,62 @@ export function createAdapter({ gatewayUrl, gatewayToken, projectId, projectKey,
     } catch {
       return fail(400, 'INVALID_JSON')
     }
-    const key = action === 'read' ? 'identifier' : 'title'
-    if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== 1 ||
-        !Object.hasOwn(input, key) || typeof input[key] !== 'string') return fail(400, 'INVALID_INPUT')
+    const keys = fields[action]
+    if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== keys.length ||
+        !keys.every(key => Object.hasOwn(input, key) && typeof input[key] === 'string')) return fail(400, 'INVALID_INPUT')
     if (action === 'read' && !identifierPattern.test(input.identifier)) return fail(403, 'WRONG_TARGET')
-    if (action === 'create' && (!input.title.trim() || input.title.length > 200 || /[\r\n\0]/.test(input.title))) {
-      return fail(400, 'INVALID_TITLE')
-    }
-    try {
-      const item = action === 'read'
-        ? await client.manager.issueGet({ idOrIdentifier: input.identifier })
-        : await client.manager.issueCreate({ projectIdOrKey: projectId, expectedProjectKey: projectKey, title: input.title.trim() })
-      if (action === 'read' && item === null) return fail(404, 'NOT_FOUND')
-      if (item?.projectId !== projectId || item?.projectKey !== projectKey ||
-          typeof item.identifier !== 'string' || !identifierPattern.test(item.identifier) ||
-          typeof item.title !== 'string' ||
-          (action === 'read' ? input.identifier !== item.identifier : input.title.trim() !== item.title)) {
-        return fail(502, 'INVALID_RESULT')
+    if (keys.includes('operationId') && !operationId.test(input.operationId)) return fail(400, 'INVALID_OPERATION')
+    if (action === 'create') {
+      if (!digest.test(input.inputVersion) || !digest.test(input.targetVersion)) return fail(400, 'INVALID_VERSION')
+      if (!input.title || input.title !== input.title.trim() || input.title.length > 200 || /[\r\n\0]/.test(input.title)) {
+        return fail(400, 'INVALID_TITLE')
       }
-      return reply(res, action === 'read' ? 200 : 201, { identifier: item.identifier, title: item.title })
-    } catch {
-      // Upstream error messages can include private data. Never echo or log them.
-      return fail(502, 'GATEWAY_FAILURE')
+    }
+    const scope = { projectId, projectKey, flowId: grant.flowId }
+    const sameProject = item => item?.projectId === projectId && item.projectKey === projectKey
+    const validId = item => typeof item.identifier === 'string' && identifierPattern.test(item.identifier)
+    const uncertain = () => reply(res, 503, { error: 'OUTCOME_UNKNOWN', operationId: input.operationId })
+    const invalid = () => action === 'create' ? uncertain() : fail(502, 'INVALID_RESULT')
+    try {
+      if (action === 'read') {
+        const item = await client.manager.issueGet({ idOrIdentifier: input.identifier })
+        if (item === null) return fail(404, 'NOT_FOUND')
+        if (!sameProject(item) || item.identifier !== input.identifier || typeof item.title !== 'string') return invalid()
+        return reply(res, 200, { identifier: item.identifier, title: item.title })
+      }
+      // Dedicated RPCs fail closed against pre-migration servers. Never fall back
+      // to issueCreate, which does not provide atomic receipts.
+      const params = { ...scope, ...input }
+      const item = action === 'target' ? await client.manager.workflowTarget(scope)
+        : action === 'status' ? await client.manager.workflowStatus(params)
+        : await client.manager.workflowIssueCreate(params)
+      if (!sameProject(item) || item.flowId !== grant.flowId) return invalid()
+      if (action === 'target') {
+        if (typeof item.targetVersion !== 'string' || !digest.test(item.targetVersion)) return invalid()
+        return reply(res, 200, { targetVersion: item.targetVersion })
+      }
+      if (item.operationId !== input.operationId) return invalid()
+      if (action === 'status' && ['not_found', 'stale', 'unknown'].includes(item.status)) {
+        return reply(res, 200, { status: item.status, operationId: input.operationId })
+      }
+      if (item.status !== 'committed' || !validId(item) || typeof item.issueId !== 'string' || !issueId.test(item.issueId) ||
+          typeof item.inputVersion !== 'string' || !digest.test(item.inputVersion) ||
+          typeof item.targetVersion !== 'string' || !digest.test(item.targetVersion)) return invalid()
+      const { identifier, inputVersion, targetVersion } = item
+      if (action === 'status') {
+        return reply(res, 200, { status: 'committed', operationId: input.operationId, identifier, inputVersion, targetVersion })
+      }
+      if (inputVersion !== input.inputVersion || targetVersion !== input.targetVersion ||
+          typeof item.replayed !== 'boolean') return invalid()
+      return reply(res, item.replayed ? 200 : 201, { identifier, title: input.title })
+    } catch (error) {
+      // Only protocol-defined errors are safe to expose. An interrupted write
+      // might have committed. Reconcile it under the same operation ID.
+      if (error instanceof GatewayClientError && error.code === 'CONFLICT' &&
+          ['STALE_TARGET', 'OPERATION_CONFLICT', 'OUTCOME_UNKNOWN'].includes(error.message)) {
+        return fail(409, error.message)
+      }
+      return action === 'create' ? uncertain() : fail(502, 'GATEWAY_FAILURE')
     }
   }
 }

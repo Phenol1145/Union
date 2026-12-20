@@ -29,7 +29,7 @@ vi.mock('vscode', () => ({
     ViewColumn: { Active: 1 },
 }))
 vi.mock('../src/nodeTypesEditorHtml', () => ({ renderSharedTypeEditorHtml: () => '<html></html>' }))
-import { openSharedTypePanel, saveActiveSharedType, closeSharedTypePanel } from '../src/nodeTypesEditor'
+import { openSharedTypePanel, saveActiveSharedType, closeSharedTypePanel, hasPendingNodeTypeEdits } from '../src/nodeTypesEditor'
 
 let dir: string
 const alpha = { id: 'a', name: '甲', slots: [], badgeColor: '#012345', ankiProjection: { front: 'F' } }
@@ -82,9 +82,12 @@ describe('shared UniDit and UniMap editor', () => {
     it('requires explicit recovery after reopen and matches request, generation, type and workspace', async () => {
         const { deps, call } = setup()
         await openSharedTypePanel(deps, { typeId: 'a' })
+        expect(hasPendingNodeTypeEdits()).toBe(false)
         await mock.panels[0].emit(edit('未保存', 1))
+        expect(hasPendingNodeTypeEdits()).toBe(true)
         closeSharedTypePanel()
         await openSharedTypePanel(deps, { typeId: 'a' })
+        expect(hasPendingNodeTypeEdits()).toBe(true)
         const p = mock.panels[1]
         await p.emit({ type: 'ready' })
         expect(p.messages[0].drafts[0]).toMatchObject({ typeId: 'a', entry: { name: '未保存' } })
@@ -97,6 +100,7 @@ describe('shared UniDit and UniMap editor', () => {
             type: { badgeColor: '#012345', ankiProjection: { front: 'F' } } })
         expect(params.requestId).toBeTruthy()
         expect(files()).toHaveLength(0)
+        expect(hasPendingNodeTypeEdits()).toBe(false)
     })
 
     it('does not clear the next generation or switch edits on a late save', async () => {
@@ -114,6 +118,7 @@ describe('shared UniDit and UniMap editor', () => {
         await p.emit({ type: 'select', typeId: 'b' })
         finish()
         await first
+        expect(hasPendingNodeTypeEdits()).toBe(true)
         expect(files()).toHaveLength(1)
         expect(readFileSync(join(dir, files()[0]), 'utf8')).toContain('second')
         await p.emit(edit('second', 2, 'save'))
@@ -121,6 +126,35 @@ describe('shared UniDit and UniMap editor', () => {
         await p.emit({ type: 'select', typeId: 'a' })
         await p.emit(edit('second', 2, 'save'))
         expect(call.mock.calls.at(-1)![1].revision).toBe('a1')
+    })
+
+    it('protects unsaved input during reload even when the host cannot write the recovery file', async () => {
+        const { deps } = setup()
+        const { writeFileSync, unlinkSync } = await import('node:fs')
+        await openSharedTypePanel(deps, { typeId: 'a' })
+        const p = mock.panels[0]
+        const blocker = join(dir, 'type-drafts-v1')
+        writeFileSync(blocker, '')
+        await p.emit(edit('未写入', 1))
+        expect(p.messages.at(-1)).toMatchObject({ type: 'status', state: 'error' })
+        expect(hasPendingNodeTypeEdits()).toBe(true)
+        unlinkSync(blocker)
+        await p.emit(edit('未写入', 1, 'save'))
+        expect(hasPendingNodeTypeEdits()).toBe(false)
+    })
+
+    it('keeps the draft if a gateway acknowledges a save but drops the selected value type', async () => {
+        const { deps, call, catalog } = setup()
+        await openSharedTypePanel(deps, { typeId: 'a' })
+        const p = mock.panels[0]
+        const slot = { role: 'mass', label: '质量', targetType: '*' }
+        call.mockImplementationOnce(async (_op, params) => ({ ...catalog, ...params, status: 'saved',
+            config: { ...catalog.config, types: [{ ...alpha, slots: [slot] }] },
+            revision: 'a1', revisions: { a: 'a1', b: 'b0' } }))
+        await p.emit({ ...edit('甲', 1, 'save'), entry: { ...alpha, slots: [{ ...slot, valueType: 'number' }] } })
+        expect(p.messages.at(-1)).toMatchObject({ type: 'status', state: 'error', message: expect.stringMatching(/字段类型/) })
+        expect(hasPendingNodeTypeEdits()).toBe(true)
+        expect(JSON.parse(readFileSync(join(dir, files()[0]), 'utf8')).entry.slots[0].valueType).toBe('number')
     })
 
     it('retains a failed projection and retries the same semantic revision without saving again', async () => {

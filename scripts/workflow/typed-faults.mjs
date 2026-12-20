@@ -92,6 +92,7 @@ async function plugin(snapshot) {
   // Inject the iframe's failed response on the real SDK channel, followed by stale events.
   globalThis.window = { setTimeout }
   globalThis.document = {
+    querySelector: () => null,
     createElement: () => ({
       sandbox: new Set(), remove() { removed++ },
       contentWindow: {

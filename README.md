@@ -2,7 +2,15 @@
 
 Union 将思维导图、文献批注、间隔复习和计算笔记本接入同一个 VS Code 工作区。各扩展提供编辑器与侧边栏，UniEngine 负责数据读写、检索和工具调用。UniMap 的前端也可以作为独立 Web 应用运行。
 
-[扩展包清单](vscode-union/package.json) · [架构说明](DESCRIPTION.md) · [源码导航](CODEBASE_NAVIGATOR.md) · [来源与许可](THIRD_PARTY_NOTICES.md)
+[VS Code 日常编辑](docs/guide/vscode-editing.md) · [扩展包清单](vscode-union/package.json) · [架构说明](DESCRIPTION.md) · [源码导航](CODEBASE_NAVIGATOR.md) · [来源与许可](THIRD_PARTY_NOTICES.md)
+
+## 双向工作流试点
+
+[数据分层、统一类型编辑与插件联动设计](docs/design/union-forms-and-types.md)涵盖当前实现、隔离复现实验和后续迁移顺序。
+
+用 UniStorage 检索并选择单元格，导出独立的 `.um`。在 UniMap 编辑一个节点，预览后写入另一集合，再按操作号查回。工作台支持单独构建和替换两块视图。可选本地执行或 Activepieces 社区版编排。
+
+[启动、试用与回退](docs/guide/workflow-pilot.md) · [合流验收](docs/guide/workflow-integration.md) · [Medium 基本值与观察记录](docs/guide/medium-types.md) · [独立 SVG](docs/guide/design-medium.md) · [数据约定](docs/superpowers/specs/2026-12-16-three-forms.md) · [迁移计划](docs/superpowers/plans/2026-12-16-union-workflow.md)
 
 **类型与视图**　[GraphDB、Lean 与 Vue 如何协作](docs/superpowers/specs/2026-12-19-typed-views.md) · [实施与验收计划](docs/superpowers/plans/2026-12-19-typed-views.md) · [15 项验收记录](docs/guide/typed-acceptance.md) · [议题树 #19](https://github.com/Phenol1145/Union/issues/19)
 

@@ -78,8 +78,8 @@ afterAll(async () => {
 })
 
 beforeEach(async () => {
-    // 每用例清空 tables/graphs/code/literature/web 分类，隔离数据
-    for (const cat of ['tables', 'graphs', 'code', 'literature', 'web']) {
+    // 同时清空主数据库与旧桶，避免上个用例的归档数据进入当前视图。
+    for (const cat of ['tables', 'graphs', 'code', 'literature', 'web', 'docs', 'materials', 'mixed']) {
         for (const item of await harness.client.dataset.list({ category: cat }) as Array<{ id?: string }>) {
             if (item?.id) await harness.client.dataset.delete({ category: cat, id: item.id })
         }
@@ -93,14 +93,13 @@ describe('数据集分类元数据与路由', () => {
         for (const cat of ['tables', 'graphs', 'code', 'literature', 'docs', 'web', 'materials', 'mixed']) {
             expect(keys).toContain(cat)
         }
-        expect(CATEGORY_CONFIG.tables.label).toBe('TableDB (多维表格)')
+        expect(CATEGORY_CONFIG.tables.label).toBe('TableDB (多维结构化数据表)')
         expect(CATEGORY_CONFIG.tables.icon).toBe('database')
         expect(CATEGORY_CONFIG.tables.itemIcon).toBe('table')
         expect(CATEGORY_CONFIG.literature.label).toBe('PaperVault (文献论文)')
         expect(CATEGORY_CONFIG.literature.icon).toBe('book')
         expect(CATEGORY_CONFIG.literature.itemIcon).toBe('bookmark')
-        // Wave6 分类去 Dataset 后缀：GraphDB / CodeVault / DocVault / WebVault / MaterialVault / MixedVault
-        expect(CATEGORY_CONFIG.graphs.label).toBe('GraphDB (知识图谱)')
+        expect(CATEGORY_CONFIG.graphs.label).toBe('GraphDB (有向箭图与动力学网络)')
         expect(CATEGORY_CONFIG.code.label).toBe('CodeVault (代码仓切片)')
         expect(CATEGORY_CONFIG.docs.label).toBe('DocVault (知识文档)')
         expect(CATEGORY_CONFIG.web.label).toBe('WebVault (网页快照)')
@@ -207,104 +206,97 @@ describe('数据集增删改与远端清单（gateway dataset.*）', () => {
 })
 
 describe('DatasetsView TreeDataProvider 表现与交互', () => {
-    it('getChildren 根层级：.sort 虚拟文件夹置顶 + 8 个分类且计数准确', async () => {
-        const { DatasetsView, createDatasetItem } = await getDatasetsView()
+    it('空库首屏只显示 .sort 与两个数据库分类，分类计数含索引库', async () => {
+        const { DatasetsView } = await getDatasetsView()
+        const tree = new DatasetsView()
+        expect(await tree.getChildren()).toMatchObject([
+            { kind: 'virtualFolder', name: '.sort', system: true, count: 2 },
+            { kind: 'category', category: 'tables', count: 1 },
+            { kind: 'category', category: 'graphs', count: 1 },
+        ])
+    })
 
+    it('首屏按实际数据库计数，旧数据归入末尾的单个折叠分组', async () => {
+        const { DatasetsView, createDatasetItem } = await getDatasetsView()
         await createDatasetItem('tables', '表格 A')
         await createDatasetItem('tables', '表格 B')
         await createDatasetItem('graphs', '图谱 1')
         await createDatasetItem('web', '快照 1')
+        await createDatasetItem('code', '测试切片')
 
         const tree = new DatasetsView()
         const roots = await tree.getChildren()
-        // Wave6：根层级 = .sort 系统虚拟文件夹 + 8 个分类
-        expect(roots.length).toBe(9)
-        expect(roots[0].kind).toBe('virtualFolder')
-        expect((roots[0] as any).name).toBe('.sort')
-        expect((roots[0] as any).system).toBe(true)
-        expect(roots.filter((r: any) => r.kind === 'category').length).toBe(8)
-
-        // listVirtualFolders 自动确保 .sort 同名 TableDB + GraphDB → tables/graphs 计数含索引库
-        expect(roots.find((r: any) => r.category === 'tables')?.count).toBe(3)
-        expect(roots.find((r: any) => r.category === 'graphs')?.count).toBe(2)
-        expect(roots.find((r: any) => r.category === 'web')?.count).toBe(1)
-        expect(roots.find((r: any) => r.category === 'code')?.count).toBe(0)
-        expect(roots.find((r: any) => r.category === 'mixed')?.count).toBe(0)
+        expect(roots).toMatchObject([
+            { kind: 'virtualFolder', name: '.sort', system: true, count: 2 },
+            { kind: 'category', category: 'tables', count: 3 },
+            { kind: 'category', category: 'graphs', count: 2 },
+            { kind: 'legacyArchiveGroup', count: 2 },
+        ])
+        expect(tree.getTreeItem(roots[1])).toMatchObject({
+            label: 'TableDB (多维结构化数据表)', description: '(3)', iconPath: { id: 'database' },
+        })
+        expect(tree.getTreeItem(roots[2])).toMatchObject({
+            label: 'GraphDB (有向箭图与动力学网络)', description: '(2)', iconPath: { id: 'type-hierarchy-sub' },
+        })
+        expect(tree.getTreeItem(roots[3])).toMatchObject({
+            contextValue: 'unidataset.legacyArchiveGroup',
+            description: '(2)',
+            collapsibleState: 1,
+            iconPath: { id: 'archive' },
+        })
     })
 
-    it('getChildren 分类子项列出具体 DatasetItemNode', async () => {
+    it('旧桶归档可展开全部六种只读条目，点击后打开对应数据集', async () => {
         const { DatasetsView, createDatasetItem } = await getDatasetsView()
-
-        const created = await createDatasetItem('code', '测试切片')
+        const examples = [
+            ['code', '测试切片'], ['literature', '史记摘录'], ['web', '快照'],
+            ['docs', '知识文档'], ['materials', '素材'], ['mixed', '混合数据'],
+        ] as const
+        const created = await Promise.all(examples.map(([category, name]) => createDatasetItem(category, name)))
         const tree = new DatasetsView()
         const roots = await tree.getChildren()
-        const codeCat = roots.find((r: any) => r.category === 'code')
-
-        const children = await tree.getChildren(codeCat)
-        expect(children.length).toBe(1)
-        expect(children[0].kind).toBe('item')
-        expect(children[0].id).toBe(created.id)
-        expect(children[0].name).toBe('测试切片')
-    })
-
-    it('getTreeItem 正确生成分类与条目节点的 UI 属性及打开命令', async () => {
-        const { DatasetsView, createDatasetItem } = await getDatasetsView()
-
-        const created = await createDatasetItem('literature', '史记摘录')
-        const tree = new DatasetsView()
-
-        const catItem = tree.getTreeItem({
-            kind: 'category',
-            category: 'literature',
-            label: 'PaperVault (文献论文)',
-            count: 1,
-        })
-        expect(catItem.label).toBe('PaperVault (文献论文)')
-        expect(catItem.description).toBe('(1)')
-        expect(catItem.contextValue).toBe('unidataset.literatureCategory')
-        expect((catItem.iconPath as any).id).toBe('book')
-
-        const tablesCatItem = tree.getTreeItem({
-            kind: 'category',
-            category: 'tables',
-            label: 'TableDB (多维表格)',
-            count: 0,
-        })
-        expect(tablesCatItem.contextValue).toBe('unidataset.category')
-
-        const itemNode = {
-            kind: 'item' as const,
-            category: 'literature' as const,
-            id: created.id,
-            name: '史记摘录',
-            ref: `literature/${created.id}`,
-            mtime: Date.now(),
+        const archive = roots.find((node: any) => node.kind === 'legacyArchiveGroup')
+        expect(archive).toMatchObject({ count: 6 })
+        const children = await tree.getChildren(archive)
+        expect(children).toHaveLength(6)
+        for (const [i, [category, name]] of examples.entries()) {
+            const node = children.find((child: any) => child.category === category)
+            const { id } = created[i]
+            expect(node).toMatchObject({ kind: 'item', id, name, readonlyLegacy: true })
+            const item = tree.getTreeItem(node)
+            expect(item.label).toBe(name)
+            expect(item.contextValue).toBe('unidataset.legacyItem')
+            expect(item.tooltip).toContain(name)
+            expect(item.tooltip).toContain(id)
+            expect(item.tooltip).toContain('只读')
+            expect(item.command).toEqual({
+                command: 'unidataset.openDataset', title: '打开数据集', arguments: [node],
+            })
+            if (category === 'literature') expect(item.iconPath.id).toBe('bookmark')
         }
-        const treeItem = tree.getTreeItem(itemNode)
-        expect(treeItem.label).toBe('史记摘录')
-        expect(treeItem.contextValue).toBe('unidataset.item')
-        expect((treeItem.iconPath as any).id).toBe('bookmark')
-        expect(treeItem.tooltip).toContain('史记摘录')
-        expect(treeItem.tooltip).toContain(created.id)
-        expect(treeItem.command).toEqual({
-            command: 'unidataset.openDataset',
-            title: '打开数据集',
-            arguments: [itemNode],
-        })
+    })
 
-        // graphs 条目使用独立 contextValue（挂动力学模拟入口）
-        const graphCreated = await createDatasetItem('graphs', '模拟用图谱')
-        const graphItem = tree.getTreeItem({
-            kind: 'item',
-            category: 'graphs',
-            id: graphCreated.id,
-            name: '模拟用图谱',
-            ref: `graphs/${graphCreated.id}`,
-            mtime: Date.now(),
+    it.each([
+        ['tables', '表格 A', 'unidataset.item', 'table'],
+        ['graphs', '模拟用图谱', 'unidataset.graphItem', 'type-hierarchy-sub'],
+    ])('展开 %s 分类后保留常规编辑与打开入口', async (category, name, contextValue, icon) => {
+        const { DatasetsView, createDatasetItem } = await getDatasetsView()
+        const { id } = await createDatasetItem(category, name)
+        const tree = new DatasetsView()
+        const roots = await tree.getChildren()
+        const group = roots.find((r: any) => r.kind === 'category' && r.category === category)
+        expect(group).toBeDefined()
+        expect(tree.getTreeItem(group).contextValue).toBe('unidataset.category')
+        const children = await tree.getChildren(group)
+        const node = children.find((child: any) => child.id === id)
+        expect(node).toMatchObject({ kind: 'item', category, name })
+        expect(node.readonlyLegacy).not.toBe(true)
+        const item = tree.getTreeItem(node)
+        expect(item.contextValue).toBe(contextValue)
+        expect(item.iconPath.id).toBe(icon)
+        expect(item.command).toEqual({
+            command: 'unidataset.openDataset', title: '打开数据集', arguments: [node],
         })
-        expect(graphItem.contextValue).toBe('unidataset.graphItem')
-        expect(graphItem.command).toMatchObject({ command: 'unidataset.openDataset', title: '打开数据集' })
-        expect((graphItem.command as any).arguments[0]).toMatchObject({ id: graphCreated.id, category: 'graphs' })
     })
 
     it('refresh：触发 onDidChangeTreeData 事件', async () => {

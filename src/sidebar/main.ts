@@ -2,8 +2,8 @@
  * Unimap 侧边栏 / 底部面板 webview（toolbar / shelf 两种视图共用一个 bundle）
  *
  * 与扩展宿主的协议：
- * - 收：{ __onelookSidebarState: true, view?: 'toolbar' | 'shelf', state, active } —— 活跃导图的 UI 状态快照与视图类型
- * - 发：{ __onelookSidebarAction: true, action, payload } —— 工具栏/缓存栏动作，
+ * - 收：{ __onelookSidebarState: true, view, state, active, targetId } —— 活跃导图的 UI 状态快照与视图类型
+ * - 发：{ __onelookSidebarAction: true, action, payload, targetId } —— 工具栏/缓存栏动作，
  *        宿主转发给当前激活的导图 webview（App.vue 的命令路由消费）
  *
  * shelf 视图同时服务两处装载位（同一 bundle）：
@@ -50,6 +50,7 @@ interface PinnedShelfItemView {
 
 interface UiState {
     docName?: string
+    dirty?: boolean
     nodeCount?: number
     zoom?: number
     canUndo?: boolean
@@ -92,13 +93,16 @@ root.className = `um-view um-view-${currentView}`
 /** 最近一次状态（无活跃导图时为 null） */
 let state: UiState | null = null
 
-/** 宿主编辑区模式：map = 导图 webview 活跃 / text = .um DSL 纯文本编辑器活跃 / none = 无 */
-let hostMode: 'map' | 'text' | 'none' = 'none'
+type HostMode = 'map' | 'text' | 'mermaid' | 'none'
+let hostMode: HostMode = 'none'
+let active: string | null = null
+let targetId: string | null = null
 /** text 模式下活跃文件标识（vault 相对路径或本机绝对路径） */
 let textFile: string | null = null
 
-function send(action: string, payload?: unknown): void {
-    vscode.postMessage({ __onelookSidebarAction: true, action, payload })
+function send(action: string, payload?: unknown, renderedTarget: string | null = null): void {
+    if (renderedTarget !== targetId) return
+    vscode.postMessage({ __onelookSidebarAction: true, action, payload, targetId: renderedTarget })
 }
 
 function h(tag: string, attrs: Record<string, string | boolean | undefined> = {}, ...children: (Node | string)[]): HTMLElement {
@@ -127,7 +131,8 @@ function button(label: string, action: string, opts: { title?: string; disabled?
         type: 'button',
     }, label)
     if (opts.disabled) el.setAttribute('disabled', '')
-    el.addEventListener('click', () => send(action, opts.payload))
+    const renderedTarget = targetId
+    el.addEventListener('click', () => send(action, opts.payload, renderedTarget))
     return el
 }
 
@@ -137,33 +142,50 @@ function btnGroup(...buttons: HTMLElement[]): HTMLElement {
 
 // ---------- 工具栏视图 ----------
 
+function renderTarget(): HTMLElement {
+    const name = active || state?.docName || '当前导图'
+    return h('div', { class: 'um-target' },
+        h('span', { class: 'um-target-label', text: '当前导图' }),
+        h('strong', { class: 'um-target-name', title: name, text: name }),
+        ...(state?.dirty ? [h('span', { class: 'um-unsaved', text: '未保存' })] : []),
+    )
+}
+
+function renderEmpty(): HTMLElement {
+    return h('div', { class: 'um-empty' },
+        h('div', { class: 'um-empty-title', text: active ? '正在载入导图' : '当前没有选中的导图' }),
+        h('div', { class: 'um-empty-sub', text: active || '请切换到导图标签，或从导图树中打开一篇导图。' }),
+    )
+}
+
 function renderToolbar(): void {
     root.replaceChildren()
 
-    // 纯文本 DSL 模式：简洁面板 + 一键切回导图模式（无需活跃 webview）
-    if (hostMode === 'text') {
+    if (hostMode === 'text' || hostMode === 'mermaid') {
+        const preview = hostMode === 'mermaid'
+        const mermaid = /\.(mmd|mermaid)$/i.test(textFile ?? '')
+        const switchButton = preview
+            ? button('纯文本显示', 'open-as-text', { primary: true })
+            : mermaid
+                ? button('打开 Mermaid 预览', 'open-as-mermaid', { primary: true })
+                : button('进入导图模式', 'open-as-map', { primary: true })
         const panel = h('div', { class: 'um-textmode' },
-            h('div', { class: 'um-textmode-badge', text: '纯文本 DSL 模式' }),
+            h('div', { class: 'um-textmode-badge', text: preview ? 'Mermaid 双栏预览' : mermaid ? 'Mermaid 源码' : '导图源码' }),
             h('div', { class: 'um-textmode-file', title: textFile ?? '', text: textFile || '未识别文件' }),
-            h('div', { class: 'um-textmode-sub', text: '当前文件以 Unimap DSL 文本方式编辑，保存经服务端结构校验后落盘' }),
         )
         root.appendChild(panel)
         root.appendChild(h('div', { class: 'um-group' },
             h('div', { class: 'um-group-title', text: '模式切换' }),
-            h('div', { class: 'um-btn-grid' },
-                button('进入导图模式', 'open-as-map', { title: '在导图编辑器中打开当前文件', primary: true }),
-            ),
+            h('div', { class: 'um-btn-grid' }, switchButton),
         ))
         return
     }
 
     if (!state) {
-        root.appendChild(h('div', { class: 'um-empty' },
-            h('div', { class: 'um-empty-title', text: '没有打开的导图' }),
-            h('div', { class: 'um-empty-sub', text: '打开一个 .um / .olook 文件或 Unimap 面板后，这里提供完整工具栏' }),
-        ))
+        root.appendChild(renderEmpty())
         return
     }
+    root.appendChild(renderTarget())
 
     const groups: { title: string; items: HTMLElement[] }[] = [
         {
@@ -411,13 +433,11 @@ function renderShelf(): void {
         lastActiveTrackKey = ''
         savedCurrentScrollLeft = 0
         savedPinnedScrollLeft = 0
-        root.appendChild(h('div', { class: 'um-empty' },
-            h('div', { class: 'um-empty-title', text: '没有打开的导图' }),
-            h('div', { class: 'um-empty-sub', text: '缓存栏跟随活跃导图；打开导图后在此收集与绑定节点' }),
-        ))
+        root.appendChild(renderEmpty())
         return
     }
 
+    const renderedTarget = targetId
     const items = state.shelf?.items ?? []
     const activeIndex = state.shelf?.activeIndex ?? 0
     const clampedActive = items.length > 0 ? Math.max(0, Math.min(activeIndex, items.length - 1)) : 0
@@ -429,6 +449,7 @@ function renderShelf(): void {
     }
 
     const header = h('div', { class: 'um-shelf-header' },
+        renderTarget(),
         h('span', { class: 'um-shelf-title', text: '当前缓存槽位' }),
         h('span', { class: 'um-shelf-count', text: String(items.length) }),
     )
@@ -514,7 +535,7 @@ function renderShelf(): void {
 
             row.addEventListener('click', (e: MouseEvent) => {
                 if ((e.target as HTMLElement).closest('.um-shelf-ops')) return
-                send('shelf-select', index)
+                send('shelf-select', index, renderedTarget)
             })
             list.appendChild(row)
         })
@@ -563,7 +584,7 @@ function renderShelf(): void {
             ))
             row.addEventListener('click', (e: MouseEvent) => {
                 if ((e.target as HTMLElement).closest('.um-shelf-ops')) return
-                send('shelf-activate-pinned', pItem)
+                send('shelf-activate-pinned', pItem, renderedTarget)
             })
             pinnedList.appendChild(row)
         })
@@ -589,7 +610,9 @@ window.addEventListener('message', (ev: MessageEvent) => {
         __onelookSidebarState?: boolean
         view?: 'toolbar' | 'shelf'
         state?: UiState | null
-        hostMode?: 'map' | 'text' | 'none'
+        hostMode?: HostMode
+        targetId?: string | null
+        active?: string | null
         textFile?: string | null
     } | undefined
     if (!data || data.__onelookSidebarState !== true) return
@@ -597,11 +620,11 @@ window.addEventListener('message', (ev: MessageEvent) => {
         currentView = data.view
         root.className = `um-view um-view-${currentView}`
     }
-    if (data.hostMode === 'map' || data.hostMode === 'text' || data.hostMode === 'none') {
-        hostMode = data.hostMode
-        textFile = typeof data.textFile === 'string' && data.textFile ? data.textFile : null
-    }
-    if (data.state && typeof data.state === 'object') {
+    hostMode = data.hostMode ?? (data.state ? 'map' : 'none')
+    textFile = data.textFile || null
+    active = hostMode === 'map' ? data.active ?? null : null
+    targetId = data.targetId ?? null
+    if (hostMode === 'map' && data.state && typeof data.state === 'object') {
         // 线格式经通用数据契约归一化：异常/缺字段的快照降级渲染而不抛错
         const shelfState = normalizeShelfState(data.state.shelf)
         const keyboardState = normalizeKeyboardState(data.state.keyboard)
@@ -651,9 +674,35 @@ body {
   user-select: none;
 }
 
+.um-target {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 2px;
+}
+.um-target-label, .um-unsaved {
+  flex: none;
+  color: var(--vscode-descriptionForeground);
+  font-size: 11px;
+}
+.um-target-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.um-shelf-header .um-target-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.um-shelf-header .um-target-label {
+  display: none;
+}
 .um-empty {
   padding: 24px 8px;
   text-align: center;
+  overflow-wrap: anywhere;
 }
 .um-empty-title {
   font-weight: 600;
@@ -695,12 +744,6 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.um-textmode-sub {
-  font-size: 10px;
-  color: var(--vscode-descriptionForeground);
-  line-height: 1.5;
-}
-
 /* 分组与网格 */
 .um-group {
   margin-bottom: 8px;

@@ -1,9 +1,10 @@
+import { shallowReactive } from 'vue'
 import Dexie, { type Table } from 'dexie'
 import type { AnyDocument, CodeSlice, Dataset, GraphDataset, LiteratureExcerpt } from '@/types'
 import { isMindMapDocument } from '@/types'
 import { tripleVol } from './tripleVol'
 import { gatewayVol } from './gatewayVol'
-import { vscodeVol, vscodeHostMode, type VscodeDatasetCategory } from './vscodeVol'
+import { editorChange, editorRevision, isVsCodeEnv, vscodeVol, vscodeHostMode, type VscodeDatasetCategory } from './vscodeVol'
 import type { VolBackend } from './volBackend'
 import { createDirtyTracker } from './dirtyTracker'
 import { syncVaultReferences } from './vault'
@@ -91,6 +92,8 @@ async function resolveVol(): Promise<VolBackend | null> {
         backendReady = (async () => {
             if (await vscodeVol.probe()) {
                 activeVol = vscodeVol
+            } else if (isVsCodeEnv()) {
+                return
             } else if (await gatewayVol.probe()) {
                 activeVol = gatewayVol
             } else if (await tripleVol.probe()) {
@@ -140,12 +143,57 @@ function normalizeDocument<T extends AnyDocument>(doc: T): T {
     return doc
 }
 
+// Serialize immutable snapshots per file. A later undo may match the old
+// baseline until a preceding write settles, so test dirtiness inside the queue.
+export const editorSaves = shallowReactive(new Map<string, 'saving' | 'error'>())
+const pendingWrites = new Map<string, Promise<void>>()
+
+async function writeEditorSnapshot(doc: AnyDocument, overwriteRevision?: number): Promise<void> {
+    const snapshot: AnyDocument = JSON.parse(JSON.stringify(doc))
+    const { id } = snapshot
+    const revision = editorRevision.value
+    let wrote = false
+    const previous = pendingWrites.get(id)
+    const write = async () => {
+        const vol = await resolveVol()
+        if (vol !== vscodeVol) throw new Error('未连接到 VS Code 文档，无法保存')
+        if (revision !== editorRevision.value || (editorChange.value && overwriteRevision !== revision)) {
+            throw new Error('文件已在其他位置更改，请先处理版本冲突')
+        }
+        if (overwriteRevision === undefined && !dirty.isDirty(snapshot)) return
+        snapshot.updatedAt = Date.now()
+        await vol.write(snapshot)
+        if (revision !== editorRevision.value) throw new Error('保存期间文件版本发生变化，请核对内容')
+        if (overwriteRevision === revision) editorChange.value = null
+        dirty.markSaved(snapshot)
+        wrote = true
+    }
+    if (editorChange.value && overwriteRevision !== revision) throw new Error('请先处理文件变更')
+    editorSaves.set(id, 'saving')
+    const task = previous ? previous.then(write, write) : write()
+    pendingWrites.set(id, task)
+    try {
+        await task
+        if (pendingWrites.get(id) === task) editorSaves.delete(id)
+    } catch (error) {
+        if (pendingWrites.get(id) === task) editorSaves.set(id, 'error')
+        throw error
+    } finally {
+        if (pendingWrites.get(id) === task) pendingWrites.delete(id)
+    }
+    // Keep propagation outside the write queue. It may save other documents.
+    if (wrote && isMindMapDocument(snapshot) && !pendingWrites.has(id)) {
+        await syncVaultReferences(snapshot)
+    }
+}
+
 export const documentService = {
     /**
      * 保存文档
      */
-    async save(doc: AnyDocument): Promise<void> {
+    async save(doc: AnyDocument, overwriteRevision?: number): Promise<void> {
         normalizeDocument(doc)
+        if (isVsCodeEnv()) return writeEditorSnapshot(doc, overwriteRevision)
         // 脏检查：与上次保存内容一致则跳过（避免打开即写、无编辑重存产生的噪音）
         if (!dirty.isDirty(doc)) return
         doc.updatedAt = Date.now()

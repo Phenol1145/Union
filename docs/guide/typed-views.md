@@ -44,9 +44,9 @@ node scripts/workflow/typed-rollback.mjs rehearse ./sample ./drill
 | `export.pdf`、`export.docx` | #33 | 新 | product | Python 分页依赖 | pass | `node --test packages/presentation/test/docx.test.ts packages/uniengine/test/pagedExport.test.ts` |
 | `editor.shared` | #36 | 新 | UniMap、UniDit | 无 | pass | `pnpm --dir vscode-unimap test test/sharedTypeEditor.test.ts` |
 | `workflow.pilot` | #35 | 新 | UniEngine、presentation | Lean 4.36.0 | pass | `node --test scripts/workflow/typed-views.contracts.test.mjs scripts/workflow/typed-views.test.mjs` |
-| `workflow.roundtrip` | #37 | 新 | UniMap、UniManager | 带 #11 方法的网关 | **closed** | `node --test scripts/workflow/typed-roundtrip.test.mjs` |
+| `workflow.roundtrip` | #37 | 新 | UniMap、UniManager | 带 #11 方法的网关 | 绑定通过，未绑定关闭 | `node --test scripts/workflow/typed-roundtrip.test.mjs` |
 
-`workflow.roundtrip` 只在合成的 #11 适配器上通过。常规网关没有注册 `workflowTarget`、`workflowIssueCreate` 和 `workflowStatus`，因此保持关闭。去掉 `PATH` 中的 Lean 后，`check.lean`、`unidit.abstract` 和 `workflow.pilot` 变为 `closed`，原因为 `LEAN_UNAVAILABLE`。缺少 Playwright、pypdfium2 或 python-docx 时，PDF 和 DOCX 以 `PAGED_ENGINE_UNAVAILABLE` 关闭。探测只核对版本和导入。导出时仍需读回成功才会发布，Chromium 和中文字体缺失会在导出时报错。
+宿主把当前实例传入 `probeToolchain({ gateway })`。只有 UniManager 写入服务已挂载，且 `workflowTarget`、`workflowIssueCreate`、`workflowStatus` 与 `issueGet` 都已注册，`workflow.roundtrip` 才可显式启用。命令行不自动发现网关，未绑定时返回 `MANAGER_RECEIPTS_MISSING`。每次写入仍需要授权、预览和确认。去掉 `PATH` 中的 Lean 后，`check.lean`、`unidit.abstract` 和 `workflow.pilot` 变为 `closed`，原因为 `LEAN_UNAVAILABLE`。缺少 Playwright、pypdfium2 或 python-docx 时，PDF 和 DOCX 以 `PAGED_ENGINE_UNAVAILABLE` 关闭。探测只核对版本、导入与接口注册，不发起写入。导出时仍需读回成功才会发布，Chromium 和中文字体缺失会在导出时报错。
 
 ### 目标格式
 
@@ -164,9 +164,9 @@ JS
 
 ### 双向流程的版本回退
 
-在合成的 #11 适配器上先确认一次写入，用 I0 备份目标库，再确认第二次写入。演练把目标库回退到第二次写入之前。重新检索时只有第一条任务和回执，第二个操作号为 `not_found`，目标版本恢复为第二次预览时的版本。整个过程没有调用任何新建方法。第二条任务和回执只保留在保全副本中，还原后可凭操作号读回。
+通过正式 #11 接口在隔离库先确认一次写入，用 I0 备份目标库，再确认第二次写入。演练把目标库回退到第二次写入之前。重新检索时只有第一条任务和回执，第二个操作号为 `not_found`，目标版本恢复为第二次预览时的版本。整个过程没有调用任何新建方法。第二条任务和回执只保留在保全副本中，还原后可凭操作号读回。
 
-若需重新提交第二个操作，先对照保全副本中的回执核对原意，再按[双向流程](typed-roundtrip.md#对账与回退)用原确认重投。禁止改用普通新建接口。真实 #11 网关尚未提供这些方法，此项只在合成环境验证。
+若需重新提交第二个操作，先对照保全副本中的回执核对原意，再按[双向流程](typed-roundtrip.md#对账与回退)用原确认重投。禁止改用普通新建接口。该演练使用正式接口与合成数据。
 
 <a id="toolchain"></a>
 
@@ -198,7 +198,7 @@ JS
 按工作区、类型和目标逐项打开，不整体切换。每打开一项都要满足以下条件。
 
 1. 该工作区已用 I0 盘点并生成备份，在新目录还原后通过旧入口核对，`review` 和 `irreversible` 中的项目已人工确认。
-2. 本机 `typedCapabilities(probeToolchain())` 对该能力给出 `pass`。`closed` 的能力不得打开，`workflow.roundtrip` 需等真实网关提供 #11 的三个方法并重新验收。
+2. 本机 `typedCapabilities(probeToolchain({ gateway }))` 对该能力给出 `pass`。`closed` 的能力不得打开，`workflow.roundtrip` 需绑定已挂载回执服务的本机网关。
 3. 在该工作区的副本上执行 `rehearse`，得到 `ok: true`、`compare.restored` 三项全部一致、保全副本可还原。
 4. 宿主只把对应项传给 `resolveTypedFeatures`，其他项保持关闭。出现校验离线、权限变化或插件错误时改用 `readOnly: true` 或关闭该项。
 5. 发生问题时先停止写入，保留工作区与备份，按本页步骤在新目录演练回退。确认旧入口可读后再替换正式目录。替换正式目录不由脚本执行。
@@ -207,5 +207,5 @@ JS
 
 - 回退演练在 Node 进程内完成。macOS 桌面实测覆盖共享会话、编辑开关和恢复草稿，未覆盖 Windows 或全套插件安装。
 - 演练要求数据库已正常关闭。运行中的库或存在 `-wal`、`-shm`、`-journal` 时直接拒绝。
-- 双向流程的回退只用合成的 #11 适配器验证，未接入 Activepieces 或 #14、#15 的工作台插件。
+- 任务库回退单独验证，工作台与 Activepieces 的笔记写入流程见[双向试点](workflow-pilot.md)。
 - 演练期间如有其他程序写入同一工作区，结果不可信，须先停止写入。

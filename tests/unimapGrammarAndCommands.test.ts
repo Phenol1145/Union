@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import * as fs from 'fs'
 import * as path from 'path'
 
-describe('Unimap Language Grammar and Commands Specification', () => {
+describe('UniMap Language Grammar and Commands Specification', () => {
     const pkgPath = path.resolve(__dirname, '../vscode-unimap/package.json')
     const syntaxPath = path.resolve(__dirname, '../vscode-unimap/syntaxes/unimap.tmLanguage.json')
     const langConfigPath = path.resolve(__dirname, '../vscode-unimap/language-configuration.json')
@@ -26,71 +26,35 @@ describe('Unimap Language Grammar and Commands Specification', () => {
         expect(unimapGrammar.path).toBe('./syntaxes/unimap.tmLanguage.json')
     })
 
-    it('contributes unimap.openAsText command and menus', () => {
-        // Wave 1 明确区分三模式入口：源码双栏预览（openAsText / openAsMermaidPreview）、原生纯文本（openAsPlainText）、导图画布（openAsMap）
-        const openAsTextCmd = pkg.contributes.commands.find((c: any) => c.command === 'unimap.openAsText')
-        expect(openAsTextCmd).toBeDefined()
-        expect(openAsTextCmd.title).toBe('以源码双栏预览打开')
-
-        const openAsMermaidPreviewCmd = pkg.contributes.commands.find((c: any) => c.command === 'unimap.openAsMermaidPreview')
-        expect(openAsMermaidPreviewCmd).toBeDefined()
-        expect(openAsMermaidPreviewCmd.title).toBe('打开源码双栏预览')
-
-        const openAsPlainTextCmd = pkg.contributes.commands.find((c: any) => c.command === 'unimap.openAsPlainText')
-        expect(openAsPlainTextCmd).toBeDefined()
-        expect(openAsPlainTextCmd.title).toBe('以原生纯文本打开')
-
-        const viewItemMenus = pkg.contributes.menus['view/item/context']
-        expect(viewItemMenus).toBeDefined()
-        for (const viewItem of ['unimap.map', 'unimap.mmd']) {
-            expect(viewItemMenus.some((m: any) => m.command === 'unimap.openAsText' && m.when.includes(`viewItem == ${viewItem}`))).toBe(true)
-            expect(viewItemMenus.some((m: any) => m.command === 'unimap.openAsPlainText' && m.when.includes(`viewItem == ${viewItem}`))).toBe(true)
+    it('contributes native text actions for both sidebar file kinds without duplicate entries', () => {
+        const { commands, menus } = pkg.contributes
+        for (const [command, title, viewItem] of [
+            ['unimap.openAsText', '以纯文本打开', 'unimap.map'],
+            ['unimap.openAsPlainText', '以原生纯文本打开', 'unimap.mmd'],
+        ]) {
+            expect(commands).toContainEqual(expect.objectContaining({ command, title }))
+            const entries = menus['view/item/context'].filter((m: any) => m.command === command)
+            expect(entries.map((m: any) => m.when)).toEqual([`view == unimap.maps && viewItem == ${viewItem}`])
+            expect(menus['editor/title'].some((m: any) => m.command === command)).toBe(false)
         }
+        expect(menus['explorer/context']).toBeUndefined()
+    })
 
-        const editorTitleMenus = pkg.contributes.menus['editor/title']
-        expect(editorTitleMenus).toBeDefined()
-        // 导图编辑器标题栏不再提供「以源码双栏预览打开」按钮（openAsText 收敛到侧栏右键菜单；纯文本标题栏提供 openAsMap + openAsMermaidPreview）
-        const editorTextMenu = editorTitleMenus.find((m: any) => m.command === 'unimap.openAsText')
-        expect(editorTextMenu).toBeUndefined()
-
-        // 纯文本 ⇄ 导图/源码双栏预览切换：文本编辑器标题栏提供「进入导图模式」与「打开源码双栏预览」
-        const openAsMapCmd = pkg.contributes.commands.find((c: any) => c.command === 'unimap.openAsMap')
-        expect(openAsMapCmd).toBeDefined()
-        expect(openAsMapCmd.title).toBe('进入导图模式')
-        const editorMapMenu = editorTitleMenus.find((m: any) => m.command === 'unimap.openAsMap')
-        expect(editorMapMenu).toBeDefined()
-        expect(editorMapMenu.when).toContain("resourceLangId == 'unimap'")
-        expect(editorMapMenu.when).toContain("resourceLangId == 'mermaid'")
-        expect(editorMapMenu.when).toContain("resourceExtname == '.um'")
-        expect(editorMapMenu.when).toContain("resourceExtname == '.mmd'")
-
-        const editorPreviewMenu = editorTitleMenus.find((m: any) => m.command === 'unimap.openAsMermaidPreview')
-        expect(editorPreviewMenu).toBeDefined()
-        expect(editorPreviewMenu.when).toContain("resourceLangId == 'unimap'")
-        expect(editorPreviewMenu.when).toContain("resourceLangId == 'mermaid'")
-        expect(editorPreviewMenu.when).toContain("resourceExtname == '.um'")
-        expect(editorPreviewMenu.when).toContain("resourceExtname == '.mmd'")
-
-        // 薄客户端化：explorer/context 本地资源右键集成已移除（导图经远端 vault 虚拟文档打开）
-        const explorerMenus = pkg.contributes.menus['explorer/context']
-        expect(explorerMenus).toBeUndefined()
-
-        // 自定义编辑器消除双 default 冲突：unimap.editor 作为唯一 default 覆盖 .um/.olook/.mmd/.mermaid
-        // （非 mindmap 图型在 resolveEditor 友好退回 unimap.mermaidEditor），
-        // unimap.mermaidEditor 降级为 option 支持自由切换源码双栏预览
-        const customEditor = pkg.contributes.customEditors.find((e: any) => e.viewType === 'unimap.editor')
-        expect(customEditor).toBeDefined()
-        expect(customEditor.selector).toEqual([
-            { filenamePattern: '*.um' },
-            { filenamePattern: '*.olook' },
-            { filenamePattern: '*.mmd' },
-            { filenamePattern: '*.mermaid' },
+    it.each([
+        ['unimap.openAsMap', '进入导图模式', 'unimap', '.um', '.olook', 'unimap.editor'],
+        ['unimap.openAsMermaidPreview', '打开 Mermaid 源码双栏预览', 'mermaid', '.mmd', '.mermaid', 'unimap.mermaidEditor'],
+    ])('%s is limited to its own language and default editor selectors', (command, title, language, ext, alias, viewType) => {
+        const { commands, menus, customEditors } = pkg.contributes
+        expect(commands).toContainEqual(expect.objectContaining({ command, title }))
+        const entries = menus['editor/title'].filter((m: any) => m.command === command)
+        expect(entries.map((m: any) => m.when)).toEqual([
+            `editorTextFocus && !inCustomEditor && (resourceLangId == '${language}' || resourceExtname == '${ext}' || resourceExtname == '${alias}')`,
         ])
-        expect(customEditor.priority).toBe('default')
-
-        const mermaidEditor = pkg.contributes.customEditors.find((e: any) => e.viewType === 'unimap.mermaidEditor')
-        expect(mermaidEditor).toBeDefined()
-        expect(mermaidEditor.priority).toBe('option')
+        const editor = customEditors.find((e: any) => e.viewType === viewType)
+        expect(editor).toMatchObject({
+            priority: 'default',
+            selector: [{ filenamePattern: '*' + ext }, { filenamePattern: '*' + alias }],
+        })
     })
 
     it('removed unimap.openFsmStudio from sidebar view/title menu', () => {
@@ -135,7 +99,7 @@ describe('Unimap Language Grammar and Commands Specification', () => {
     it('contributes unimap.findMap quick search command on maps view title', () => {
         const findMapCmd = pkg.contributes.commands.find((c: any) => c.command === 'unimap.findMap')
         expect(findMapCmd).toBeDefined()
-        expect(findMapCmd.title).toBe('Unimap: 快速打开导图 / Mermaid 文件')
+        expect(findMapCmd.title).toBe('UniMap: 快速打开导图 / Mermaid 文件')
         expect(findMapCmd.icon).toBe('$(search)')
 
         const viewTitleMenus = pkg.contributes.menus['view/title']

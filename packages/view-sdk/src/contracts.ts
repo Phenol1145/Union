@@ -1,5 +1,5 @@
 /** Version 1 exposes one bounded preview. Only the host resolves an ID to data. */
-export type Capability = 'selection.emit' | 'task.observe'
+export type Capability = 'selection.emit' | 'edit.emit' | 'task.observe'
 export type TaskState = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
 export interface ViewInput {
   title: string
@@ -8,6 +8,9 @@ export interface ViewInput {
 export interface Selection {
   id: string
 }
+export interface Edit extends Selection {
+  text: string
+}
 export interface ViewManifest {
   id: string
   version: string
@@ -15,7 +18,7 @@ export interface ViewManifest {
   entry: string
   sha256: string
   input: 'catalog.v1'
-  output: 'selection.v1'
+  output: 'selection.v1' | 'edit.v1'
   capabilities: Capability[]
 }
 
@@ -29,6 +32,8 @@ export interface Approval {
 
 export interface ViewApi {
   select(id: string): void
+  /** Propose replacement text for the current selection. Only the host can commit it. */
+  edit(id: string, text: string): void
   observeTask(listener: (state: TaskState) => void): () => void
 }
 
@@ -79,8 +84,10 @@ function manifestFields(raw: unknown, expected: 1 | 2) {
 
 export function validateManifest(raw: unknown): ViewManifest {
   const { input, output, capabilities, ...common } = manifestFields(raw, 1)
-  if (input !== 'catalog.v1' || output !== 'selection.v1') throw new Error('INVALID_MANIFEST')
-  if (!capabilities.every((c): c is Capability => c === 'selection.emit' || c === 'task.observe')) {
+  if (input !== 'catalog.v1' || (output !== 'selection.v1' && output !== 'edit.v1')) throw new Error('INVALID_MANIFEST')
+  if (!capabilities.every((c): c is Capability => c === 'selection.emit' || c === 'edit.emit' || c === 'task.observe') ||
+      capabilities.includes('edit.emit') !== (output === 'edit.v1') ||
+      (output === 'edit.v1' && !capabilities.includes('selection.emit'))) {
     throw new Error('INVALID_CAPABILITY')
   }
   return { ...common, apiVersion: 1, input, output, capabilities }
@@ -112,6 +119,14 @@ export function validateInput(raw: unknown): ViewInput {
   return { title: raw.title, items }
 }
 
+/** Check integrity before presenting a review prompt, and again immediately before mounting. */
+export async function verifySource(source: string, sha256: string): Promise<void> {
+  if (typeof source !== 'string' || !source || source.length > 2_000_000) throw new Error('INVALID_SOURCE')
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(source))
+  const digest = Array.from(new Uint8Array(bytes), x => x.toString(16).padStart(2, '0')).join('')
+  if (digest !== sha256) throw new Error('INTEGRITY_MISMATCH')
+}
+
 /** The resource loader supplies a local bundle as text. No network requests or imports here. */
 export async function authorizeView(raw: unknown, source: string, approval: Approval): Promise<ViewManifest> {
   const manifest = validateManifest(raw)
@@ -129,9 +144,6 @@ async function verifyBundle<T extends ViewManifest | BlockManifest>(manifest: T,
   if (approval.id !== manifest.id || approval.version !== manifest.version ||
       approval.sha256 !== manifest.sha256) throw new Error('UNAPPROVED_VIEW')
   if (!Array.isArray(approval.allow) || !manifest.capabilities.every(cap => approval.allow.includes(cap))) throw new Error('CAPABILITY_DENIED')
-  if (typeof source !== 'string' || !source || source.length > 2_000_000) throw new Error('INVALID_SOURCE')
-  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(source))
-  const digest = Array.from(new Uint8Array(bytes), x => x.toString(16).padStart(2, '0')).join('')
-  if (digest !== manifest.sha256) throw new Error('INTEGRITY_MISMATCH')
+  await verifySource(source, manifest.sha256)
   return manifest
 }

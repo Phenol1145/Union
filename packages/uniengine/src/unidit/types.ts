@@ -8,6 +8,8 @@
  * - 服务端 Unimap cluster 传播与 RPC/CLI/MCP 协议类型
  */
 
+import type { BasicType, BasicValue } from '@uni/unidataset/medium';
+
 export type UniditAnchorMode = 'semantic' | 'slot';
 
 export type UniditBindingPolicy =
@@ -419,9 +421,21 @@ export type UnionTypeMultiplicity = '1' | '?' | '*' | '+';
 export interface UnionTypeSlot {
   role: string;           // unique within type; 'sorry' is reserved & always implicit
   label: string;          // display label
-  targetType?: string;    // expected child block typeId; omitted/'*' = any
+  targetType?: string;    // expected child block typeId; omitted/'*'/'none' = unconstrained
+  valueType?: BasicType;  // constraint on each selected value, independent of the block's typeId
   multiplicity?: UnionTypeMultiplicity;
   ankiField?: string;     // optional Anki field mapping for future projection
+}
+
+export interface UnionTypeSlotValue {
+  role: string;
+  typeId?: string;
+  value: BasicValue;
+}
+
+export interface UnionTypeInstance {
+  typeId: string;
+  slots: UnionTypeSlotValue[];
 }
 
 export interface UnionTypeAnkiProjection {

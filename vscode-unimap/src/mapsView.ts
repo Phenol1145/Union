@@ -94,6 +94,8 @@ function basename(p: string): string {
 /** workspaceState 持久化键：当前 UniMap 活跃工作目录（独立于全局 Vault 切换） */
 export const ACTIVE_WORKING_DIR_STATE_KEY = 'unimap.activeWorkingDir'
 
+type BeforeRename = (path: string) => Promise<boolean>
+
 export class MapsView implements vscode.TreeDataProvider<MapEntry>, vscode.TreeDragAndDropController<MapEntry> {
 
     private _onDidChange = new vscode.EventEmitter<void>()
@@ -113,6 +115,7 @@ export class MapsView implements vscode.TreeDataProvider<MapEntry>, vscode.TreeD
 
     /** 重命名联动回调（extension.handleMapRenamed：让打开的编辑器平滑迁移） */
     private renameHandler: ((oldPath: string, newPath: string) => Promise<void>) | null = null
+    private beforeRename?: BeforeRename
 
     private cutEntry: MapEntry | null = null
 
@@ -178,8 +181,9 @@ export class MapsView implements vscode.TreeDataProvider<MapEntry>, vscode.TreeD
         return this.closureModeEnabled
     }
 
-    setRenameHandler(handler: (oldPath: string, newPath: string) => Promise<void>): void {
+    setRenameHandler(handler: (oldPath: string, newPath: string) => Promise<void>, before?: BeforeRename): void {
         this.renameHandler = handler
+        this.beforeRename = before
     }
 
     hasMoveSource(): boolean {
@@ -491,7 +495,7 @@ export class MapsView implements vscode.TreeDataProvider<MapEntry>, vscode.TreeD
         for (const source of sources) {
             if (source.kind !== 'map' && source.kind !== 'folder') continue
             try {
-                await this.moveEntry(source, targetFolder)
+                if (await this.moveEntry(source, targetFolder) === undefined) break
             } catch (err) {
                 errors.push(gatewayErrorMessage(err))
             }
@@ -523,22 +527,19 @@ export class MapsView implements vscode.TreeDataProvider<MapEntry>, vscode.TreeD
         source: MapEntry,
         targetFolder: string,
         onMapRenamed?: (oldPath: string, newPath: string) => Promise<void>,
-    ): Promise<string> {
+    ): Promise<string | undefined> {
         const src = safeDirPath(source.path)
         if (!src) throw new Error('来源路径非法')
         if (dirname(src) === targetFolder) return src
+        if (this.beforeRename && !await this.beforeRename(src)) return undefined
 
+        // 保存后、移动前记下子导图路径。移动完成时旧目录已不存在。
+        const handler = onMapRenamed ?? this.renameHandler
+        const files = handler && source.kind === 'folder' ? await listMaps(src) : [src]
         const newPath = await moveEntry(src, targetFolder)
-        const handler = onMapRenamed ?? this.renameHandler ?? undefined
         if (handler) {
-            if (source.kind === 'map') {
-                await handler(src, newPath)
-            } else {
-                // 文件夹移动：对其内全部导图逐个联动
-                const prefix = `${src}/`
-                for (const file of await listMaps(src)) {
-                    await handler(file, `${newPath}/${file.slice(prefix.length)}`)
-                }
+            for (const file of files) {
+                await handler(file, newPath + file.slice(src.length))
             }
         }
 
@@ -568,6 +569,7 @@ export class MapsView implements vscode.TreeDataProvider<MapEntry>, vscode.TreeD
         const targetFolder = this.resolveTargetFolder(fallback)
         if (targetFolder === null) return undefined
         const newPath = await this.moveEntry(this.cutEntry, targetFolder)
+        if (newPath === undefined) return undefined
         this.cutEntry = null
         this.refresh()
         return newPath
@@ -1239,7 +1241,7 @@ export async function createFolderDialog(target?: unknown, forceRoot = false): P
     return dir
 }
 
-export async function renameFolderDialog(entry?: MapEntry): Promise<string | undefined> {
+export async function renameFolderDialog(entry?: MapEntry, before?: BeforeRename): Promise<string | undefined> {
     if (!entry?.path) return undefined
     const currentName = entry.name
     const newName = await vscode.window.showInputBox({
@@ -1254,6 +1256,7 @@ export async function renameFolderDialog(entry?: MapEntry): Promise<string | und
         },
     })
     if (!newName || !newName.trim() || newName.trim() === currentName) return undefined
+    if (before && !await before(entry.path)) return undefined
     const { gatewayClient } = await import('./gateway')
     const res = await gatewayClient().vault.renameEntry({ path: entry.path, newName: newName.trim() })
     return res.to
@@ -1288,7 +1291,7 @@ export async function deleteMap(path: string): Promise<void> {
     await gatewayClient().vault.delete({ file: path })
 }
 
-export async function renameMapDialog(entry: { path?: string } | undefined): Promise<string | undefined> {
+export async function renameMapDialog(entry: { path?: string } | undefined, before?: BeforeRename): Promise<string | undefined> {
     if (!entry?.path) return undefined
     const currentName = basename(entry.path).replace(/\.(um|olook|mmd|mermaid)$/i, '')
     const newName = await vscode.window.showInputBox({
@@ -1302,6 +1305,7 @@ export async function renameMapDialog(entry: { path?: string } | undefined): Pro
         },
     })
     if (!newName || !newName.trim() || newName.trim() === currentName) return undefined
+    if (before && !await before(entry.path)) return undefined
     return renameMapRemote(entry.path, newName.trim())
 }
 

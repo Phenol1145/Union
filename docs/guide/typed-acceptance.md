@@ -4,6 +4,8 @@
 
 **#19 的四项条件在 `architecture/typed-views` 分支通过。** 本次核对了 [#20](https://github.com/Phenol1145/Union/issues/20)、[#21](https://github.com/Phenol1145/Union/issues/21)、[#22](https://github.com/Phenol1145/Union/issues/22)、[#23](https://github.com/Phenol1145/Union/issues/23) 下的 15 个实施任务。所有数据均为合成样例。主分支、旧插件的发布状态与日常 VS Code 安装保持原样。
 
+> 本页保留 #19 验收提交的历史结果。后续[工作流合流验收](workflow-integration.md)接回正式网关与独立视图，另行记录当前版本的结果。
+
 ## 四项结论
 
 | 验收条件 | 复验结果 |
@@ -16,8 +18,8 @@
 ### 范围
 
 - 图存储在 SQLite 中，Lean 4.36.0 只验收固定模块的 `Torsion@1`。Vue 从受限模板生成文档树。桌面模板提取与向内核登记构造方法分开确认。
-- [生产测试](typed-roundtrip.md)使用合成的 #11 接口和临时任务库，回读任务与回执。常规网关尚未提供这些方法，`workflow.roundtrip` 保持关闭。HTML、SVG、PDF 和 DOCX 只验收离线交付。
-- 真实网关与 Activepieces 对账、工作台两端接入及全套发布仍由 [#11](https://github.com/Phenol1145/Union/issues/11)、[#14](https://github.com/Phenol1145/Union/issues/14)、[#15](https://github.com/Phenol1145/Union/issues/15)、[#18](https://github.com/Phenol1145/Union/issues/18) 跟踪。未对个人库执行迁移，也未验证 Windows。
+- 原验收提交的[生产测试](typed-roundtrip.md)使用合成的 #11 接口和临时任务库，回读任务与回执。当时常规网关尚未提供这些方法，`workflow.roundtrip` 保持关闭。HTML、SVG、PDF 和 DOCX 只验收离线交付。
+- 当时真实网关与 Activepieces 对账、工作台两端接入及全套发布另由 [#11](https://github.com/Phenol1145/Union/issues/11)、[#14](https://github.com/Phenol1145/Union/issues/14)、[#15](https://github.com/Phenol1145/Union/issues/15)、[#18](https://github.com/Phenol1145/Union/issues/18) 跟踪。未对个人库执行迁移，也未验证 Windows。
 
 ## 逐项记录
 

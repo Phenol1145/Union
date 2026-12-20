@@ -175,21 +175,69 @@
     </header>
     
     
-    <main class="editor-area">
+    <section v-if="isVscodeHost && (bootError || editorChange || saveFailed)" class="file-notice"
+      data-testid="file-notice" role="alert" @keydown.stop>
+      <template v-if="bootError">
+        <span>未能打开原文件。为保护原件，已暂停编辑。请检查文件与连接后重新打开。</span>
+      </template>
+      <template v-else-if="editorChange === 'reading'">正在读取外部更改…</template>
+      <template v-else-if="editorChange">
+        <span>{{ changeMessage[editorChange] }}。已保留当前内容，自动保存已暂停。</span>
+        <div v-if="confirmChoice" class="file-actions">
+          <strong>{{ confirmChoice === 'overwrite' ? '确定用当前内容覆盖原文件？' : '确定放弃当前内容并重载？' }}</strong>
+          <button @click="confirmChoice = null">取消</button>
+          <button :disabled="resolving" @click="resolveVersion(confirmChoice)">确认</button>
+        </div>
+        <div v-else class="file-actions">
+          <button class="primary" :disabled="resolving" @click="resolveVersion('copy')">另存副本并重载</button>
+          <button :disabled="resolving" @click="confirmChoice = 'reload'">放弃草稿并重载</button>
+          <button :disabled="resolving" @click="confirmChoice = 'overwrite'">覆盖原文件</button>
+        </div>
+      </template>
+      <template v-else>
+        <span>保存失败，当前更改仍在画布中。请检查连接或写入权限。</span>
+        <button class="primary" @click="handleSaveNowEvent">重试保存</button>
+      </template>
+    </section>
+    <div v-if="isVscodeHost && initialLoadDone && !editorChange && !saveFailed && !bootError && !flowDoc && !diagramDoc"
+      class="file-status" role="status" data-testid="file-status">
+      {{ saving ? '保存中…' : activeDocDirty ? '有未保存的更改' : '已保存' }}
+    </div>
+
+    <main class="editor-area" :inert="bootError || (isVscodeHost && !initialLoadDone && !panelOffline)">
+      <div v-if="!isDesktopStandalone() && !editorChange && !saveFailed && !bootError" class="views-toggle" @keydown.stop>
+        <button v-if="formsEnabled && !isVscodeHost" data-testid="forms-open"
+          :aria-expanded="drawer === 'forms'" @click="drawer = drawer === 'forms' ? null : 'forms'">
+          <ArrowLeftRight :size="15" />双向工作流
+        </button>
+        <button data-testid="union-views-open" :aria-expanded="drawer === 'views'"
+          @click="drawer = drawer === 'views' ? null : 'views'">
+          {{ drawer === 'views' ? '收起视图' : '独立视图' }}
+        </button>
+      </div>
+      <aside v-if="drawer" :key="drawer" class="views-drawer" :class="{ wide: drawer === 'forms' }"
+        @keydown.esc="drawer = null" @keydown.stop>
+        <UnionViewsPanel v-if="drawer === 'views'" />
+        <FormsPanel v-else-if="formsEnabled && !isVscodeHost" />
+      </aside>
+      <section v-if="panelOffline" class="offline-panel" role="status" data-testid="panel-offline">
+        <strong>未连接到 UniEngine，导图编辑已暂停。</strong>
+        <p>仍可使用「独立视图」预览示例。恢复连接后，请重新打开面板。</p>
+      </section>
       <NodeShelf v-if="!isVscodeHost && !(mapStore.zenMode && mapStore.zenLevel === 'deep')" />
       
       <OutlinePanel
-        v-if="showOutlinePanel && !(mapStore.zenMode && mapStore.zenLevel === 'deep')"
+        v-if="!panelOffline && showOutlinePanel && !(mapStore.zenMode && mapStore.zenLevel === 'deep')"
         @close="showOutlinePanel = false"
       />
       
-      <div class="canvas-container">
-        <MindMapCanvas />
+      <div v-if="!panelOffline" class="canvas-container">
+        <MindMapCanvas @text-draft="nodeDraft = $event" />
       </div>
       
       
       <NodeProperties 
-        v-if="showSidePanel && !(mapStore.zenMode && mapStore.zenLevel === 'deep')"
+        v-if="!panelOffline && showSidePanel && !(mapStore.zenMode && mapStore.zenLevel === 'deep')"
         :node="selectedNode"
         @close="showSidePanel = false"
       />
@@ -236,7 +284,7 @@
     </footer>
     <FlowCanvas
       v-if="flowDoc"
-      :key="flowDoc.id"
+      :key="flowDoc.id + flowLoad"
       :document="flowDoc"
       @update:document="handleFlowDocumentUpdate"
       @close="closeFlowView"
@@ -312,7 +360,8 @@ import {
   Presentation,
   Eye,
   Layers,
-  GitBranch
+  GitBranch,
+  ArrowLeftRight
 } from 'lucide-vue-next'
 import { useMapStore } from '@/stores/mapStore'
 import { keyboardStatus, formatSequence } from '@/services/keymap'
@@ -331,6 +380,8 @@ import { exportService, importService } from '@/services/export'
 import { bakeDocumentToProduct } from '@/services/polymorphicViews'
 import type { ProductBakeFormat } from '@/services/gatewayVol'
 import MindMapCanvas from '@/components/editor/MindMapCanvas.vue'
+import UnionViewsPanel from '@/components/UnionViewsPanel.vue'
+import FormsPanel from '@/components/FormsPanel.vue'
 import NodeProperties from '@/components/editor/NodeProperties.vue'
 import SearchDialog from '@/components/editor/SearchDialog.vue'
 import SettingsDropdown from '@/components/editor/SettingsDropdown.vue'
@@ -339,7 +390,8 @@ import NodeShelf from '@/components/editor/NodeShelf.vue'
 import FlowCanvas from '@/components/flow/FlowCanvas.vue'
 import MermaidDiagramCanvas from '@/components/diagram/MermaidDiagramCanvas.vue'
 import { createFlowDocument, useFlowStore } from '@/stores/flowStore'
-import { dirtyTracker, documentService } from '@/services/db'
+import { dirtyTracker, documentService, editorSaves } from '@/services/db'
+import { documentKey } from '@/services/dirtyTracker'
 import {
   editSession,
   beginSession,
@@ -356,12 +408,16 @@ import {
   pushUiState,
   reloadEditorDocument,
   notifyEditorRenamed,
-  switchEditorDocument,
+  acknowledgeFlush,
+  publishCanvasDraft,
+  replyToImport,
+  editorChange,
+  editorRevision,
   writeConflictCopy,
+  isDesktopStandalone,
   isVsCodeEnv,
   initialLoadDone,
 } from '@/services/vscodeVol'
-import type { OLookFile } from '@/services/olookFile'
 import { useDatasetStore } from '@/stores/datasetStore'
 import { vscodeHostSettings, vscodeThemeOverride, applyThemeAttribute } from '@/services/vscodeSettings'
 import type { AnyDocument, FlowDocument, MermaidDiagramDocument, ThemeType, LayoutType, ConnectionStyle } from '@/types'
@@ -398,6 +454,7 @@ const showExportMenu = ref(false)
 const showSidePanel = ref(false)
 
 // 流程图 / Mermaid 多图是独立视图（独立文档类型），不进入导图标签页
+const flowLoad = ref(0)
 const flowDoc = ref<FlowDocument | null>(null)
 const diagramDoc = ref<MermaidDiagramDocument | null>(null)
 
@@ -414,6 +471,7 @@ function handleDiagramDocumentUpdate(updated: MermaidDiagramDocument) {
 }
 
 function openFlowView(doc: FlowDocument) {
+  flowLoad.value++
   flowDoc.value = doc
   diagramDoc.value = null
 }
@@ -545,6 +603,10 @@ const isVscodeDataset = computed(() => vscodeHostMode.value === 'dataset')
 
 // VSCode（Unimap）宿主里品牌名显示 Unimap
 const isVscodeHost = computed(() => isVsCodeEnv() || vscodeHostMode.value !== 'standalone')
+const bootError = ref(false)
+const panelOffline = ref(false)
+const drawer = ref<'forms' | 'views' | null>(null)
+const formsEnabled = !!document.querySelector('meta[name="union-workflow"][content="pilot"]')
 
 // 响应式文档载入管道：确保哪怕宿主异步返回极慢，一旦拿到文档立刻准确渲染并释放自动保存门锁
 watch(
@@ -552,8 +614,7 @@ watch(
   (newDoc) => {
     if (!newDoc) return
     loadAnyDocument(newDoc)
-    dirtyTracker.markSaved(newDoc)
-    markDocSynced(newDoc)
+    if (!editorChange.value) dirtyTracker.markSaved(newDoc)
     initialLoadDone.value = true
   },
   { immediate: true }
@@ -561,7 +622,12 @@ watch(
 
 async function bootstrapVscodeHost() {
   try {
-    if (!await vscodeVol.probe()) return
+    if (!await vscodeVol.probe()) {
+      // Only a confirmed panel can preview samples offline. Keep the document save gate closed.
+      panelOffline.value = vscodeHostMode.value === 'panel'
+      bootError.value = isVsCodeEnv() && !panelOffline.value
+      return
+    }
     const settings = vscodeHostSettings.value
     // VSCode 颜色主题跟随（auto）：立即应用一次；后续变化经 vscodeThemeOverride watch 生效
     if (vscodeThemeOverride.value) applyThemeAttribute(mapStore.theme)
@@ -572,32 +638,15 @@ async function bootstrapVscodeHost() {
       if (settings.connectionStyle) mapStore.document.connectionStyle = settings.connectionStyle
       mapStore.document.rainbowBranch = settings.rainbowBranch ?? false
       if (settings.theme !== 'auto') mapStore.setTheme(settings.theme)
-      initialLoadDone.value = true
     }
-    const boot = vscodeBootDocument.value
-    if (boot) {
-      loadAnyDocument(boot)
-      dirtyTracker.markSaved(boot)
-      initialLoadDone.value = true
-    }
-    // 启动文档即磁盘状态 → 洁净基线
-    if (boot) markDocSynced(boot)
+    if (vscodeHostMode.value === 'panel') initialLoadDone.value = true
     void refreshPinnedShelfItems()
     void hydrateCurrentShelfFromServer()
     // 初始状态快照给侧边栏（宿主激活该 webview 时也会 request-state）
     if (isVscodeHost.value) pushUiState(snapshotUiState())
   } catch {
-    // 非 VSCode 宿主，静默跳过
+    bootError.value = isVsCodeEnv()
   }
-}
-
-// ---------- 文档洁净状态（dirty）：外部变更冲突分流的依据 ----------
-// 最近一次与磁盘同步（启动加载 / 落盘成功 / 热重载）的文档 JSON 快照
-
-const savedDocSnapshots = new Map<string, string>()
-
-function markDocSynced(doc: AnyDocument): void {
-  savedDocSnapshots.set(doc.id, JSON.stringify(doc))
 }
 
 const activeDocumentRef = computed<AnyDocument>(() => {
@@ -617,94 +666,139 @@ function getLatestActiveDocument(): AnyDocument {
   return mapStore.document
 }
 
-/** 立即提交正在进行的文本编辑会话，并无防抖落盘当前真源文档 */
-async function saveActiveDocumentNow(opts?: { notify?: boolean }): Promise<void> {
-  if (editSession.isTextEditing) {
-    editSession.commitSession()
+const saving = computed(() => editorSaves.get(activeDocumentRef.value.id) === 'saving')
+const saveFailed = computed(() => editorSaves.get(activeDocumentRef.value.id) === 'error')
+const activeDocDirty = computed(() => initialLoadDone.value && (
+  editSession.isTextEditing || dirtyTracker.isDirty(activeDocumentRef.value)
+))
+// Capture the in-progress text as well as committed edits. An input preview
+// must never change the live tree, undo history, or the original on disk.
+const nodeDraft = ref<{ id: string; text: string } | null>(null)
+let draftSent = false
+watch(() => {
+  if (!isVscodeEditor.value || !initialLoadDone.value || bootError.value) return
+  const doc = getLatestActiveDocument()
+  const input = nodeDraft.value
+  if (!input && !dirtyTracker.isDirty(doc) && !(saving.value && draftSent) &&
+      editorChange.value !== 'recovered' && editorChange.value !== 'unsaved') return null
+  const snapshot = JSON.parse(JSON.stringify(doc)) as AnyDocument
+  if (input && isMindMapDocument(snapshot)) {
+    const todo = [snapshot.root]
+    while (todo.length) {
+      const node = todo.pop()!
+      if (node.id === input.id) {
+        node.text = input.text
+        if (node === snapshot.root) snapshot.name = input.text
+        break
+      }
+      for (const child of node.children) todo.push(child)
+    }
   }
+  return snapshot
+}, doc => {
+  if (doc === undefined || (!doc && !draftSent)) return
+  publishCanvasDraft(doc)
+  draftSent = doc !== null
+})
+
+const changeMessage = {
+  recovered: '已恢复本机草稿，原文件尚未改动',
+  unavailable: '无法读取原文件',
+  unsaved: '原文本未能保存',
+  unconfirmed: '保存超时，写入结果未知，请先核对原文件',
+  conflict: '原文件已在其他位置更改',
+}
+const confirmChoice = ref<'overwrite' | 'reload' | null>(null)
+const resolving = ref(false)
+watch(editorRevision, () => { confirmChoice.value = null })
+
+/** Commit editing first. A later keystroke must never be covered by an older receipt. */
+async function saveActiveDocumentNow(opts?: { notify?: boolean; overwriteRevision?: number }): Promise<void> {
+  if (isVscodeHost.value && !initialLoadDone.value) throw new Error('文档尚未就绪')
+  if (editSession.isTextEditing) editSession.commitSession()
   await nextTick()
-  const liveDoc = getLatestActiveDocument()
-  const docToSave = JSON.parse(JSON.stringify(liveDoc)) as AnyDocument
-  docToSave.updatedAt = Date.now()
-  await documentService.save(docToSave)
-  dirtyTracker.markSaved(docToSave)
-  markDocSynced(docToSave)
-  window.dispatchEvent(new CustomEvent('onelook:doc-saved', { detail: { id: docToSave.id, doc: docToSave } }))
-  if (isVscodeHost.value) pushUiState(snapshotUiState())
+  const doc = JSON.parse(JSON.stringify(getLatestActiveDocument())) as AnyDocument
+  await documentService.save(doc, opts?.overwriteRevision)
+  if (isVscodeHost.value) {
+    pushUiState(snapshotUiState())
+    if (getLatestActiveDocument().id !== doc.id || activeDocDirty.value || editorChange.value || saving.value) {
+      throw new Error('仍有更新的编辑，请再次保存')
+    }
+  } else {
+    window.dispatchEvent(new CustomEvent('onelook:doc-saved', { detail: { id: doc.id, doc } }))
+  }
   if (opts?.notify) showNotification('已保存', 'success')
 }
 
-const activeDocDirty = computed(() => {
-  const doc = activeDocumentRef.value
-  const snapshot = savedDocSnapshots.get(doc.id)
-  // 无同步基线（尚未落盘的新文档）视为洁净：没有可冲突的磁盘内容
-  return snapshot !== undefined && JSON.stringify(doc) !== snapshot
-})
-
-function handleDocSavedEvent(e: Event): void {
-  const detail = (e as CustomEvent<{ id: string; doc: AnyDocument }>).detail
-  if (detail?.doc) markDocSynced(detail.doc)
+async function flushForHost(requestId?: string): Promise<void> {
+  let ok = false
+  try {
+    await saveActiveDocumentNow({ notify: !requestId })
+    ok = true
+  } catch (error) {
+    if (!requestId && !editorChange.value && !saveFailed.value) {
+      showNotification(error instanceof Error ? error.message : '保存失败，请重试', 'error')
+    }
+  } finally {
+    if (requestId) acknowledgeFlush(requestId, ok)
+  }
 }
 
-/** 静默热重载：从磁盘重读 editor 锁定文档，平滑刷新画布（保留缩放/平移） */
-async function reloadEditorDocFromDisk(targetFile?: string): Promise<boolean> {
+async function reloadEditorDocFromDisk(targetFile?: string, allowedDraft?: string): Promise<boolean> {
   try {
-    const doc = await reloadEditorDocument(targetFile)
+    const pendingDecision = editorChange.value && editorChange.value !== 'reading'
+    const doc = await reloadEditorDocument(targetFile, () => {
+      if (editSession.isTextEditing || saving.value) return false
+      return allowedDraft !== undefined
+        ? documentKey(getLatestActiveDocument()) === allowedDraft
+        : !pendingDecision && !activeDocDirty.value && !saveFailed.value
+    })
     if (!doc) return false
     loadAnyDocument(doc)
-    markDocSynced(doc)
     dirtyTracker.markSaved(doc)
+    editorSaves.delete(doc.id)
+    await nextTick()
+    pushUiState(snapshotUiState())
     return true
-  } catch (err) {
-    // 文件已被外部删除等情况：保留当前内存文档，不打扰用户
-    console.warn('[onelook] 外部变更重载失败', err)
+  } catch {
+    showNotification('无法读取原文件，已保留画布中的内容', 'error')
     return false
   }
 }
 
-/** 宿主导图重命名：更新 pinned 路径、同步内存中的文档名称与 root 节点文本并刷新洁净基线 */
-function handleRenameFile(payload: { oldPath?: string; newPath?: string; name?: string }): void {
-  const { oldPath = '', newPath = '', name = '' } = payload
-  if (newPath) {
-    notifyEditorRenamed(oldPath, newPath, name)
-  }
-  if (name && mapStore.document) {
-    mapStore.document.name = name
-    if (mapStore.document.root) {
-      mapStore.document.root.text = name
+async function resolveVersion(choice: 'overwrite' | 'reload' | 'copy') {
+  if (resolving.value || !editorChange.value) return
+  resolving.value = true
+  confirmChoice.value = null
+  const revision = editorRevision.value
+  try {
+    if (choice === 'overwrite') {
+      await saveActiveDocumentNow({ overwriteRevision: revision })
+      showNotification('当前内容已写入原文件', 'success')
+      return
     }
-    mapStore.document.updatedAt = Date.now()
-    markDocSynced(mapStore.document)
-    dirtyTracker.renameDoc(mapStore.document, name)
+    if (editSession.isTextEditing) editSession.commitSession()
+    await nextTick()
+    const draft = JSON.parse(JSON.stringify(getLatestActiveDocument())) as AnyDocument
+    const version = documentKey(draft)
+    const copy = choice === 'copy' ? await writeConflictCopy(draft) : null
+    if (revision !== editorRevision.value) return
+    const loaded = await reloadEditorDocFromDisk(undefined, version)
+    if (copy) {
+      const name = copy.split(/[\\/]/).pop()
+      showNotification(loaded ? `已保存副本「${name}」并重载原文件` : `副本「${name}」已保存，画布仍保留当前更改`, 'info')
+    } else if (loaded) showNotification('已重载原文件', 'success')
+  } catch (error) {
+    showNotification(error instanceof Error ? error.message : '未能处理文件变更', 'error')
+  } finally {
+    resolving.value = false
   }
-  if (isVscodeHost.value) pushUiState(snapshotUiState())
 }
 
-/** 宿主三路冲突防护决策执行（用户在 VSCode 模态框中的选择） */
-async function handleExternalConflict(resolution: unknown): Promise<void> {
-  if (vscodeHostMode.value !== 'editor') return
-  try {
-    if (resolution === 'overwrite') {
-      if (editSession.isTextEditing) editSession.commitSession()
-      await nextTick()
-      const current = getLatestActiveDocument()
-      await documentService.save(JSON.parse(JSON.stringify(current)))
-      showNotification('已保留本地更改并覆盖磁盘', 'success')
-    } else if (resolution === 'reload') {
-      editSession.cancelSession()
-      if (await reloadEditorDocFromDisk()) showNotification('已放弃本地更改，重载磁盘最新版本', 'info')
-    } else if (resolution === 'copy') {
-      if (editSession.isTextEditing) editSession.commitSession()
-      await nextTick()
-      const current = getLatestActiveDocument()
-      const copyPath = await writeConflictCopy(JSON.parse(JSON.stringify(current)))
-      await reloadEditorDocFromDisk()
-      const copyName = copyPath.split(/[\\/]/).pop() ?? '副本'
-      showNotification(`本地更改已另存副本「${copyName}」，磁盘版本已重载`, 'success')
-    }
-  } catch (err) {
-    showNotification(`冲突处理失败: ${err instanceof Error ? err.message : String(err)}`, 'error')
-  }
+// Only rebind here. The next external-reload must reconcile the draft before
+// changing its title or marking any of its content clean.
+function handleRenameFile(payload: { oldPath?: string; newPath?: string }): void {
+  if (payload.oldPath && payload.newPath) notifyEditorRenamed(payload.oldPath, payload.newPath)
 }
 
 /** 宿主 datasets-changed：数据集视图静默热重载 */
@@ -738,50 +832,12 @@ function handleVscodeCommand(action: string, payload?: unknown): void {
       if (p) handleRenameFile(p)
       return
     }
-    // 宿主单实例窗口切换：先保存当前文档，再装载新文档（选择文件只切换内容不新建窗口）
-    case 'switch-doc': {
-      const p = payload as { file?: string; document?: OLookFile; inVault?: boolean } | undefined
-      if (!p?.file || !p.document?.document) return
-      const targetFile = p.file
-      const targetWrapper = p.document
-      const targetInVault = p.inVault
-      void (async () => {
-        try {
-          // 1. 先提交活跃编辑会话并立即落盘当前真源文档（导图 / 流程图 / Mermaid 多图）
-          await saveActiveDocumentNow()
-        } catch (err) {
-          console.error('[App] switch-doc：保存当前文档失败', err)
-        }
-        try {
-          // 2. 更新 pinned 锁定路径并装载新文档（loadAnyDocument 按类型路由，内部重置选区与历史）
-          const newDoc = switchEditorDocument(targetFile, targetWrapper, targetInVault)
-          loadAnyDocument(newDoc)
-          dirtyTracker.markSaved(newDoc)
-          markDocSynced(newDoc)
-          // 3. 切换后立即推送 UI 状态到侧边栏与底部面板
-          if (isVscodeHost.value) {
-            try {
-              pushUiState(snapshotUiState())
-            } catch (postErr) {
-              console.warn('[App] switch-doc pushUiState failed:', postErr)
-            }
-          }
-        } catch (err) {
-          showNotification(`切换文档失败: ${err instanceof Error ? err.message : String(err)}`, 'error')
-        }
-      })()
-      return
-    }
-    // 宿主文件侦听：洁净状态静默热重载（无感同步磁盘最新版本）
+    // Every custom editor owns a fixed URI. A new document opens in its own panel.
     case 'external-reload': {
       const file = (payload as { file?: string } | undefined)?.file
       if (vscodeHostMode.value === 'editor') void reloadEditorDocFromDisk(file)
       return
     }
-    // 宿主文件侦听：脏状态三路冲突防护（用户在 VSCode 模态框中已选择）
-    case 'external-conflict':
-      void handleExternalConflict((payload as { resolution?: unknown } | undefined)?.resolution)
-      return
     // 宿主数据集目录侦听：数据集视图静默热重载
     case 'datasets-changed':
       void handleDatasetsChanged()
@@ -833,14 +889,19 @@ function handleVscodeCommand(action: string, payload?: unknown): void {
       return handleNewDocument()
     case 'save':
     case 'flush-save': {
-      void saveActiveDocumentNow().catch((e) => {
-        console.error('[App] flush-save failed:', e)
-      })
+      const id = (payload as { requestId?: unknown } | undefined)?.requestId
+      void flushForHost(typeof id === 'string' ? id : undefined)
       return
     }
-    case 'import':
-      if (editSession.isTextEditing) return
-      return handleImport()
+    case 'convert-import': {
+      const input = payload as { requestId: string; name: string; bytes: Uint8Array }
+      const file = new File([new Uint8Array(input.bytes)], input.name)
+      void importService.importAuto(file).then(
+        doc => replyToImport(input.requestId, doc),
+        error => replyToImport(input.requestId, undefined, error instanceof Error ? error.message : '导入失败'),
+      )
+      return
+    }
     case 'export-png': return void handleExportPNG()
     case 'export-svg': handleExportSVG(); return
     case 'export-md': handleExportMarkdown(); return
@@ -928,9 +989,9 @@ let uiStateTimer: ReturnType<typeof setTimeout> | null = null
 
 function snapshotUiState(): Record<string, unknown> {
   return {
-    docName: mapStore.document.name,
-    docId: mapStore.document.id,
-    dirty: activeDocDirty.value,
+    docName: activeDocumentRef.value.name,
+    docId: activeDocumentRef.value.id,
+    dirty: activeDocDirty.value || saving.value || saveFailed.value || !!editorChange.value,
     nodeCount: mapStore.nodeCount,
     zoom: mapStore.zoom,
     canUndo: mapStore.canUndo,
@@ -1005,13 +1066,17 @@ watch(
   { flush: 'sync' }
 )
 
+// A second panel may still be saving. Do not delay a new edit behind the toolbar timer.
+watch([activeDocDirty, saving, saveFailed, editorChange], () => {
+  if (isVscodeHost.value) pushUiState(snapshotUiState())
+})
+
 // 其他大对象与编辑状态变化 → 节流推送
 watch(() => [
   mapStore.zoom, mapStore.canUndo, mapStore.canRedo, mapStore.nodeCount,
   mapStore.zenMode, mapStore.hideEmptyEdgeTypes, mapStore.layout, mapStore.theme,
   mapStore.document.name, mapStore.document.connectionStyle,
   mapStore.document.rainbowBranch,
-  activeDocDirty.value,
   shelf.items.map(i => `${i.id}:${i.scope ?? 'node'}:${i.text}`).join('|'),
 ] as const, pushUiStateThrottled, { deep: false })
 
@@ -1101,6 +1166,10 @@ function cycleZenFocusMode() {
 }
 
 function handleNewDocument() {
+  if (isVscodeEditor.value) {
+    showNotification('请从 VS Code 导图列表新建文档，当前文件将保持打开', 'info')
+    return
+  }
   if (confirm('创建新文档？未保存的更改将丢失。')) {
     mapStore.newDocument()
   }
@@ -1417,8 +1486,6 @@ onMounted(() => {
   window.addEventListener('onelook:flow-deleted', handleFlowDeletedEvent)
   window.addEventListener('onelook:flow-renamed', handleFlowRenamedEvent)
   window.addEventListener('onelook:toggle-panel', handlePanelToggle as EventListener)
-  // 落盘成功 → 刷新洁净基线（dirty 归零）
-  window.addEventListener('onelook:doc-saved', handleDocSavedEvent as EventListener)
   if (isUniditRpcAvailable()) {
     void refreshPinnedShelfItems()
     void hydrateCurrentShelfFromServer()
@@ -1444,7 +1511,6 @@ onUnmounted(() => {
   window.removeEventListener('onelook:flow-deleted', handleFlowDeletedEvent)
   window.removeEventListener('onelook:flow-renamed', handleFlowRenamedEvent)
   window.removeEventListener('onelook:toggle-panel', handlePanelToggle as EventListener)
-  window.removeEventListener('onelook:doc-saved', handleDocSavedEvent as EventListener)
   if (exportMenuModalToken !== null) {
     endSession('modal', exportMenuModalToken)
     exportMenuModalToken = null
@@ -1461,6 +1527,85 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.offline-panel {
+  margin: auto;
+  padding: 24px;
+  text-align: center;
+  line-height: 1.7;
+}
+.offline-panel p { color: var(--color-text-secondary); }
+.views-toggle, .views-drawer {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  /* Keep the drawer above the canvas radar (950), below dialogs. */
+  z-index: 960;
+  color: var(--color-text);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  box-shadow: var(--shadow-soft);
+}
+.file-notice, .file-status {
+  position: absolute;
+  z-index: 1600;
+  background: var(--vscode-editorWidget-background, var(--color-bg));
+  color: var(--vscode-editorWidget-foreground, var(--color-text));
+  border: 1px solid var(--vscode-widget-border, var(--color-border));
+  box-shadow: 0 2px 10px #0001;
+  font-size: 12px;
+  border-radius: 6px;
+}
+.file-status {
+  top: 12px;
+  left: 12px;
+  padding: 6px 10px;
+  pointer-events: none;
+}
+.file-notice {
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 24px);
+  border-left: 3px solid var(--vscode-editorWarning-foreground, #c98d29);
+  padding: 10px 14px;
+  line-height: 1.6;
+}
+.file-notice, .file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.file-notice button {
+  padding: 4px 9px;
+  border-radius: 3px;
+  background: var(--vscode-button-secondaryBackground, var(--color-bg-secondary));
+  color: var(--vscode-button-secondaryForeground, inherit);
+}
+.file-notice button.primary {
+  background: var(--vscode-button-background, #2456b3);
+  color: var(--vscode-button-foreground, white);
+}
+.file-notice button:hover { filter: brightness(1.12); }
+.file-notice button:focus-visible { outline: 2px solid var(--vscode-focusBorder, #2456b3); }
+.views-toggle { display: flex; align-items: center; overflow: hidden; }
+.views-toggle button {
+  display: flex; align-items: center; gap: 6px; padding: 7px 12px;
+  font-size: 12px; cursor: pointer;
+}
+.views-toggle button + button { border-left: 1px solid var(--color-border); }
+.views-toggle button:hover { background: var(--color-bg-secondary); }
+.views-toggle button[aria-expanded="true"] { background: #1d4ed8; color: white; }
+.views-toggle button:focus-visible { outline-offset: -2px; }
+.views-drawer.wide { width: min(432px, calc(100% - 24px)); overscroll-behavior: contain; }
+.views-drawer {
+  top: 52px;
+  max-height: calc(100% - 64px);
+  width: min(380px, calc(100% - 24px));
+  overflow: auto;
+}
 .dataset-tab-root {
   height: 100vh;
   width: 100%;
@@ -1578,6 +1723,7 @@ onUnmounted(() => {
 }
 
 .editor-area {
+  position: relative;
   flex: 1;
   display: flex;
   overflow: hidden;

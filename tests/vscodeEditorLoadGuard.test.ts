@@ -5,6 +5,7 @@ import {
     initialLoadDone,
     vscodeHostMode,
     vscodeBootDocument,
+    pushUiState,
     vscodeVol,
     _resetVsCodeStateForTest,
 } from '@/services/vscodeVol'
@@ -36,6 +37,29 @@ describe('VSCode Editor Load Guard and Sync Detection', () => {
     })
 
     describe('isVsCodeEnv() synchronous environment detection', () => {
+        it('keeps opaque view and foreign window messages out of host commands', () => {
+            const origin = 'vscode-webview://host.test'
+            const receive = vi.fn()
+            const dispatchEvent = vi.fn()
+            vi.stubGlobal('window', {
+                origin, addEventListener: receive, dispatchEvent,
+                __onelookVsCodeApi: { postMessage: vi.fn() },
+            })
+            try {
+                pushUiState({})
+                const listener = receive.mock.calls.find(([event]) => event === 'message')![1]
+                const data = { __onelookCommand: true, action: 'test' }
+                listener({ data, origin: 'null', source: {} })
+                listener({ data, origin: 'null', source: null })
+                listener({ data, origin: 'https://other.test', source: {} })
+                expect(dispatchEvent).not.toHaveBeenCalled()
+                listener({ data, origin, source: {} })
+                expect(dispatchEvent).toHaveBeenCalledOnce()
+            } finally {
+                vi.unstubAllGlobals()
+            }
+        })
+
         it('returns false in standalone non-VSCode environment', () => {
             expect(isVsCodeEnv()).toBe(false)
         })

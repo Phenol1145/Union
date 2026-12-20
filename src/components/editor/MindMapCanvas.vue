@@ -645,6 +645,7 @@
       :mode="editingNode && isCodeNode(editingNode.node) && !hasCodeTitle(editingNode.node) ? 'code' : (editingNode && isMathNode(editingNode.node) ? 'math' : 'text')"
       :language="editingNode?.node?.data?.code?.language || 'text'"
       @update:language="handleCodeLanguage"
+      @draft="emit('text-draft', $event)"
       @save="handleEditSave"
       @cancel="handleEditCancel"
     />
@@ -786,7 +787,7 @@
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useMapStore } from '@/stores/mapStore'
 import type { MindMapNode, PolymorphicProjection } from '@/types'
-import { isMindMapDocument } from '@/types'
+import { isMindMapDocument, type MindMapDocument } from '@/types'
 import { generateConnectionPath, type LayoutNode } from '@/core/layout/mindLayout'
 import { layoutMindMap } from '@/core/layout/mindmapEngine'
 import { documentService } from '@/services/db'
@@ -834,6 +835,7 @@ import { useGraphStore } from '@/stores/graphStore'
 import { materializeViewTable, syncDocumentViewNodes } from '@/services/tableViews'
 import { materializeCodeBlock, syncDocumentCodeViews } from '@/services/codeViews'
 import { materializeExcerpt, syncDocumentExcerptViews } from '@/services/literatureViews'
+import { documentKey } from '@/services/dirtyTracker'
 import { vscodeVol, openSourceFileInEditor, vscodeHostMode, vscodeBootDocument, isVsCodeEnv, initialLoadDone, splitNodeToFolderRpc, getCurrentEditorFilePath, pushUiState } from '@/services/vscodeVol'
 import { vscodeHostSettings } from '@/services/vscodeSettings'
 import { useCodeStore } from '@/stores/codeStore'
@@ -915,6 +917,7 @@ const dragStartY = ref(0)
 const panStartX = ref(0)
 const panStartY = ref(0)
 
+const emit = defineEmits<{ 'text-draft': [input: { id: string; text: string } | null] }>()
 const editingNodeId = ref<string | null>(null)
 // 编辑器刚关闭的时间戳：IME 上屏可能补发普通 Enter（target=BODY），
 // 短窗内忽略 Enter 建节点，避免「关编辑器的同时冒出平级节点」
@@ -1534,8 +1537,12 @@ function scheduleAutoSave() {
     if (!initialLoadDone.value) return
     if (isVsCodeEnv() && vscodeHostMode.value === 'editor' && !vscodeBootDocument.value) return
     const docToSave = JSON.parse(JSON.stringify(mapStore.document))
-    await documentService.save(docToSave)
-    console.log('Auto-saved')
+    saveTimer = null
+    try {
+      await documentService.save(docToSave)
+    } catch (error) {
+      if (!isVsCodeEnv()) setKeymapMessage('自动保存失败，请重试')
+    }
   }, 2000)
 }
 
@@ -3633,7 +3640,7 @@ function dispatchKeymapAction(actionId: string, payload?: unknown) {
       }
       setKeymapMessage(`已解除 ${count} 个节点的绑定`)
       // 立即持久化，让 cluster 外框和跨图引用同步更新
-      void documentService.save(JSON.parse(JSON.stringify(mapStore.document)))
+      void documentService.save(JSON.parse(JSON.stringify(mapStore.document))).catch(() => setKeymapMessage('未能保存解绑操作，请重试'))
       return
     }
     case 'layout:undo':
@@ -4024,8 +4031,8 @@ function handleExternalAction(e: Event) {
 }
 
 function handleDocSavedCancelAutoSave(e: Event) {
-  const detail = (e as CustomEvent<{ id?: string }>).detail
-  if (detail?.id && detail.id === mapStore.document.id && saveTimer) {
+  const detail = (e as CustomEvent<{ doc?: MindMapDocument }>).detail
+  if (saveTimer && detail?.doc && documentKey(detail.doc) === documentKey(mapStore.document)) {
     clearTimeout(saveTimer)
     saveTimer = null
   }

@@ -28,7 +28,7 @@ describe('BottomPanel 容器与视图注册', () => {
         expect(Array.isArray(panelContainers)).toBe(true)
         const container = panelContainers.find((c: any) => c.id === 'unimap-panel')
         expect(container).toBeDefined()
-        expect(container.title).toBe('Unimap 缓存与按键控制台')
+        expect(container.title).toBe('UniMap 缓存与按键控制台')
         expect(container.icon).toBe('media/icon.svg')
     })
 
@@ -284,6 +284,61 @@ describe('Shelf 相对位置指示与居中跟随行为单元测试', () => {
 
     afterEach(() => {
         vi.unstubAllGlobals()
+    })
+
+    function visibleText(el: FakeEl): string {
+        return [el.textContent, ...el.children.map(visibleText)].join('')
+    }
+
+    function findButton(el: FakeEl, label: string): FakeEl | undefined {
+        if (el.tagName === 'button' && visibleText(el) === label) return el
+        for (const child of el.children) {
+            const found = findButton(child, label)
+            if (found) return found
+        }
+    }
+
+    it.each(['toolbar', 'shelf'])('%s 显示完整目标，失去导图上下文时撤下所有旧操作', async view => {
+        const { emitWindow, rootEl, posted } = await loadSidebarModule()
+        const data = {
+            __onelookSidebarState: true, view, hostMode: 'map', active: '项目甲/demo.um', targetId: '123',
+            state: { docName: 'Demo', shelf: { items: [{ id: '1', text: '分支', docName: 'Demo' }], activeIndex: 0 } },
+        }
+        emitWindow('message', { data })
+        expect(visibleText(rootEl)).toContain('项目甲/demo.um')
+        const label = view === 'toolbar' ? '删除' : '替'
+        const original = findButton(rootEl, label)!
+        original.listeners.click[0]({})
+        expect(posted[posted.length - 1]).toMatchObject({ targetId: '123', action: view === 'toolbar' ? 'delete-node' : 'shelf-replace' })
+        emitWindow('message', { data: { ...data, hostMode: 'none', active: null, targetId: null } })
+        expect(findButton(rootEl, label)).toBeUndefined()
+        expect(visibleText(rootEl)).not.toContain('demo.um')
+        expect(visibleText(rootEl)).toContain('导图')
+    })
+
+    it('工具栏根据文本类型显示可用入口，并在切换到 Mermaid 预览后提供返回源码操作', async () => {
+        const { emitWindow, rootEl, posted } = await loadSidebarModule()
+        const data = { __onelookSidebarState: true, view: 'toolbar', hostMode: 'text', textFile: '流程.mmd', targetId: 'mmd' }
+        emitWindow('message', { data })
+        expect(findButton(rootEl, '进入导图模式')).toBeUndefined()
+        findButton(rootEl, '打开 Mermaid 预览')!.listeners.click[0]({})
+        expect(posted[posted.length - 1]).toMatchObject({ action: 'open-as-mermaid', targetId: 'mmd' })
+        emitWindow('message', { data: { ...data, hostMode: 'mermaid', targetId: 'preview' } })
+        findButton(rootEl, '纯文本显示')!.listeners.click[0]({})
+        expect(posted[posted.length - 1]).toMatchObject({ action: 'open-as-text', targetId: 'preview' })
+        emitWindow('message', { data: { ...data, textFile: '导图.um', targetId: 'um' } })
+        findButton(rootEl, '进入导图模式')!.listeners.click[0]({})
+        expect(posted[posted.length - 1]).toMatchObject({ action: 'open-as-map', targetId: 'um' })
+    })
+
+    it('切换导图时排队的旧按钮点击不能借用新目标', async () => {
+        const { emitWindow, rootEl, posted } = await loadSidebarModule()
+        const data = { __onelookSidebarState: true, view: 'toolbar', hostMode: 'map', active: 'A.um', targetId: 'A', state: {} }
+        emitWindow('message', { data })
+        const old = findButton(rootEl, '删除')!
+        emitWindow('message', { data: { ...data, active: 'B.um', targetId: 'B' } })
+        old.listeners.click[0]({})
+        expect(posted.filter(m => m.action === 'delete-node')).toEqual([])
     })
 
     it('renderKeyboardConsole 严格显示相对位置 (${clampedActive + 1} / ${shelfTotal})，空缓存时完全省略', async () => {

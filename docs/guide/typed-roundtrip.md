@@ -9,7 +9,7 @@
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
 pnpm --filter './packages/*' -r run build
-node --test scripts/workflow/typed-roundtrip.test.mjs
+node --test scripts/workflow/{typed-roundtrip,recovery}.test.mjs packages/uniengine/test/markdownReplay.test.ts
 ```
 
 [测试](../../scripts/workflow/typed-roundtrip.test.mjs)中可以分别看到以下结果。
@@ -18,8 +18,15 @@ node --test scripts/workflow/typed-roundtrip.test.mjs
 - 另用外来导图选中 `chosen` 节点。预览显示将新增的标题、映射、损失、项目、目标版本、操作号与输入摘要。取消后任务表和回执表都为空。
 - 同一确认连续投递两次，新增一项，回执相同。关闭网关和数据库后，新的 Node 进程凭操作号取回回执，再用任务编号重新检索，核对内部 ID、项目和标题。
 - 两份预览争用同一目标版本时，只有一项成功。相同操作号更换内容、撤权、伪造任务确认、HTTP 200 且业务失败、回执或读回记录不匹配均不能报告完成。
+- 同一次确认通过 HTTP 并发投递三次，只生成一条任务。删除该任务后按原操作号对账会得到 `unknown`。重投返回 `OUTCOME_UNKNOWN`，不会重新创建任务。
 
-[合成适配器](../../scripts/workflow/typed-roundtrip.fixture.mjs)在隔离的 UniGateway 上模拟 #11 的三个工作流方法，使用真实 ManagerStore 和 SQLite，在同一事务内保存任务与回执。它只在测试中注册。本分支的常规网关没有新增 RPC。测试没有启动 Activepieces，也没有部署 #14、#15 的工作台插件。
+[隔离网关](../../scripts/workflow/typed-roundtrip.fixture.mjs)使用合成数据，挂载与常规 UniGateway 相同的 [UniManager 方法](../../packages/uniengine/src/gateway/designManagerNamespaces.ts)。[#11 写入逻辑](../../packages/uniengine/src/manager/workflow.ts)在同一个 SQLite 事务内保存任务、回执和审计记录。上述命令无需启动 Activepieces 或安装工作台插件。
+
+[恢复测试](../../scripts/workflow/recovery.test.mjs)还在同一数据库上并发投递三次、连续重放三次，再启动三个新进程各重放一次。九次投递只提交一次，项目序号只增加一次。若写入后 HTTP 响应中断，新进程可凭原操作号找回任务。[Markdown 测试](../../packages/uniengine/test/markdownReplay.test.ts)检查重复物化和替换后的节点、边与哈希索引，并验证直接回写源文件后，过期草稿无法覆盖新内容。
+
+### 与工作台互换文件
+
+[双向试点](workflow-pilot.md)导出的文本单元格在原库关闭后仍可选择为任务标题。整数等类型会被任务入口拒绝，不能仅凭显示文字丢弃原类型。反向将这里导出的 `.um` 交给工作台，可手动选择目标 `notes`，文本 `007` 保留前导零。两条路径各自确认写入，不共享会话或写入授权。
 
 ## 在宿主中接入
 
@@ -44,7 +51,7 @@ if (await review(plan)) {
 }
 ```
 
-`host` 必须提供 `projectId`、`projectKey`、`flowId`、`gatewayToken`、`scope` 和 `authorize(action, target, method)`。使用显式 HTTPS 源或本机回环 HTTP 源作为 `gatewayUrl`，也可以改传已认证的进程内 `gateway` 实例。禁止自动发现和跟随重定向。每次权限变化都应提升授权代次。两种接入方式都要求同一套方法。
+`host` 必须提供 `projectId`、`projectKey`、`flowId`、`gatewayToken`、`scope` 和 `authorize(action, target, method)`。宿主在 `authorize` 中核对获准的项目 ID、项目键、流程 ID 和操作权限。使用显式 HTTPS 源或本机回环 HTTP 源作为 `gatewayUrl`，也可以改传已认证的进程内 `gateway` 实例。禁止自动发现和跟随重定向。每次权限变化都应提升授权代次。两种接入方式都要求同一套方法。
 
 | manager 方法 | 授权 | 用途 |
 | --- | --- | --- |

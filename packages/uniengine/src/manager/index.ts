@@ -19,6 +19,7 @@ import {
   type UnlinkWorkspaceFolderInput,
 } from './profile.js';
 import { ManagerStore } from './store.js';
+import { WorkflowIssueWriter } from './workflow.js';
 import { handlePlaneWebhook } from './webhookHandler.js';
 import type {
   AddLinkInput,
@@ -77,6 +78,7 @@ export * from './profile.js';
 export class ManagerSubengine {
   public readonly kernels: EngineKernels;
   public readonly store: ManagerStore;
+  public readonly workflow: WorkflowIssueWriter;
   public readonly queries: ManagerGraphQueries;
   public readonly planeConnector: PlaneConnector;
   public readonly agentBridge: ManagerAgentBridge;
@@ -101,6 +103,7 @@ export class ManagerSubengine {
     this.productRoot = options.productRoot ?? '';
 
     this.store = new ManagerStore(options.kernels);
+    this.workflow = new WorkflowIssueWriter(this.store);
     this.queries = new ManagerGraphQueries(this.store);
     this.planeConnector = new PlaneConnector(this.store);
     this.agentBridge = new ManagerAgentBridge(this.store, this.queries, options.dispatchToAgent, {

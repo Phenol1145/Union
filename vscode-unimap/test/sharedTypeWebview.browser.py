@@ -107,6 +107,30 @@ with sync_playwright() as pw:
         page.select_option('#component', 'report@1')
         page.select_option('#component', '')
         assert page.evaluate('sent.at(-1).entry.component === null')
+        row = page.locator('[data-slot="0"]')
+        picker = row.locator('[name=targetType]')
+        assert picker.count() == 1 and row.locator('[name=valueType]').count() == 0
+        picker.select_option('value:integer')
+        row.locator('[name=kind]').select_option('value')
+        row.locator('[name=value]').fill('007')
+        assert page.is_disabled('#save') and '整数' in row.inner_text()
+        row.locator('[name=value]').fill('7')
+        assert page.is_enabled('#save')
+        assert page.evaluate('sent.at(-1).entry.slots[0].valueType') == 'integer'
+        assert page.evaluate('sent.at(-1).entry.slots[0].targetType') == '*'
+        page.click('#extract')
+        assert '整数' in page.inner_text('#preview')
+        page.click('#cancel-template')
+        row.get_by_text('查找类型或实例').click()
+        page.fill('#candidate-search', '显式空值')
+        page.locator('#candidates button').first.click()
+        assert picker.input_value() == 'value:null'
+        assert page.is_disabled('#save')
+        row.locator('[name=value]').fill('null')
+        assert page.is_enabled('#save')
+        row.locator('[name=kind]').select_option('hole')
+        picker.select_option('card')
+        assert 'valueType' not in page.evaluate('sent.at(-1).entry.slots[0]')
         assert not errors, errors
         print('Chromium', browser.version, 'shared webview interactions passed offline')
     finally:

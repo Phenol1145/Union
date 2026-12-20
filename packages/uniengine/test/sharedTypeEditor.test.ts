@@ -47,6 +47,82 @@ test('editor reads the union of .ud, .umt and registry without initializing abse
   assert.deepEqual(editor.get().revisions, revisions);
 });
 
+test('editor keeps basic constraints separate from domain targets across save, reopen and removal', t => {
+  const { editor, root, dispose, vault, pointer, engine } = open(t);
+  const input = { kind: 'value', value: '42' };
+  const field = { role: 'title', targetType: 'concept', valueType: 'integer', multiplicity: '1', input };
+  const type = { ...sample, slots: [{ ...field, label: '读数' }], template: { version: 1, fields: [field] } };
+  const state = editor.get();
+  for (const patch of [
+    { valueType: 'invalid' }, { valueType: null },
+    { input: { ...input, value: '1.5' } }, { input: { ...input, value: '007' } },
+  ]) {
+    assert.throws(() => editor.save(save(state, { ...sample, slots: [{ ...type.slots[0], ...patch }] })));
+  }
+  const mismatch = { version: 1, fields: [{ ...field, valueType: 'text' }] };
+  assert.throws(() => editor.save(save(state, { ...type, template: mismatch })), /模板/);
+  assert.equal(engine.types.getType('sample'), null);
+  const result = editor.save(save(state, type));
+  assert.equal(result.status, 'saved');
+  const graph = pointer.typed.read({ workspace: root, id: 'unidit.type:sample', revision: result.revision });
+  for (const slot of [
+    JSON.parse(graph.fields[1].input.value), engine.types.getType('sample').slots[0],
+    JSON.parse(vault.readText(ud)).slots[0], JSON.parse(vault.readText(umt)).types[0].slots[0],
+  ]) {
+    assert.equal(slot.targetType, 'concept');
+    assert.equal(slot.valueType, 'integer');
+  }
+  dispose();
+  const reopened = open(t, root);
+  const current = reopened.editor.get();
+  const entry = current.config.types.find(x => x.id === type.id);
+  assert.deepEqual(entry.template, type.template);
+  const changed = { ...entry, slots: [{ role: 'title', label: '读数', targetType: 'text',
+    multiplicity: '1', input }], template: undefined };
+  const cleared = reopened.editor.save({ ...save(current, changed), requestId: 'clear' });
+  assert.equal(cleared.status, 'saved');
+  for (const slot of [
+    reopened.engine.types.getType('sample').slots[0], JSON.parse(reopened.vault.readText(ud)).slots[0],
+    JSON.parse(reopened.vault.readText(umt)).types[0].slots[0],
+  ]) assert.equal(slot.valueType, undefined);
+});
+
+test('malformed basic constraints do not block opening the editor or get rewritten on save', t => {
+  const { editor, vault } = open(t);
+  const invalid = { ...sample, slots: [{ ...sample.slots[0], valueType: 'invalid' }] };
+  for (const [path, text] of [
+    [umt, JSON.stringify(catalog([invalid]))],
+    [ud, JSON.stringify({ ...invalid, kind: 'unidit.type', version: 1 })],
+  ]) {
+    vault.writeTextAtomic(path, text);
+    const state = editor.get();
+    assert.ok(state.diagnostics[path === umt ? '*' : sample.id]);
+    assert.equal(editor.save(save(state)).status, 'conflict');
+    assert.equal(vault.readText(path), text);
+    vault.deleteIfExists(path);
+  }
+});
+
+test('references satisfy both declared domain and basic constraints using the authorized snapshot', t => {
+  const root = workspace(t);
+  const origin = { target: { workspace: root, id: 'reading', revision: '1' }, selection: { kind: 'object' } };
+  const schema = { workspace: root, id: 'concept', revision: '1' };
+  const scope = {
+    generation: 1, currentGeneration: () => 1, grants: [{ operation: 'read', origin, schema, dependencies: [] }],
+    read: () => ({ origin, schema, dependencies: [], content: { v: 1, kind: 'value', type: 'integer', value: 42 } }),
+  };
+  const { editor } = open(t, root, scope);
+  const state = editor.get();
+  const [instance] = state.instances;
+  assert.equal(instance.valueType, 'integer');
+  const command = (targetType, valueType) => save(state, { ...sample, slots: [{
+    ...sample.slots[0], targetType, valueType, input: { kind: 'ref', instanceId: instance.id },
+  }] });
+  assert.throws(() => editor.save(command('task', 'integer')));
+  assert.throws(() => editor.save(command('*', 'text')));
+  assert.equal(editor.save(command('concept', 'integer')).status, 'saved');
+});
+
 test('save commits a fixed graph revision, merges by role, preserves mapping, styles, extensions and concurrent sibling edits', t => {
   const { editor, engine, vault, pointer, root } = open(t);
   const projection = { frontTemplate: '{{Title}}', backTemplate: '{{Back}}' };
@@ -98,6 +174,8 @@ test('save commits a fixed graph revision, merges by role, preserves mapping, st
   const graphObject = { workspace: root, id: 'unidit.type:sample', revision: result.revision };
   const original = pointer.typed.read(graphObject);
   assert.ok(original);
+  // Existing graph revisions include the original .umt spelling, even when the registry uses "1".
+  assert.equal(JSON.parse(original.fields[1].input.value).multiplicity, 'one');
   assert.ok(JSON.stringify(original).includes('记录 2'));
   assert.equal(JSON.stringify(original).includes('#123456'), false);
   for (const [path, text] of [[umt, rawUmt], [ud, rawUd]]) {

@@ -1,6 +1,6 @@
 # 类型与视图的插件兼容清单
 
-**建议维持原发布入口。** 在停写的合成副本上，可按工作区、类型和目标试用新功能。当前证据覆盖共享编辑器、测量校验、四种离线格式和一条受限的导图回写流程。工作台插件替换、真实编排写入和全套扩展的发布验收仍待完成。
+**建议维持原发布入口。** 在停写的合成副本上，可按工作区、类型和目标试用新功能。当前证据覆盖共享编辑器、测量校验、四种离线格式和一条受限的导图回写流程。独立面板和真实编排验证见[工作流合流验收](workflow-integration.md)。全套扩展的发布验收仍待完成。
 
 开关、导出损失、演练和切换条件见[回退指南](typed-views.md)。
 
@@ -14,8 +14,8 @@
 | [UniDit 0.5.2](../../vscode-unidit/package.json) | 类型目录、字段编辑、`.ud` | `unidit.types.edit` 可转到同一页。提取模板只改草稿，登记构造方法需单独确认 |
 | [UniAnki 0.5.2](../../vscode-unicards/package.json) | 模板工坊、复习 | 在恢复件读取 `.uat`，核对字段映射、问答面与样式。未验证复习流程迁移 |
 | [UniData 0.3.2](../../vscode-unidataset/package.json) | TableDB、GraphDB、查询 | 引擎按行列 ID 冻结选区。未验证查询面板替换 |
-| [UniStorage 0.6.5](../../vscode-unimaterials/package.json) | 集合、检索与工作台 | 合成库通过文本单元格选择。真实选择视图待验 |
-| [UniManager 0.4.0](../../vscode-unimanager/package.json) | 项目、任务和看板 | 临时 ManagerStore 中核对任务和回执。正式网关与编排写入待验 |
+| [UniStorage 0.6.5](../../vscode-unimaterials/package.json) | 集合、检索与工作台 | 合成库通过六种值的单元格选择，独立选择器在工作台挂载。原扩展的整体替换待验 |
+| [UniManager 0.4.0](../../vscode-unimanager/package.json) | 项目、任务和看板 | 正式网关与 Activepieces 临时项目已验证重启重放和冲突。看板操作待验 |
 | [UniOffice 0.4.0](../../vscode-unidoc/package.json) | 办公文档与数据集桥接 | 独立阅读器读回 DOCX。插件导入、编辑后回写待验 |
 | [UniDesign 0.1.4](../../vscode-unidesign/package.json) | SVG 画布与制品导出 | 文档树可生成静态 SVG。画布组件往返待验 |
 | [UniChem 0.1.0](../../vscode-unichem/package.json) | 晶体查看、几何分析 | 样例校验晶体修订和角度范围。坐标重算、三维交互待验 |
@@ -50,5 +50,5 @@
 | [#34 · I0](legacy-inventory.md) | 合成副本盘点未改动原件，独立还原后旧接口可读。歧义保留待核对 |
 | [#35 · I1](typed-views-demo.md) | 报告和卡片共用同一固定修订。仅升级卡片后，先前导出的文件仍保留原值 |
 | [#36 · I2](shared-type-editor.md) | 隔离桌面 VS Code 实测两个命令共用草稿，覆盖关闭写入、强退恢复和文件重试 |
-| [#37 · I3](typed-roundtrip.md) | 临时库中两个方向分别通过。公开测试使用合成的 #11 方法，真实编排和工作台发布待验 |
+| [#37 · I3](typed-roundtrip.md) | 正式 #11 方法与 HTTP 回环测试通过。工作台和任务入口通过独立导图交换信息，各自校验授权 |
 | [#38 · I4](../superpowers/plans/2026-12-19-typed-views.md#i4) | 旧引擎已重开恢复副本，新增实例、草稿和 HTML 已单独读回。正式切换仍由 #18 逐项决定 |

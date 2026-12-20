@@ -337,11 +337,15 @@ export interface SidebarRootDeps {
 export async function collectSidebarRootNodes(deps?: SidebarRootDeps): Promise<DatasetNode[]> {
     const fetchFolders = deps?.listVirtualFolders ?? listVirtualFolderNodes
     const fetchCategory = deps?.listCategory ?? listCategoryItems
+    const listCategories = (categories: readonly DatasetCategory[]) =>
+        Promise.all(categories.map(async cat => ({ cat, items: await fetchCategory(cat) })))
 
+    // 首次列出文件夹会创建 .sort 的表和图，主库需等索引就绪，旧桶可同时读取。
+    const foldersReady = fetchFolders()
     const [folders, primaryResults, legacyResults] = await Promise.all([
-        fetchFolders(),
-        Promise.all(PRIMARY_DB_CATEGORIES.map(async cat => ({ cat, items: await fetchCategory(cat) }))),
-        Promise.all(LEGACY_BUCKET_CATEGORIES.map(async cat => ({ cat, items: await fetchCategory(cat) }))),
+        foldersReady,
+        foldersReady.then(() => listCategories(PRIMARY_DB_CATEGORIES)),
+        listCategories(LEGACY_BUCKET_CATEGORIES),
     ])
 
     const nodes: DatasetNode[] = []

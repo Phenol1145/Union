@@ -6,7 +6,7 @@ import { access } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { provision, verify } from './flow-api.mjs'
+import { provision, verify, verifyReplay } from './flow-api.mjs'
 import './build.mjs'
 
 const execute = promisify(execFile)
@@ -29,7 +29,7 @@ const env = {
 async function compose(...args) {
   try {
     const { stdout } = await execute('docker',
-      ['compose', '-p', project, '-f', 'compose.yaml', ...args],
+      ['compose', '-p', project, '-f', 'compose.yaml', '-f', 'replay-test.yaml', ...args],
       { cwd, env, maxBuffer: 8 * 1024 * 1024 })
     return stdout.trim()
   } catch {
@@ -49,6 +49,8 @@ try {
   console.log('Imported and enabled the webhook flow')
   const runId = await verify(...account, flowId)
   console.log('FLOW-1 succeeded and OTHER-1 failed at the adapter with 403')
+  await verifyReplay(...account, () => compose('restart', '-t', '20', 'activepieces'))
+  console.log('Recovered FLOW-2 after a worker restart. Replay and conflicts left the project version unchanged')
   await compose('restart', '-t', '20')
   const secondId = await verify(...account, flowId, runId)
   if (secondId === runId) throw new Error('Expected a new run after restart')

@@ -27,6 +27,70 @@ function boot(options = {}) {
 }
 
 describe('共享编辑器 Webview', () => {
+    it('uses one picker for named combinations, same-ID workspace entries and value constraints', () => {
+        const slot = { ...source.slots[0], targetType: 'date', valueType: 'integer' as const }
+        const { editor, sent } = boot({ entries: [
+            { ...source, slots: [slot] }, { id: 'date', name: '日期', slots: [] },
+        ] })
+        const options = editor.typeOptions(slot)
+        expect(options.get(editor.typeKey(slot))?.label).toMatch(/日期.*整数/)
+        expect(options.get('date')?.label).not.toEqual(options.get('value:date')?.label)
+        expect(editor.candidates(slot, '日期').map(item => item.id)).toEqual(
+            expect.arrayContaining(['date', 'value:date', editor.typeKey(slot)]))
+        editor.changeSlot(0, { label: '编号' })
+        expect(sent.at(-1).entry.slots[0]).toEqual({ ...slot, label: '编号' })
+        expect(editor.previewTemplate().fields[0]).toMatchObject({ targetType: 'date', valueType: 'integer' })
+        editor.changeSlot(0, options.get('value:null')!.patch)
+        expect(sent.at(-1).entry.slots[0]).toEqual({ ...slot, label: '编号', valueType: 'null', targetType: '*' })
+        editor.changeSlot(0, options.get('date')!.patch)
+        expect(sent.at(-1).entry.slots[0]).not.toHaveProperty('valueType')
+        expect(sent.at(-1).entry.slots[0].targetType).toBe('date')
+        editor.changeSlot(0, options.get('*')!.patch)
+        expect(sent.at(-1).entry.slots[0]).not.toHaveProperty('valueType')
+        expect(sent.at(-1).entry.slots[0].targetType).toBe('*')
+    })
+
+    it('validates direct inputs by the selected value type and preserves old target-only inputs', () => {
+        const { editor } = boot()
+        const input = (value: string) => ({ kind: 'value' as const, value })
+        editor.changeSlot(0, { input: input('.5') })
+        expect(editor.canSave()).toBe(true)
+        for (const [valueType, invalid, valid] of [
+            ['integer', '01', '1'], ['number', '.5', '0.5'], ['number', '1e-500', '0'],
+            ['null', '', 'null'], ['boolean', '0', 'false'], ['date', '2025-02-29', '2024-02-29'],
+            ['text', '\ud800', '007'],
+        ] as const) {
+            editor.changeSlot(0, { targetType: 'unit', valueType, input: input(invalid) })
+            expect(editor.canSave()).toBe(false)
+            editor.changeSlot(0, { input: input(valid) })
+            expect(editor.canSave()).toBe(true)
+        }
+    })
+
+    it('keeps the value type of new fields suggested by an authorized example', () => {
+        const sample = { ...init.instances[0], suggestions: [
+            { role: 'amount', targetType: '*', valueType: 'integer', multiplicity: '1' },
+        ] }
+        const { editor, sent } = boot({ instances: [sample] })
+        editor.applyTemplate('one')
+        expect(sent.at(-1).entry.slots[1]).toMatchObject(sample.suggestions[0])
+        expect(sent.at(-1).entry.template.fields[1]).toEqual(sample.suggestions[0])
+    })
+
+    it('only offers authorized references matching both constraints', () => {
+        const unit = init.instances[1]
+        const { editor } = boot({ instances: [
+            unit, { ...unit, id: 'text', valueType: 'text' }, { ...unit, id: 'count', valueType: 'integer' },
+            { ...init.instances[0], valueType: 'integer' },
+        ] })
+        expect(editor.matchingInstances('*', 'integer').map(i => i.id)).toEqual(['count', 'one'])
+        expect(editor.matchingInstances('unit', 'integer').map(i => i.id)).toEqual(['count'])
+        editor.changeSlot(0, { targetType: 'unit', valueType: 'integer', input: { kind: 'ref', instanceId: 'meter' } })
+        expect(editor.canSave()).toBe(false)
+        editor.changeSlot(0, { input: { kind: 'ref', instanceId: 'count' } })
+        expect(editor.canSave()).toBe(true)
+    })
+
     it('runs the delivered script under nonce CSP and waits for DOM readiness', () => {
         const markup = html.renderSharedTypeEditorHtml({ nonce: 'test-token' })
         expect(markup).toContain("default-src 'none'")

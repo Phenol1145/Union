@@ -13,8 +13,7 @@ const harnessClient = () => harnessState.current!.client
  * - unimap 语言补全：:: 指令 / frontmatter 枚举 / root / mindmap / frontmatter 模板
  */
 
-const mockState = vi.hoisted(() => ({ vaultPath: '' }))
-void mockState
+const mockState = vi.hoisted(() => ({ vaultPath: '', activeTextEditor: undefined as any }))
 
 const registeredCommands = new Map<string, (...args: any[]) => any>()
 const registeredEditors = new Map<string, any>()
@@ -51,6 +50,17 @@ vi.mock('vscode', () => {
         }
     }
     class SnippetString { constructor(public value: string) {} }
+    class Uri {
+        constructor(public scheme: string, public path: string, public fsPath: string, private readonly raw: string) {}
+        toString() { return this.raw }
+        static file(file: string) { return new Uri('file', file, file, `file://${file}`) }
+        static parse(raw: string) {
+            const scheme = raw.split(':')[0]
+            const file = raw.slice(scheme.length + 1)
+            return new Uri(scheme, file, file, raw)
+        }
+        static joinPath(base: Uri, ...rest: string[]) { return Uri.file(path.join(base.fsPath, ...rest)) }
+    }
     class MarkdownString { constructor(public value?: string) {} }
     class Position { constructor(public line: number, public character: number) {} }
     class Range { constructor(public start: any, public end: any) {} }
@@ -94,21 +104,9 @@ vi.mock('vscode', () => {
                 }
             })(),
         ),
-        Uri: {
-            file: (fsPath: string) => ({ fsPath, scheme: 'file', toString: () => `file://${fsPath}` }),
-            parse: (s: string) => ({
-                fsPath: s,
-                scheme: s.startsWith('unimap-vault:') ? 'unimap-vault' : s.startsWith('unimap-dataset') ? 'unimap-dataset' : 'file',
-                path: s.startsWith('unimap-vault:') ? s.replace(/^unimap-vault:/, '') : s,
-                query: '',
-                toString: () => s,
-            }),
-            joinPath: (base: any, ...rest: string[]) => ({
-                fsPath: [base.fsPath, ...rest].join('/'),
-                scheme: base.scheme ?? 'file',
-            }),
-        },
+        Uri,
         window: {
+            get activeTextEditor() { return mockState.activeTextEditor },
             activeColorTheme: { kind: 2 },
             showInformationMessage: vi.fn(),
             showErrorMessage: vi.fn(),
@@ -143,6 +141,7 @@ vi.mock('vscode', () => {
             })),
             registerTextDocumentContentProvider: vi.fn(() => ({ dispose: vi.fn() })),
             registerFileSystemProvider: vi.fn(() => ({ dispose: vi.fn() })),
+            onDidChangeTextDocument: vi.fn(() => ({ dispose: vi.fn() })),
             onDidChangeConfiguration: vi.fn(() => ({ dispose: vi.fn() })),
         },
         commands: {
@@ -158,6 +157,10 @@ vi.mock('vscode', () => {
             }),
         },
         languages: {
+            setTextDocumentLanguage: vi.fn(async (doc, languageId) => {
+                doc.languageId = languageId
+                return doc
+            }),
             registerCompletionItemProvider: vi.fn((selector: string, provider: any, ...triggerCharacters: string[]) => {
                 registeredCompletionProviders.push({ selector, provider, triggerCharacters })
                 return { dispose: vi.fn() }
@@ -208,10 +211,9 @@ function makePanel() {
     return panel
 }
 
-function makeDoc(relPath: string, _text: string) {
-    void _text
+function makeDoc(relPath: string, text: string) {
     const uriStr = `unimap-vault:/${relPath}`
-    return { uri: { fsPath: uriStr, scheme: 'unimap-vault', path: `/${relPath}`, toString: () => uriStr }, getText: () => '{}', fileName: relPath }
+    return { uri: { fsPath: uriStr, scheme: 'unimap-vault', path: `/${relPath}`, toString: () => uriStr }, getText: () => text, fileName: relPath }
 }
 
 async function seedMap(relPath: string, id: string, name: string) {
@@ -278,6 +280,7 @@ beforeEach(async () => {
     registeredEditors.clear()
     registeredCompletionProviders.length = 0
     mockExecuted.length = 0
+    mockState.activeTextEditor = undefined
     const c = harnessClient()
     for (const f of await c.vault.list({})) await c.vault.delete({ file: f })
 })
@@ -403,6 +406,83 @@ describe('多标签导图编辑器：忠实绑定自身 document.uri，不偷换
     })
 })
 
+describe('原生文本、UniMap 画布与 Mermaid 双栏的切换', () => {
+    const openedEditors = () => mockExecuted
+        .filter(c => c.command === 'vscode.openWith')
+        .map(c => [c.args[0].toString(), c.args[1]])
+
+    it.each([
+        ['note.mmd', 'mindmap\n  root((中心))', 'unimap.mermaidEditor'],
+        ['note.mermaid', 'flowchart TD\n  A --> B', 'unimap.mermaidEditor'],
+        ['note.um', '---\nlayout: mind\n---\nflowchart TD\n  A --> B', 'default'],
+        ['note.olook', 'sequenceDiagram\n  A->>B: hi', 'default'],
+    ])('画布拒绝不兼容的 %s 后，按文件格式与内容转交同一 URI', async (file, text, editor) => {
+        await loadExtension()
+        const panel = makePanel()
+        const doc = makeDoc(file, text)
+        await registeredEditors.get('unimap.editor').resolveCustomTextEditor(doc, panel)
+        expect(panel.disposed).toBe(true)
+        expect(openedEditors()).toEqual([[`unimap-vault:/${file}`, editor]])
+    })
+
+    it('Mermaid 双栏忽略旧 openInCanvas 消息，openAsPlainText 打开同一文件的原生编辑器', async () => {
+        await loadExtension()
+        const panel = makePanel()
+        const doc = makeDoc('note.mmd', 'mindmap\n  root((中心))')
+        await registeredEditors.get('unimap.mermaidEditor').resolveCustomTextEditor(doc, panel)
+        await panel.emitMessage({ __mmdEditor: true, type: 'openInCanvas' })
+        expect(openedEditors()).toEqual([])
+        await panel.emitMessage({ __mmdEditor: true, type: 'openAsPlainText', text: doc.getText(), seq: 1 })
+        expect(openedEditors()).toEqual([['unimap-vault:/note.mmd', 'default']])
+        panel.dispose()
+    })
+
+    it.each([
+        ['note.um', 'unimap', 'unimap.openAsMap', 'unimap.editor', 'unimap.openAsMermaidPreview'],
+        ['note.olook', 'unimap', 'unimap.openAsMap', 'unimap.editor', 'unimap.openAsMermaidPreview'],
+        ['note.mmd', 'mermaid', 'unimap.openAsMermaidPreview', 'unimap.mermaidEditor', 'unimap.openAsMap'],
+        ['note.mermaid', 'mermaid', 'unimap.openAsMermaidPreview', 'unimap.mermaidEditor', 'unimap.openAsMap'],
+    ])('%s 以原生文本打开，只能在保存成功后切到对应编辑器', async (file, language, command, editor, wrongCommand) => {
+        await loadExtension()
+        const doc = {
+            ...makeDoc(file, 'mindmap\n  root((草稿))'),
+            languageId: 'plaintext',
+            isDirty: true,
+            save: vi.fn().mockResolvedValueOnce(false).mockImplementationOnce(async () => {
+                doc.isDirty = false
+                return true
+            }),
+        }
+        mockState.activeTextEditor = { document: doc }
+        const uri = `unimap-vault:/${file}`
+        for (const textCommand of ['unimap.openAsText', 'unimap.openAsPlainText']) {
+            doc.languageId = 'plaintext'
+            await registeredCommands.get(textCommand)!({ path: file })
+            expect(openedEditors()).toEqual([[uri, 'default']])
+            expect(doc.languageId).toBe(language)
+            mockExecuted.length = 0
+        }
+        await registeredCommands.get(wrongCommand)!()
+        expect(doc.save).not.toHaveBeenCalled()
+        expect(openedEditors()).toEqual([])
+        await registeredCommands.get(command)!()
+        expect(doc.save).toHaveBeenCalledTimes(1)
+        expect(openedEditors()).toEqual([])
+        await registeredCommands.get(command)!()
+        expect(doc.save).toHaveBeenCalledTimes(2)
+        expect(openedEditors()).toEqual([[uri, editor]])
+    })
+
+    it('openAsMap 拒绝 Vault 中的 .txt，即使内容为 mindmap 也不能保存或切换', async () => {
+        await loadExtension()
+        const doc = { ...makeDoc('notes.txt', 'mindmap\n  root((草稿))'), isDirty: true, save: vi.fn(async () => true) }
+        mockState.activeTextEditor = { document: doc }
+        await registeredCommands.get('unimap.openAsMap')!()
+        expect(mockExecuted.filter(c => c.command === 'vscode.openWith')).toEqual([])
+        expect(doc.save).not.toHaveBeenCalled()
+    })
+})
+
 describe('.um 纯文本编辑：智能自动补全', () => {
     it('注册 unimap 语言补全（: 与 - 触发）', async () => {
         await loadExtension()
@@ -447,8 +527,10 @@ describe('.um 纯文本编辑：智能自动补全', () => {
         const reg = registeredCompletionProviders.find(r => r.selector === 'unimap')!
 
         const fm = await reg.provider.provideCompletionItems(makeTextDoc(['---']), pos(0, 3))
-        const fmItem = fm.find((i: any) => i.label === 'Unimap frontmatter 模板')
+        const fmItem = fm.find((i: any) => i.label === 'UniMap frontmatter 模板')
         expect(fmItem).toBeDefined()
+        expect(fmItem.range).toMatchObject({ start: { line: 0, character: 0 }, end: { line: 0, character: 3 } })
+        expect(fmItem.insertText.value).toMatch(/^---\n[\s\S]*\n---\n\$0$/)
         expect(fmItem.insertText.value).toContain('layout: ${1|mind,tree,fishbone,org|}')
         expect(fmItem.insertText.value).toContain('theme: ${2|light,dark,fresh|}')
         expect(fmItem.insertText.value).toContain('connection: ${3|curve,straight,polyline|}')

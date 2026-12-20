@@ -26,6 +26,7 @@ test('the sample is a credential-free webhook with one fixed, read-only HTTP cal
   assert.equal(reply.nextAction, undefined)
   for (const step of [webhook, read, reply]) {
     assert.deepEqual(step.settings.sampleData, {})
+    assert.equal(step.settings.pieceVersion, step === read ? '0.13.8' : '0.3.1')
     assert.equal(step.settings.pieceName, '@activepieces/piece-' + (step === read ? 'http' : 'webhook'))
   }
 })

@@ -184,7 +184,6 @@ export const useFlowStore = defineStore('flow', () => {
 
     async function save(): Promise<void> {
         if (!document.value) return
-        document.value.updatedAt = Date.now()
         await documentService.save(JSON.parse(JSON.stringify(document.value)))
     }
 

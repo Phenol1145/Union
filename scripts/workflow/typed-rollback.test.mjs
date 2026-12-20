@@ -146,6 +146,21 @@ test('the capability matrix lists toolchain, license and source, and only passed
   for (const item of probe.toolchain) assert.ok(item.name && item.version && item.license && item.source, item.name)
 })
 
+test('roundtrip needs the mounted receipt protocol and explicit activation', async t => {
+  const { gateway, close } = await startFixture(await temp(t))
+  t.after(close)
+  const requested = { 'workflow.roundtrip': true }
+  const rows = typedCapabilities(probeToolchain({ gateway }))
+  assert.equal(resolveTypedFeatures({}, rows)['workflow.roundtrip'], false)
+  assert.equal(resolveTypedFeatures(requested, rows)['workflow.roundtrip'], true)
+  for (const missing of ['workflowTarget', 'workflowStatus', 'workflowIssueCreate', 'issueGet']) {
+    const partial = { services: gateway.services, hasMethod: (ns, method) =>
+      method !== missing && gateway.hasMethod(ns, method) }
+    const unavailable = typedCapabilities(probeToolchain({ gateway: partial }))
+    assert.equal(resolveTypedFeatures(requested, unavailable)['workflow.roundtrip'], false)
+  }
+})
+
 test('an offline checker closes every Lean capability, never reports valid and does not block the rollback', async t => {
   const offline = probeToolchain({ env: { ...process.env, PATH: '' } })
   assert.equal(offline.lean.available, false)

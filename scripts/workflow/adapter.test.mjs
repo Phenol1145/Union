@@ -21,9 +21,10 @@ async function listen(t, handler) {
 
 const reader = randomUUID()
 const writer = randomUUID()
+const flowId = 'workflow-test'
 const permissions = [
   { token: reader, actions: ['read'] },
-  { token: writer, actions: ['create'] },
+  { token: writer, actions: ['create'], flowId },
 ]
 
 async function post(url, path, payload, token) {
@@ -57,19 +58,27 @@ test('real authenticated gateway · project and action are fixed by the adapter,
   assert.equal(init.ok, true)
   const config = { gatewayUrl, gatewayToken: token, projectKey: 'FLOW', projectId: init.result.id, permissions }
   const url = await listen(t, createAdapter(config))
+  const { result: { targetVersion } } = await post(url, '/v1/issues/target', {}, writer)
+  const command = { title: 'Example task', targetVersion, operationId: randomUUID(), inputVersion: 'a'.repeat(64) }
   const another = await gateway.handle({ ns: 'manager', method: 'projectCreate',
     params: { key: 'TEST_2', name: 'Other' }, auth: { token } })
   assert.equal(another.ok, true)
   for (const mismatch of [{ projectKey: 'TEST_2' }, { projectId: another.result.id }]) {
     const bad = await listen(t, createAdapter({ ...config, ...mismatch }))
-    assert.equal((await post(bad, '/v1/issues/create', { title: 'Unwanted' }, writer)).status, 502)
+    assert.equal((await post(bad, '/v1/issues/create', { ...command, operationId: randomUUID() }, writer)).status, 409)
   }
   for (const [path, data, key, status] of [
     ['/v1/issues/create', { title: 'x' }, undefined, 401],
     ['/v1/issues/create', { title: 'x' }, token, 401],
     ['/v1/issues/read', { identifier: 'FLOW-1' }, writer, 403],
     ['/v1/issues/create', { title: 'x' }, reader, 403],
-    ['/v1/issues/create', { title: 'x', projectId: 'OTHER' }, writer, 400],
+    ['/v1/issues/create', { title: 'x' }, writer, 400],
+    ['/v1/issues/create', { ...command, projectId: 'OTHER' }, writer, 400],
+    ['/v1/issues/create', { ...command, flowId: 'other' }, writer, 400],
+    ['/v1/issues/create', { ...command, operationId: '' }, writer, 400],
+    ['/v1/issues/create', { ...command, targetVersion: '' }, writer, 400],
+    ['/v1/issues/create', { ...command, title: ' ' }, writer, 400],
+    ['/v1/issues/target', {}, reader, 403],
     ['/v1/issues/read', { identifier: 'OTHER-1' }, reader, 403],
     ['/v1/issues/read', { identifier: 'FLOW-1', method: 'delete' }, reader, 400],
     ['/v1/issues/read', { identifier: 'x'.repeat(17000) }, reader, 413],
@@ -77,7 +86,7 @@ test('real authenticated gateway · project and action are fixed by the adapter,
   ]) {
     assert.equal((await post(url, path, data, key)).status, status, path + ' ' + status)
   }
-  const created = await post(url, '/v1/issues/create', { title: 'Example task' }, writer)
+  const created = await post(url, '/v1/issues/create', command, writer)
   assert.deepEqual(created, { status: 201, result: { identifier: 'FLOW-1', title: 'Example task' } })
   const read = await post(url, '/v1/issues/read', { identifier: 'FLOW-1' }, reader)
   assert.deepEqual(read, { status: 200, result: created.result })
@@ -87,6 +96,11 @@ test('real authenticated gateway · project and action are fixed by the adapter,
 test('HTTP 200 with ok=false, wrong result and redirect cannot leak data or report success', async t => {
   const secret = randomUUID()
   const projectId = 'proj_01ARZ3NDEKTSV4RRFFQ69G5FAV'
+  const command = { title: 'Example', targetVersion: 'a'.repeat(64), operationId: randomUUID(), inputVersion: 'b'.repeat(64) }
+  const committed = {
+    ...command, status: 'committed', replayed: false, identifier: 'FLOW-1', flowId,
+    projectKey: 'FLOW', projectId, issueId: 'iss_01ARZ3NDEKTSV4RRFFQ69G5FAV',
+  }
   let requests = 0
   const gatewayUrl = await listen(t, async (req, res) => {
     let body = ''
@@ -101,8 +115,8 @@ test('HTTP 200 with ok=false, wrong result and redirect cannot leak data or repo
     requests++
     if (requests <= 5) assert.equal(rpc.method, 'issueGet')
     else {
-      assert.equal(rpc.method, 'issueCreate')
-      assert.deepEqual(rpc.params, { projectIdOrKey: projectId, expectedProjectKey: 'FLOW', title: 'Example' })
+      assert.equal(rpc.method, 'workflowIssueCreate')
+      assert.deepEqual(rpc.params, { projectId, projectKey: 'FLOW', flowId, ...command })
     }
     if (requests === 3) return res.writeHead(307, { location: '/redirect' }).end()
     res.end(JSON.stringify([
@@ -111,25 +125,28 @@ test('HTTP 200 with ok=false, wrong result and redirect cannot leak data or repo
       null,
       { ...success, result: { ...result, projectId: 'another' } },
       { ...success, ok: 'false' },
-      success,
-      { ...success, result: { ...result, title: 'Example', identifier: ['FLOW-1'] } },
+      { ...success, result: { ...committed, operationId: randomUUID(), title: secret } },
+      { ...success, result: { ...committed, identifier: ['FLOW-1'] } },
+      { ...success, result: { ...committed, projectId: 'other' } },
+      { ...success, result: { ...committed, flowId: 'other' } },
+      { ...success, result: { ...committed, targetVersion: 'f'.repeat(64) } },
     ][requests - 1]))
   })
   const config = { gatewayUrl, gatewayToken: secret, projectKey: 'FLOW', projectId, permissions }
   for (const invalid of [{ gatewayUrl: 'auto' }, { gatewayToken: '' },
     { gatewayUrl: 'http://example.com' }, { gatewayUrl: gatewayUrl + '/rpc' },
     { gatewayUrl: gatewayUrl + '?token=1' }, { gatewayUrl: 'https://user@example.com' },
-    { projectId: 'FLOW' }, { projectKey: 'INVALID-PROJECT' }, { permissions: [] },
+    { projectId: 'FLOW' }, { projectKey: 'INVALID-PROJECT' }, { permissions: [] }, { permissions: [{ token: writer, actions: ['create'] }] },
     { permissions: [{token:secret,actions:['read']}] }, {permissions:[{token:writer,actions:['delete']}]}]) {
     assert.throws(() => createAdapter({ ...config, ...invalid }))
   }
   const url = await listen(t, createAdapter(config))
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0; i < 10; i++) {
     const { status, result } = i < 5
       ? await post(url, '/v1/issues/read', { identifier: 'FLOW-1' }, reader)
-      : await post(url, '/v1/issues/create', { title: 'Example' }, writer)
-    assert.equal(status, 502)
+      : await post(url, '/v1/issues/create', command, writer)
+    assert.equal(status, i < 5 ? 502 : 503)
     assert.equal(JSON.stringify(result).includes(secret), false)
   }
-  assert.equal(requests, 7)
+  assert.equal(requests, 10)
 })

@@ -306,7 +306,7 @@ export class DbKernel implements IDbKernel {
       }
       throw err;
     } finally {
-      // COMMIT itself may fail (e.g. a deferred foreign key). Restore exactly once.
+      // A failed COMMIT or RELEASE enters catch too. Restore the depth exactly once.
       this.txDepth = depth;
     }
   }

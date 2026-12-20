@@ -1,18 +1,23 @@
 import * as crypto from 'crypto'
 import * as vscode from 'vscode'
 import {
+    isNodeTypesDraft,
+    type NodeTypesDraft,
     normalizeUmtConfig,
     renderSharedTypeEditorHtml,
     renderNodeTypesEditorHtml,
 } from './nodeTypesEditorHtml'
 import { fetchCatalog, SharedTypeSession, type SharedEditorDeps, type Selection } from './sharedTypeSession'
 import type { UmtConfigFile } from './volFs'
+import type { LocalDraft } from './localDraft'
+
+type DraftStore = Pick<LocalDraft, 'read' | 'write' | 'clear'>
 
 /**
  * UniMap 节点类型可视化编辑器 Webview 面板（单例）
  *
  * - viewType: `unimap.nodeTypesEditor`，标题：`UniMap 节点类型编辑器`
- * - 重复触发时 reveal 并刷新数据，不重复创建标签页
+ * - 重复触发只聚焦面板，避免覆盖未保存的编辑
  * - 严格先挂 `webview.onDidReceiveMessage` 再设置 `webview.html`
  */
 
@@ -23,6 +28,7 @@ export interface NodeTypesEditorLoadedState {
 
 export interface NodeTypesEditorDeps {
     loadConfig: () => Promise<NodeTypesEditorLoadedState>
+    draftFor?: (filePath: string) => Promise<DraftStore | undefined>
     saveConfig: (config: UmtConfigFile) => Promise<NodeTypesEditorLoadedState>
     importFromUnidit: () => Promise<void>
     extractToUnidit: (typeId: string) => Promise<void>
@@ -31,12 +37,24 @@ export interface NodeTypesEditorDeps {
 }
 
 interface EditorMessage {
-    type?: 'save' | 'import-unidit' | 'extract-unidit' | 'open-source' | 'refresh'
+    type?: 'dirty' | 'save' | 'import-unidit' | 'extract-unidit' | 'open-source' | 'refresh'
     config?: unknown
+    value?: boolean
+    draft?: unknown
+    discard?: boolean
     typeId?: string
+    requestId?: number
 }
 
 let activePanel: vscode.WebviewPanel | null = null
+let refreshRevision = 0
+let hasDraft = false
+let saving = false
+
+/** 窗口重载前检查。保存回执只写回 Webview，由它判断是否仍有新修改。 */
+export function hasPendingNodeTypeEdits(): boolean {
+    return hasDraft || saving || !!shared?.session.hasPendingEdits
+}
 
 function createNonce(): string {
     return crypto.randomBytes(16).toString('base64')
@@ -47,21 +65,60 @@ function errorText(err: unknown, formatError?: (e: unknown) => string): string {
     return err instanceof Error ? err.message : String(err)
 }
 
+async function reloadPanel(
+    panel: vscode.WebviewPanel,
+    loadConfig: NodeTypesEditorDeps['loadConfig'],
+    source: 'manual' | 'external' | 'import',
+    formatError?: NodeTypesEditorDeps['formatError'],
+): Promise<void> {
+    const revision = ++refreshRevision
+    try {
+        const refreshed = await loadConfig()
+        if (revision !== refreshRevision || panel !== activePanel) return
+        void panel.webview.postMessage({
+            type: 'reload',
+            source,
+            config: normalizeUmtConfig(refreshed.config),
+            filePath: refreshed.filePath,
+            message: source === 'external' ? '已同步 .umt 外部变更' : '已刷新类型列表',
+        })
+    } catch (err) {
+        if (revision !== refreshRevision || panel !== activePanel) return
+        void panel.webview.postMessage({
+            type: 'status',
+            level: 'error',
+            message: `刷新失败，已保留当前内容：${errorText(err, formatError)}`,
+        })
+    }
+}
+
 /** 打开或聚焦单实例 UniMap 节点类型可视化编辑器面板 */
 export async function openNodeTypesEditorPanel(deps: NodeTypesEditorDeps): Promise<vscode.WebviewPanel> {
-    const loaded = await deps.loadConfig()
-    const normalized = normalizeUmtConfig(loaded.config)
-
     if (activePanel) {
         activePanel.reveal(vscode.ViewColumn.Active)
-        void activePanel.webview.postMessage({
-            type: 'reload',
-            config: normalized,
-            filePath: loaded.filePath,
-            message: '已刷新最新类型配置',
-        })
         return activePanel
     }
+    const loaded = await deps.loadConfig()
+    // 并发打开期间，较早完成的加载可能已经创建了面板。
+    if (activePanel) return activePanel
+    const normalized = normalizeUmtConfig(loaded.config)
+    let store: DraftStore | undefined
+    let draft: NodeTypesDraft | undefined
+    let draftWarning = ''
+    let savedRequest: number | undefined
+    try {
+        store = await deps.draftFor?.(loaded.filePath)
+        const value = store?.read()
+        if (value !== undefined) {
+            if (!isNodeTypesDraft(value)) throw new Error('草稿格式无效')
+            draft = value
+        }
+    } catch {
+        // Preserve an unreadable draft instead of replacing it on the next keystroke.
+        store = undefined
+        draftWarning = '无法读取本地草稿，本次编辑不会自动备份，请及时保存。'
+    }
+    if (activePanel) return activePanel
 
     const panel = vscode.window.createWebviewPanel(
         'unimap.nodeTypesEditor',
@@ -73,34 +130,90 @@ export async function openNodeTypesEditorPanel(deps: NodeTypesEditorDeps): Promi
         },
     )
     activePanel = panel
+    hasDraft = !!draft
+
+    function warnDraft(message: string): void {
+        if (draftWarning === message) return
+        draftWarning = message
+        void panel.webview.postMessage({ type: 'draft-warning', message })
+    }
 
     panel.onDidDispose(() => {
         if (activePanel === panel) {
             activePanel = null
+            hasDraft = false
+            saving = false
         }
     })
 
     // 必须先挂载消息监听，再赋值 webview.html，避免冷启动消息竞态丢失
     panel.webview.onDidReceiveMessage(async (rawMsg: EditorMessage | undefined) => {
-        if (!rawMsg || typeof rawMsg !== 'object') return
+        if (activePanel !== panel || !rawMsg || typeof rawMsg !== 'object') return
+
+        if (rawMsg.type === 'dirty') {
+            if (typeof rawMsg.value !== 'boolean') return
+            if (!store) {
+                hasDraft = rawMsg.value
+                return
+            }
+            if (rawMsg.value) {
+                hasDraft = true
+                savedRequest = undefined
+                try {
+                    if (!isNodeTypesDraft(rawMsg.draft)) throw new Error('草稿格式无效')
+                    store.write(rawMsg.draft)
+                    warnDraft('')
+                } catch {
+                    warnDraft('无法写入本地草稿。当前修改仍在面板中，请在关闭前保存。')
+                }
+            } else if ((rawMsg.discard === true && !saving) ||
+                (savedRequest !== undefined && rawMsg.requestId === savedRequest)) {
+                // A save response only clears the draft once the Webview confirms
+                // that no newer input or conflicting reload is waiting.
+                hasDraft = false
+                savedRequest = undefined
+                try {
+                    store.clear()
+                    warnDraft('')
+                } catch {
+                    warnDraft('未能清理本地草稿，下次打开时请核对文件内容。')
+                }
+            }
+            return
+        }
 
         if (rawMsg.type === 'save') {
+            if (saving) return
+            saving = true
+            // 使保存前开始的异步刷新失效，避免旧配置晚到后覆盖新版本。
+            refreshRevision++
             try {
+                if (!Array.isArray((rawMsg.config as Partial<UmtConfigFile> | undefined)?.types)) {
+                    throw new Error('缺少节点类型列表，请检查 .umt 配置')
+                }
                 const nextConfig = normalizeUmtConfig(rawMsg.config)
                 const saved = await deps.saveConfig(nextConfig)
+                if (activePanel !== panel) return
                 const savedConfig = normalizeUmtConfig(saved.config)
+                savedRequest = rawMsg.requestId
                 void panel.webview.postMessage({
-                    type: 'reload',
+                    type: 'save-result',
+                    requestId: rawMsg.requestId,
+                    ok: true,
                     config: savedConfig,
                     filePath: saved.filePath,
-                    message: '已保存并同步到所有画布',
+                    message: '已保存并通知画布更新',
                 })
             } catch (err) {
+                if (activePanel !== panel) return
                 void panel.webview.postMessage({
-                    type: 'status',
-                    level: 'error',
+                    type: 'save-result',
+                    requestId: rawMsg.requestId,
+                    ok: false,
                     message: `保存失败：${errorText(err, deps.formatError)}`,
                 })
+            } finally {
+                if (activePanel === panel) saving = false
             }
             return
         }
@@ -108,13 +221,7 @@ export async function openNodeTypesEditorPanel(deps: NodeTypesEditorDeps): Promi
         if (rawMsg.type === 'import-unidit') {
             try {
                 await deps.importFromUnidit()
-                const refreshed = await deps.loadConfig()
-                void panel.webview.postMessage({
-                    type: 'reload',
-                    config: normalizeUmtConfig(refreshed.config),
-                    filePath: refreshed.filePath,
-                    message: '已从 UniDit 刷新类型列表',
-                })
+                await reloadPanel(panel, deps.loadConfig, 'import', deps.formatError)
             } catch (err) {
                 void panel.webview.postMessage({
                     type: 'status',
@@ -166,49 +273,28 @@ export async function openNodeTypesEditorPanel(deps: NodeTypesEditorDeps): Promi
         }
 
         if (rawMsg.type === 'refresh') {
-            try {
-                const refreshed = await deps.loadConfig()
-                void panel.webview.postMessage({
-                    type: 'reload',
-                    config: normalizeUmtConfig(refreshed.config),
-                    filePath: refreshed.filePath,
-                    message: '已刷新',
-                })
-            } catch (err) {
-                void panel.webview.postMessage({
-                    type: 'status',
-                    level: 'error',
-                    message: `刷新失败：${errorText(err, deps.formatError)}`,
-                })
-            }
+            await reloadPanel(panel, deps.loadConfig, 'manual', deps.formatError)
         }
     })
 
     panel.webview.html = renderNodeTypesEditorHtml({
         nonce: createNonce(),
         initialConfig: normalized,
+        draftEnabled: !!store,
+        draft,
+        draftWarning,
         filePath: loaded.filePath,
     })
 
     return panel
 }
 
-/** 仅在编辑器面板已打开时静默刷新（如外部直接编辑了 node-types.umt） */
+/** 仅在编辑器面板已打开时检查外部变更，草稿冲突交给用户选择。 */
 export async function refreshNodeTypesEditorIfOpen(
     loadConfig: () => Promise<NodeTypesEditorLoadedState>,
 ): Promise<void> {
     if (!activePanel) return
-    try {
-        const refreshed = await loadConfig()
-        void activePanel.webview.postMessage({
-            type: 'reload',
-            config: normalizeUmtConfig(refreshed.config),
-            filePath: refreshed.filePath,
-            message: '检测到 .umt 外部变更，已同步',
-        })
-    } catch {
-        // 静默忽略外部刷新异常
-    }
+    await reloadPanel(activePanel, loadConfig, 'external')
 }
 
 // Both command owners rendezvous here. Serialize only open requests, never user input or RPC replies.

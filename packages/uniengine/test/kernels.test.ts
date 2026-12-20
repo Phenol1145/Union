@@ -455,11 +455,11 @@ describe('Union Engine Phase 1 — 四大 Kernel 单元测试', () => {
       });
       const client = UniGatewayClient.direct(gateway);
       try {
-        // 在 vault 写入一个普通文件并同步
+        // 网关初始化会生成 UniTime 样例。以初始化后的文件数为基线，验证只增加 hello.md。
+        const baseline = await client.vault.syncPointers!();
         fs.writeFileSync(path.join(vaultDir, 'hello.md'), '# Hello Gateway Kernels\n', 'utf8');
-        // 隔离网关预置的 UniTime 示例，仍要求只同步本测试写入的文件。
-        const syncRes = await client.vault.syncPointers!({ ignore: ['UniTime'] });
-        assert.equal(syncRes.filesSynced, 1);
+        const syncRes = await client.vault.syncPointers!();
+        assert.equal(syncRes.filesSynced, baseline.filesSynced + 1);
 
         const fileNode = await client.pointer.resolvePointer!({ idOrAlias: 'vault://hello.md' });
         assert.ok(fileNode);

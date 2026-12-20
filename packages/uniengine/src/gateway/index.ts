@@ -186,6 +186,7 @@ import {
   ALL_UNIDIT_BINDING_STATUSES,
   ALL_UNIDIT_TARGET_SYNTAXES,
   TypedFeatureError,
+  UniditPushBackConflict,
   UniditSidecarEngine,
 } from '../unidit/index.js';
 import type {
@@ -4059,6 +4060,7 @@ function mountDefaultNamespaces(gateway: UniGateway): void {
         const code = err.code === 'INVALID_FEATURE' ? 'INVALID_PARAMS' : 'FORBIDDEN';
         return new GatewayError(code, err.message, { typedFeatureCode: err.code });
       }
+      if (err instanceof UniditPushBackConflict) return GatewayError.conflict(err.message);
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes('不存在') || msg.includes('未找到') || msg.includes('ENOENT')) {
         return GatewayError.notFound(msg);

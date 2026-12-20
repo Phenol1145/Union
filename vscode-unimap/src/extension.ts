@@ -17,8 +17,11 @@ import {
     type MindMapDocument,
     type MindMapNode,
 } from '@uni/unimap-engine/model'
+import { CanvasRecovery } from './canvasRecovery'
+import { LocalDraft } from './localDraft'
 import { buildSidebarHtml, buildWebviewHtml } from './html'
 import {
+    hasPendingNodeTypeEdits,
     openNodeTypesEditorPanel,
     openSharedTypePanel,
     closeSharedTypePanel,
@@ -121,9 +124,6 @@ import {
 } from './pointerInspect'
 import {
     RemoteVaultWatcher,
-    CONFLICT_OVERWRITE,
-    CONFLICT_RELOAD,
-    CONFLICT_COPY,
     type WatchView,
 } from './remoteWatcher'
 import { MermaidEditorProvider, registerMermaidEditorProvider } from './mermaidEditor'
@@ -216,34 +216,36 @@ interface WebviewCtx {
     allowedPaths: Set<string>
     initPayload:
         | { mode: 'panel'; inVault?: boolean }
-        | { mode: 'editor'; file: string; inVault?: boolean; document: unknown }
+        | { mode: 'editor'; file: string; inVault?: boolean; document: unknown; unsaved?: boolean }
     /**
      * editor 模式打开的 vault 外本地文件（file: scheme 直开）绝对路径：
      * read / write / delete / writeCopy RPC 对该文件改走本地 fs 直读直写。
      */
     externalFile?: string
+    vaultScope?: string
+    recovery?: CanvasRecovery
+    recoveryWarned?: boolean
 }
 
 /** 统一 webview 注册表：主题/设置广播、每标签独立 URI 绑定与双向变更通知 */
 interface WebviewEntry {
     panel: vscode.WebviewPanel
+    instanceId: number
+    textInputActive: boolean
     ctx: WebviewCtx
     mode: 'panel' | 'editor'
     /** editor 模式忠实绑定的 VSCode 文档 URI（绝不跨文件偷换） */
     uri?: vscode.Uri
     lastState?: Record<string, unknown>
     watchView?: WatchView
-    pendingFlushResolvers?: Set<() => void>
+    pendingFlush?: Map<string, (ok: boolean) => void>
 }
 
 const webviewRegistry = new Set<WebviewEntry>()
 
 /** 当前真正获焦的导图 Webview（驱动 unimap.editorActive；失焦立即清零） */
 let focusedMapEntry: WebviewEntry | null = null
-/** 最近一次活跃的导图 Webview 缓存（供侧边栏工具栏/缓存栏按钮操作，与焦点严格解耦） */
-let lastActiveMapEntry: WebviewEntry | null = null
-/** 当前获焦导图 Webview 内是否处于文本输入态（驱动 unimap.textInputActive） */
-let textInputActive = false
+let nextInstanceId = 0
 
 /** 宿主内同客户端双向变更通知回调引用 */
 let vaultFsNotifier: ((relPath: string) => void) | null = null
@@ -253,24 +255,42 @@ const recentTextSaveNotified = new Map<string, number>()
 /**
  * 当前编辑区宿主模式（侧边栏工具栏联动展示）：
  * - map：导图 webview 处于活跃状态
- * - text：活跃标签为 .um / .olook / .mmd / .mermaid 源码/纯文本编辑器
+ * - text：源码编辑器，mermaid：Mermaid 双栏预览
  * - none：两者皆非（无导图上下文）
  */
-type HostMode = 'map' | 'text' | 'none'
+type HostMode = 'map' | 'text' | 'mermaid' | 'none'
 let hostMode: HostMode = 'none'
 /** text 模式下活跃文本文件标识（vault 相对路径或本机绝对路径） */
 let hostTextFile: string | null = null
 
+/** 侧栏可获得键盘焦点，但操作目标必须仍在当前编辑组的活动标签中。 */
+function activeMapTabEntry(): WebviewEntry | null {
+    const group = vscode.window.tabGroups?.activeTabGroup
+    const tab = group?.activeTab
+    const input = tab?.input as { viewType?: string; uri?: vscode.Uri } | undefined
+    if (input?.viewType === 'unimap.editor' && input.uri) {
+        const entry = findEditorEntryByUri(input.uri)
+        // 关闭分栏到下一次标签事件之间，另一栏可能仍展示同一个 URI。
+        if (group?.viewColumn && entry?.panel.viewColumn && entry.panel.viewColumn !== group.viewColumn) return null
+        return entry
+    }
+    if (input?.viewType === 'unimap') {
+        return Array.from(webviewRegistry).find(e => e.mode === 'panel') ?? null
+    }
+    return null
+}
+
 function sidebarDisplayEntry(): WebviewEntry | null {
-    return focusedMapEntry ?? lastActiveMapEntry
+    if (hostMode !== 'map' || vscode.window.activeTextEditor) return null
+    if (vscode.window.tabGroups?.activeTabGroup?.activeTab) return activeMapTabEntry()
+    return focusedMapEntry
 }
 
 function setHostMode(mode: HostMode, textFile: string | null = null): void {
     if (hostMode === mode && hostTextFile === textFile) return
     hostMode = mode
     hostTextFile = textFile
-    const display = sidebarDisplayEntry()
-    pushStateToSidebars(display?.lastState, display)
+    pushStateToSidebars()
 }
 
 /** 依据 VSCode 当前活跃编辑器/标签重算宿主模式 */
@@ -279,7 +299,7 @@ function syncHostModeFromWorkspace(): void {
     if (textEditor) {
         const uri = textEditor.document.uri
         const langId = textEditor.document.languageId
-        if (uri.scheme === 'unimap-vault' || langId === 'unimap' || langId === 'mermaid' || /\.(um|olook|mmd|mermaid)$/i.test(uri.path)) {
+        if (langId === 'unimap' || langId === 'mermaid' || /\.(um|olook|mmd|mermaid)$/i.test(uri.path)) {
             setHostMode('text', uri.scheme === 'unimap-vault' ? vaultPathOf(uri) : uri.fsPath)
             return
         }
@@ -298,7 +318,8 @@ function syncHostModeFromWorkspace(): void {
             tabInput.viewType === 'unimap.mermaidEditor'
             || (tabUri && /\.(um|olook|mmd|mermaid)$/i.test(tabUri.path ?? tabUri.fsPath ?? ''))
         ) {
-            setHostMode('text', tabUri?.scheme === 'unimap-vault' ? vaultPathOf(tabUri as vscode.Uri) : (tabUri?.fsPath ?? tabUri?.path ?? null))
+            setHostMode(tabInput.viewType === 'unimap.mermaidEditor' ? 'mermaid' : 'text',
+                tabUri?.scheme === 'unimap-vault' ? vaultPathOf(tabUri as vscode.Uri) : (tabUri?.fsPath ?? tabUri?.path ?? null))
             return
         }
         setHostMode('none')
@@ -314,9 +335,12 @@ function syncHostModeFromWorkspace(): void {
 /** 按文档 URI 精准匹配已挂载的 unimap.editor 面板 */
 function findEditorEntryByUri(uri: vscode.Uri): WebviewEntry | null {
     const uriStr = uri.toString()
-    for (const entry of webviewRegistry) {
-        if (entry.mode !== 'editor') continue
-        if (entry.uri && entry.uri.toString() === uriStr) return entry
+    const matches = Array.from(webviewRegistry).filter(entry => entry.mode === 'editor' && entry.uri?.toString() === uriStr)
+    if (matches.length) {
+        const column = vscode.window.tabGroups?.activeTabGroup?.viewColumn
+        return matches.find(entry => column && entry.panel.viewColumn === column)
+            ?? matches.find(entry => entry.panel.active)
+            ?? matches[0]
     }
     if (uri.scheme === 'unimap-vault') {
         const relPath = vaultPathOf(uri)
@@ -354,35 +378,43 @@ function findEditorEntriesForFile(targetFile: string, isExternal = false): Webvi
     return hits
 }
 
-/** 释放某个 webview 面板上所有等待 flush-save 落盘的 Promise */
-function resolvePendingFlush(entry: WebviewEntry): void {
-    const resolvers = entry.pendingFlushResolvers
-    if (!resolvers || resolvers.size === 0) return
-    entry.pendingFlushResolvers = undefined
-    for (const resolve of resolvers) resolve()
+let nextFlushId = 0
+
+function cancelPendingFlush(entry: WebviewEntry): void {
+    for (const finish of entry.pendingFlush?.values() ?? []) finish(false)
 }
 
-/** 驱动指定画布面板执行 flush-save 并等待落盘完成（兼容旧版无应答场景，超时优雅放行） */
-async function flushEntrySave(entry: WebviewEntry, timeoutMs?: number): Promise<void> {
-    const waitMs = timeoutMs ?? (entry.lastState?.dirty === true ? 800 : 200)
-    await new Promise<void>(resolve => {
-        let settled = false
-        const finish = (): void => {
-            if (settled) return
-            settled = true
+// A clean state snapshot or a background write may predate a pending keystroke.
+// Only the requested panel can acknowledge its own committed editing session.
+function flushEntrySave(entry: WebviewEntry): Promise<boolean> {
+    const requestId = String(++nextFlushId)
+    const pending = entry.pendingFlush ??= new Map()
+    return new Promise<boolean>(resolve => {
+        const finish = (ok: boolean) => {
+            if (!pending.delete(requestId)) return
             clearTimeout(timer)
-            entry.pendingFlushResolvers?.delete(finish)
-            resolve()
+            resolve(ok)
         }
-        const timer = setTimeout(finish, waitMs)
-        if (!entry.pendingFlushResolvers) entry.pendingFlushResolvers = new Set()
-        entry.pendingFlushResolvers.add(finish)
+        const timer = setTimeout(() => finish(false), 15000)
+        pending.set(requestId, finish)
         try {
-            void entry.panel.webview.postMessage({ __onelookCommand: true, action: 'flush-save' })
+            void entry.panel.webview.postMessage({
+                __onelookCommand: true, action: 'flush-save', payload: { requestId },
+            }).then(delivered => { if (!delivered) finish(false) }, () => finish(false))
         } catch {
-            finish()
+            finish(false)
         }
     })
+}
+
+async function confirmCanvasSaves(entries: WebviewEntry[]): Promise<boolean> {
+    const results = await Promise.all(entries.map(entry => flushEntrySave(entry)))
+    const failed = entries.find((entry, i) =>
+        !results[i] || !webviewRegistry.has(entry) || entry.textInputActive || entry.lastState?.dirty === true)
+    if (!failed) return true
+    const name = failed.ctx.initPayload.mode === 'editor' ? baseName(failed.ctx.initPayload.file) : 'UniMap 面板'
+    void vscode.window.showErrorMessage(`UniMap 未能确认「${name}」的最新更改已保存。操作已停止，请检查画布并重试。`)
+    return false
 }
 
 /**
@@ -508,30 +540,40 @@ async function resolveWorkspaceFileUri(filePath: string): Promise<vscode.Uri> {
     return vscode.Uri.file(path.resolve(raw))
 }
 
-/** 加载节点类型可视化编辑器所需状态（优先 unidit.umt.get，失败回退 loadNodeTypeCatalog） */
+// Never put drafts in a Vault, workspace, Settings Sync or remote Extension Host.
+let draftRoot: string | undefined
+
+async function currentVaultScope(): Promise<string> {
+    const { serverUrl, vaultRoot } = await readVaultSummary()
+    if (!vaultRoot) throw new Error('未知的 Vault 路径')
+    const url = new URL(serverUrl)
+    // A local daemon can use a different port after a restart.
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+    return JSON.stringify([local ? 'local' : url.origin + url.pathname, vaultRoot])
+}
+
+async function checkVaultScope(expected?: string): Promise<void> {
+    if (expected !== undefined && expected !== await currentVaultScope()) {
+        throw new Error('Vault 已切换，请切回原库并重新打开文件。')
+    }
+}
+
+function draftFactory(kind: 'file' | 'vault' | 'types', scope?: string) {
+    const dir = draftRoot
+    if (dir) return (file: string) => new LocalDraft(dir, JSON.stringify([kind, scope, file]))
+}
+
+function recoveryWarning(ctx: WebviewCtx): void {
+    if (ctx.recoveryWarned) return
+    ctx.recoveryWarned = true
+    void vscode.window.showWarningMessage('无法读写本机恢复草稿。请手动保存并核对原文件后再关闭。')
+}
+
+/** 编辑时必须读到真实配置，避免用离线展示目录覆盖已保存的模板。 */
 async function loadNodeTypesEditorState(): Promise<NodeTypesEditorLoadedState> {
-    try {
-        const res = await uniditGetUmt()
-        if (res && res.config && Array.isArray(res.config.types)) {
-            return {
-                config: res.config,
-                filePath: typeof res.filePath === 'string' && res.filePath.trim()
-                    ? res.filePath.trim()
-                    : DEFAULT_UMT_RELATIVE_PATH,
-            }
-        }
-    } catch {
-        // 回退至目录加载
-    }
-    const catalog = await loadNodeTypeCatalog()
-    return {
-        config: {
-            kind: 'unimap.types',
-            version: 1,
-            types: catalog.types,
-        },
-        filePath: catalog.filePath || DEFAULT_UMT_RELATIVE_PATH,
-    }
+    const res = await uniditGetUmt()
+    if (!res?.config || !Array.isArray(res.config.types)) throw new Error('未能读取节点类型配置 (.umt)')
+    return { config: res.config, filePath: res.filePath?.trim() || DEFAULT_UMT_RELATIVE_PATH }
 }
 
 /** 打开 UniMap 节点类型可视化编辑器（单实例，实时同步画布） */
@@ -569,13 +611,21 @@ async function openNodeTypesEditorCommand(arg?: unknown): Promise<void> {
                 if (input.workspace || (err as { code?: string }).code !== 'METHOD_NOT_FOUND') throw err
             }
         }
+        let scope: string | undefined
         await openNodeTypesEditorPanel({
-            loadConfig: loadNodeTypesEditorState,
+            loadConfig: async () => {
+                if (scope === undefined && draftRoot) scope = await currentVaultScope()
+                else await checkVaultScope(scope)
+                return loadNodeTypesEditorState()
+            },
+            draftFor: async filePath => draftFactory('types', scope)?.(filePath),
             saveConfig: async (config) => {
+                await checkVaultScope(scope)
                 const saved = await uniditSaveUmt(config)
+                if (!Array.isArray(saved?.config?.types)) throw new Error('未收到节点类型配置的保存回执')
                 await broadcastTypeCatalog()
                 return {
-                    config: saved?.config ?? config,
+                    config: saved.config,
                     filePath: typeof saved?.filePath === 'string' && saved.filePath.trim()
                         ? saved.filePath.trim()
                         : DEFAULT_UMT_RELATIVE_PATH,
@@ -692,18 +742,27 @@ async function extractToUniditCommand(): Promise<void> {
     }
 }
 
-/** 状态推送到侧边栏视图（工具栏 + 缓存栏） */
-function pushStateToSidebars(state: Record<string, unknown> | undefined, active: WebviewEntry | null): void {
-    const title = active ? (active.ctx.initPayload.mode === 'editor' ? baseName(String(active.ctx.initPayload.file ?? '')) : 'UniMap 面板') : null
+/** 首次握手、切换、重新显示与按钮校验共用同一份目标信息。 */
+function sidebarSnapshot() {
+    const entry = sidebarDisplayEntry()
+    const init = entry?.ctx.initPayload
+    const state = entry?.lastState
+    const targetId = entry ? `map:${entry.instanceId}:${state?.docId ?? ''}`
+        : hostTextFile ? `${hostMode}:${hostTextFile}` : null
+    return {
+        __onelookSidebarState: true,
+        targetId,
+        active: init?.mode === 'editor' ? init.file : init ? 'UniMap 面板' : null,
+        state: state ?? null,
+        hostMode,
+        textFile: hostTextFile,
+    }
+}
+
+function pushStateToSidebars(): void {
+    const snapshot = sidebarSnapshot()
     for (const [view, viewType] of sidebarViews) {
-        void view.webview.postMessage({
-            __onelookSidebarState: true,
-            view: viewType,
-            state: state ?? null,
-            active: title,
-            hostMode,
-            textFile: hostTextFile,
-        })
+        void view.webview.postMessage({ ...snapshot, view: viewType })
     }
 }
 
@@ -988,84 +1047,94 @@ function projectUnikeysPath(): string {
 /** 标记当前真正获焦的导图 webview：双向维护 unimap.editorActive / unimap.textInputActive 上下文 */
 function setFocusedMapEntry(entry: WebviewEntry | null): void {
     focusedMapEntry = entry
+    void vscode.commands.executeCommand('setContext', 'unimap.editorActive', !!entry)
+    void vscode.commands.executeCommand('setContext', 'unimap.textInputActive', entry?.textInputActive ?? false)
     if (entry) {
-        lastActiveMapEntry = entry
-        void vscode.commands.executeCommand('setContext', 'unimap.editorActive', true)
         void entry.panel.webview.postMessage({ __onelookCommand: true, action: 'request-state' })
         hostMode = 'map'
-        pushStateToSidebars(entry.lastState, entry)
-        const activeFile = entry.ctx.initPayload.mode === 'editor'
-            ? String(entry.ctx.initPayload.file ?? '')
-            : null
-        mapsViewRef?.setActiveMap(activeFile)
-        return
+        hostTextFile = null
+    } else if (hostMode === 'map' && !activeMapTabEntry()) {
+        hostMode = 'none'
     }
-    textInputActive = false
-    void vscode.commands.executeCommand('setContext', 'unimap.editorActive', false)
-    void vscode.commands.executeCommand('setContext', 'unimap.textInputActive', false)
-    if (hostMode === 'map') hostMode = 'none'
-    pushStateToSidebars(lastActiveMapEntry?.lastState, lastActiveMapEntry)
+    const active = sidebarDisplayEntry()?.ctx.initPayload
+    mapsViewRef?.setActiveMap(active?.mode === 'editor' ? active.file : null)
+    pushStateToSidebars()
 }
 
-/** 侧边栏动作目标解析：当前获焦导图优先，其次最近活跃缓存，再次任一已打开导图 webview（侧边栏点按钮时编辑器可不在焦点） */
-function resolveActionTarget(): WebviewEntry | null {
-    if (focusedMapEntry) return focusedMapEntry
-    if (lastActiveMapEntry && webviewRegistry.has(lastActiveMapEntry)) return lastActiveMapEntry
-    return Array.from(webviewRegistry).find(e => e.mode === 'editor')
-        ?? Array.from(webviewRegistry).find(e => e.mode === 'panel')
-        ?? null
+function syncActiveTab(): void {
+    const entry = activeMapTabEntry()
+    setFocusedMapEntry(entry?.panel.active && !vscode.window.activeTextEditor ? entry : null)
+    syncHostModeFromWorkspace()
 }
 
 /** 侧边栏动作 → 转发给目标导图 webview（不强行抢占 unimap.editorActive 焦点上下文） */
 function handleSidebarAction(action: string, payload?: unknown): void {
+    if (action === 'import') {
+        void vscode.commands.executeCommand('unimap.importMap')
+        return
+    }
     if (action === 'edit-node-types') {
         void openNodeTypesEditorCommand()
         return
     }
-    const target = resolveActionTarget()
+    const target = sidebarDisplayEntry()
     if (!target) {
-        if (action.startsWith('export-') || action === 'import' || action.startsWith('shelf-')) {
+        if (action.startsWith('export-') || action.startsWith('shelf-')) {
             void vscode.window.showWarningMessage('请先打开并聚焦一篇思维导图')
         }
         return
     }
-    lastActiveMapEntry = target
     void target.panel.webview.postMessage({ __onelookCommand: true, action, payload })
 }
 
-/**
- * 导图重命名（vault 相对路径）后已打开窗口关联：
- * 更新 webviewRegistry 绑定与内存文档，广播 rename-file / external-reload，
- * 关闭旧虚拟文档标签并在原位置平滑打开新路径。
- */
-export async function handleMapRenamed(oldPath: string, newPath: string): Promise<void> {
-    for (const entry of Array.from(webviewRegistry)) {
-        if (entry.mode === 'editor' && entry.ctx.initPayload.mode === 'editor') {
-            if (entry.ctx.initPayload.file === oldPath || entry.ctx.initPayload.file === newPath) {
-                if (entry.ctx.initPayload.file === oldPath) {
-                    entry.ctx.allowedPaths.delete(oldPath)
-                    entry.ctx.allowedPaths.add(newPath)
-                    entry.ctx.initPayload.file = newPath
-                    if (!entry.ctx.externalFile) entry.uri = vaultUri(newPath)
-                    const docObj = (entry.ctx.initPayload.document as { document?: { name?: string; root?: { text?: string } } })?.document
-                    if (docObj) {
-                        docObj.name = baseName(newPath).replace(/\.(um|olook|mmd|mermaid)$/i, '')
-                        if (docObj.root) docObj.root.text = docObj.name
-                    }
-                    if (entry.watchView) entry.watchView.file = newPath
-                    void entry.panel.webview.postMessage({
-                        __onelookCommand: true,
-                        action: 'rename-file',
-                        payload: { oldPath, newPath, name: baseName(newPath) },
-                    })
-                    void entry.panel.webview.postMessage({
-                        __onelookCommand: true,
-                        action: 'external-reload',
-                        payload: { file: newPath, kind: 'changed' },
-                    })
-                }
-            }
+function openVaultPathsBelow(source: string): string[] {
+    const paths = new Set<string>()
+    const add = (file: string) => {
+        if (file === source || file.startsWith(source + '/')) paths.add(file)
+    }
+    for (const entry of webviewRegistry) {
+        if (entry.ctx.initPayload.mode === 'editor' && !entry.ctx.externalFile) add(entry.ctx.initPayload.file)
+    }
+    for (const doc of vscode.workspace.textDocuments ?? []) {
+        if (doc.uri.scheme === 'unimap-vault') add(vaultPathOf(doc.uri))
+    }
+    return [...paths]
+}
+
+async function confirmVaultMove(source: string): Promise<boolean> {
+    const paths = openVaultPathsBelow(source)
+    for (const file of paths) {
+        if (!await saveDirtyDocumentForUri(vaultUri(file))) {
+            void vscode.window.showWarningMessage(`无法保存「${file}」，已取消移动或重命名。`)
+            return false
         }
+    }
+    return confirmCanvasSaves(paths.flatMap(file => findEditorEntriesForFile(file)))
+}
+
+/** Follow the new path, but keep any edits made while the rename was in flight. */
+export async function handleMapRenamed(oldPath: string, newPath: string): Promise<void> {
+    if (oldPath === newPath) return
+    const entries = findEditorEntriesForFile(oldPath)
+    for (const entry of entries) {
+        if (entry.ctx.initPayload.mode !== 'editor') continue
+        entry.ctx.allowedPaths.delete(oldPath)
+        entry.ctx.allowedPaths.add(newPath)
+        entry.ctx.initPayload.file = newPath
+        try {
+            entry.ctx.recovery?.rename(newPath)
+        } catch {
+            entry.ctx.recovery = undefined
+            recoveryWarning(entry.ctx)
+        }
+        entry.uri = vaultUri(newPath)
+        if (entry.watchView) entry.watchView.file = newPath
+        void entry.panel.webview.postMessage({
+            __onelookCommand: true, action: 'rename-file', payload: { oldPath, newPath },
+        })
+        void entry.panel.webview.postMessage({
+            __onelookCommand: true, action: 'external-reload', payload: { file: newPath, kind: 'changed' },
+        })
     }
 
     const displayEntry = sidebarDisplayEntry()
@@ -1073,10 +1142,15 @@ export async function handleMapRenamed(oldPath: string, newPath: string): Promis
         const current = displayEntry.ctx.initPayload.file
         if (current === oldPath || current === newPath) {
             mapsViewRef?.setActiveMap(newPath)
-            pushStateToSidebars(displayEntry.lastState, displayEntry)
+            pushStateToSidebars()
         }
     }
 
+    if (entries.some(entry => entry.textInputActive || entry.lastState?.dirty) ||
+        vscode.workspace.textDocuments?.some(doc => doc.uri.toString() === vaultUri(oldPath).toString() && doc.isDirty)) {
+        void vscode.window.showWarningMessage('移动期间文档又有更改，已保留原标签，请先核对并保存草稿。')
+        return
+    }
     // 关闭旧标签并在原位置打开新路径（虚拟文档 URI 随路径变化）
     let targetViewColumn: vscode.ViewColumn | undefined
     let oldTabClosed = false
@@ -1088,8 +1162,7 @@ export async function handleMapRenamed(oldPath: string, newPath: string): Promis
                     const tabUri = (tab.input as { uri?: vscode.Uri })?.uri
                     if (tabUri && tabUri.toString() === oldUri.toString()) {
                         targetViewColumn = group.viewColumn
-                        await vscode.window.tabGroups.close(tab)
-                        oldTabClosed = true
+                        if (await vscode.window.tabGroups.close(tab) !== false) oldTabClosed = true
                     }
                 }
             }
@@ -1126,11 +1199,12 @@ function cleanVaultStem(name: string): string {
 
 /** 在 dir 内派生不冲突的 `${stem}(N).um` 唯一文件名（对齐服务端 `(1)` 去重语义） */
 async function uniqueVaultMapPath(stem: string, dir = ''): Promise<string> {
-    const existing = new Set(await listMaps(dir))
+    const key = (file: string) => file.normalize('NFC').toLowerCase()
+    const existing = new Set((await listMaps(dir)).map(key))
     const prefix = dir ? `${dir}/${stem}` : stem
     let candidate = `${prefix}.um`
     let n = 1
-    while (existing.has(candidate)) {
+    while (existing.has(key(candidate))) {
         candidate = `${prefix}(${n}).um`
         n += 1
     }
@@ -1212,41 +1286,63 @@ function parseImportWrapper(text: string, fileName: string): UmFile {
     throw new Error(`无效的 JSON 导图文件: ${fileName}`)
 }
 
-/** 宿主直连导入：解析本地文件 → 派生唯一 Vault 文件名 → 远端写入 → 打开导图编辑器 */
+let nextConversionId = 0
+
+/** Use a ready Webview only as a converter. The host keeps ownership of both paths. */
+async function convertImport(file: vscode.Uri, name: string): Promise<UmFile> {
+    let entry = sidebarDisplayEntry()
+    if (!entry) {
+        await vscode.commands.executeCommand('unimap.openPanelView')
+        entry = Array.from(webviewRegistry).find(e => e.mode === 'panel') ?? null
+    }
+    if (!entry) throw new Error('请先打开 UniMap 面板再导入')
+    const { panel } = entry
+    const bytes = Uint8Array.from(await fs.promises.readFile(file.fsPath))
+    if (!webviewRegistry.has(entry)) throw new Error('转换窗口已关闭，请重新导入')
+    const requestId = String(++nextConversionId)
+    const listeners: vscode.Disposable[] = []
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+        return await new Promise<UmFile>((resolve, reject) => {
+            let sent = false
+            const send = () => {
+                if (sent) return
+                sent = true
+                void panel.webview.postMessage({
+                    __onelookCommand: true, action: 'convert-import', payload: { requestId, name, bytes },
+                }).then(ok => { if (!ok) reject(new Error('导图窗口尚未就绪')) }, reject)
+            }
+            timer = setTimeout(() => reject(new Error('转换超时，未写入导图')), 30000)
+            listeners.push(panel.onDidDispose(() => reject(new Error('导入已取消'))))
+            listeners.push(panel.webview.onDidReceiveMessage(msg => {
+                if (msg?.__onelookState === true) send()
+                if (!sent || msg?.__onelookConverted !== true || msg.requestId !== requestId) return
+                if (msg.error || !msg.document?.root || !msg.document.id) {
+                    reject(new Error(msg.error || '无法解析导图'))
+                } else {
+                    resolve(makeWrapper(msg.document))
+                }
+            }))
+            if (entry.lastState) send()
+        })
+    } finally {
+        clearTimeout(timer)
+        for (const listener of listeners) listener.dispose()
+    }
+}
+
+/** 导入文件一律写入新路径，不切换现有画布的文档。 */
 async function importLocalFileToVault(fileUri: vscode.Uri): Promise<void> {
     const fileName = baseName(fileUri.path || fileUri.fsPath)
-    const lower = fileName.toLowerCase()
     const stem = cleanVaultStem(fileName)
-
-    if (lower.endsWith('.xmind') || lower.endsWith('.mm') || lower.endsWith('.opml')) {
-        // 二进制/外部格式解析在 webview（importService 转换器）：有窗口则转交，无窗口先开面板
-        const target = resolveActionTarget()
-        if (target) {
-            target.panel.reveal()
-            lastActiveMapEntry = target
-            if (target.panel.active) setFocusedMapEntry(target)
-            void target.panel.webview.postMessage({ __onelookCommand: true, action: 'import', payload: { path: fileUri.fsPath } })
-            void vscode.window.showInformationMessage(`「${fileName}」需经导图窗口的导入转换器处理，已转交当前导图窗口（请在弹出的选择器中再次选中该文件）`)
-        } else {
-            const pick = await vscode.window.showInformationMessage(
-                `「${fileName}」为 ${lower.endsWith('.xmind') ? 'XMind' : lower.endsWith('.mm') ? 'FreeMind' : 'OPML'} 格式，需要在导图窗口的导入转换器中打开。`,
-                '打开 UniMap 面板',
-            )
-            if (pick === '打开 UniMap 面板') {
-                await vscode.commands.executeCommand('unimap.openPanelView')
-                const entry = resolveActionTarget()
-                entry?.panel.webview.postMessage({ __onelookCommand: true, action: 'import', payload: { path: fileUri.fsPath } })
-            }
-        }
-        return
-    }
-
-    const text = await fs.promises.readFile(fileUri.fsPath, 'utf8')
     let wrapper: UmFile
-    if (lower.endsWith('.md') || lower.endsWith('.markdown')) {
-        wrapper = makeWrapper(markdownToMindMapDocument(text, stem))
+    if (/\.(xmind|mm|opml)$/i.test(fileName)) {
+        wrapper = await convertImport(fileUri, fileName)
     } else {
-        wrapper = parseImportWrapper(text, fileName)
+        const text = await fs.promises.readFile(fileUri.fsPath, 'utf8')
+        wrapper = /\.(md|markdown)$/i.test(fileName)
+            ? makeWrapper(markdownToMindMapDocument(text, stem))
+            : parseImportWrapper(text, fileName)
     }
     const doc = wrapper.document as { name?: string }
     const docStem = cleanVaultStem(String(doc?.name ?? stem))
@@ -1255,7 +1351,7 @@ async function importLocalFileToVault(fileUri: vscode.Uri): Promise<void> {
     wrapper.modified = Date.now()
     await writeMap(target, wrapper)
     mapsViewRef?.refresh()
-    void vscode.commands.executeCommand('vscode.openWith', vaultUri(target), 'unimap.editor')
+    void vscode.commands.executeCommand('vscode.openWith', vaultUri(target), 'unimap.editor', { preview: false })
     void vscode.window.showInformationMessage(`已导入「${fileName}」→ Vault「${baseName(target)}」`)
 }
 
@@ -1379,12 +1475,16 @@ function extractClosureFile(arg?: MapEntry | ClosureFileEntry): ClosureFileEntry
 }
 
 export function activate(context: vscode.ExtensionContext): void {
-    editorStorage = context.globalStorageUri
     context.subscriptions.push({ dispose: closeSharedTypePanel })
+    // Desktop Extension Hosts also expose the profile directory as vscode-userdata.
+    editorStorage = context.globalStorageUri
+    draftRoot = editorStorage && ['file', 'vscode-userdata'].includes(editorStorage.scheme) &&
+        !editorStorage.authority && !vscode.env.remoteName && path.isAbsolute(editorStorage.fsPath)
+        ? editorStorage.fsPath : undefined
     const mapsView = new MapsView()
     mapsViewRef = mapsView
     mapsView.bindState(context.workspaceState)
-    mapsView.setRenameHandler(handleMapRenamed)
+    mapsView.setRenameHandler(handleMapRenamed, confirmVaultMove)
 
     void vscode.commands.executeCommand('setContext', 'unimap.editorActive', false)
     void vscode.commands.executeCommand('setContext', 'unimap.textInputActive', false)
@@ -1407,13 +1507,6 @@ export function activate(context: vscode.ExtensionContext): void {
 
     // 远端 Vault 变更侦听（WS 事件通道：外部写入/重命名/删除 → 热重载或冲突防护）
     watcher = new RemoteVaultWatcher({
-        showDialog: file => vscode.window.showInformationMessage(
-            `UniMap：「${baseName(file)}」在服务端被其他客户端修改，但画布中还有未保存的本地更改。`,
-            { modal: true, detail: '远端版本与你的本地编辑产生了冲突，请选择处理方式。' },
-            CONFLICT_OVERWRITE,
-            CONFLICT_RELOAD,
-            CONFLICT_COPY,
-        ),
         onVaultMutated: () => {
             mapsView.refresh()
         },
@@ -1487,7 +1580,7 @@ export function activate(context: vscode.ExtensionContext): void {
                     return
                 }
                 const oldPath = targetEntry.path
-                const newPath = await renameMapDialog(targetEntry)
+                const newPath = await renameMapDialog(targetEntry, confirmVaultMove)
                 if (newPath) {
                     await handleMapRenamed(oldPath, newPath)
                     mapsView.refresh()
@@ -1640,8 +1733,11 @@ export function activate(context: vscode.ExtensionContext): void {
         }),
         vscode.commands.registerCommand('unimap.renameFolder', async (entry?: MapEntry) => {
             try {
-                const newPath = await renameFolderDialog(entry)
-                if (newPath) {
+                const newPath = await renameFolderDialog(entry, confirmVaultMove)
+                if (newPath && entry?.path) {
+                    for (const file of openVaultPathsBelow(entry.path)) {
+                        await handleMapRenamed(file, newPath + file.slice(entry.path.length))
+                    }
                     mapsView.refresh()
                     void vscode.window.showInformationMessage(`文件夹已重命名为「${baseName(newPath)}」`)
                 }
@@ -1932,9 +2028,7 @@ export function activate(context: vscode.ExtensionContext): void {
             }
             // 从图形画布切到纯文本前，先刷盘并等待落盘完成，防止丢失未保存编辑
             const canvasEntry = findEditorEntryByUri(targetUri)
-            if (canvasEntry) {
-                await flushEntrySave(canvasEntry)
-            }
+            if (canvasEntry && !await confirmCanvasSaves([canvasEntry])) return
             await vscode.commands.executeCommand('vscode.openWith', targetUri, 'default')
             const opened = vscode.window.activeTextEditor
             if (opened && opened.document.uri.toString() === targetUri.toString()) {
@@ -1972,9 +2066,7 @@ export function activate(context: vscode.ExtensionContext): void {
                 return
             }
             const canvasEntry = findEditorEntryByUri(targetUri)
-            if (canvasEntry) {
-                await flushEntrySave(canvasEntry)
-            }
+            if (canvasEntry && !await confirmCanvasSaves([canvasEntry])) return
             await vscode.commands.executeCommand('vscode.openWith', targetUri, 'default')
             const opened = vscode.window.activeTextEditor
             if (opened && opened.document.uri.toString() === targetUri.toString()) {
@@ -2007,7 +2099,7 @@ export function activate(context: vscode.ExtensionContext): void {
                 void vscode.window.showWarningMessage('未找到要进入导图模式的文件（请先聚焦 .um / .olook 导图文本编辑器）')
                 return
             }
-            if (/\.(mmd|mermaid)$/i.test(targetUri.path)) {
+            if (!/\.(um|olook)$/i.test(targetUri.path)) {
                 void vscode.window.showWarningMessage('UniMap 导图编辑器仅支持 .um / .olook 文件，.mmd / .mermaid 文件请使用 Mermaid 编辑器打开')
                 return
             }
@@ -2023,7 +2115,7 @@ export function activate(context: vscode.ExtensionContext): void {
             openPanel(context)
         }),
         vscode.commands.registerCommand('unimap.openExternalPanel', async () => {
-            let entry = resolveActionTarget()
+            let entry = sidebarDisplayEntry()
             if (!entry) {
                 entry = Array.from(webviewRegistry).find(e => e.mode === 'editor' || e.mode === 'panel') ?? null
             }
@@ -2034,24 +2126,24 @@ export function activate(context: vscode.ExtensionContext): void {
             if (entry) {
                 const col = vscode.window.tabGroups?.activeTabGroup?.viewColumn ?? vscode.ViewColumn.One
                 entry.panel.reveal(col)
-                lastActiveMapEntry = entry
                 if (entry.panel.active) setFocusedMapEntry(entry)
                 setTimeout(() => {
-                    handleSidebarAction('properties')
+                    if (sidebarDisplayEntry() === entry) handleSidebarAction('properties')
                 }, 150)
             }
         }),
         vscode.commands.registerCommand('unimap.saveAndReload', async () => {
-            for (const entry of webviewRegistry) {
-                try {
-                    void entry.panel.webview.postMessage({ __onelookCommand: true, action: 'flush-save' })
-                } catch {
-                    // ignore
-                }
+            const entries = Array.from(webviewRegistry)
+            if (!hasPendingNodeTypeEdits() && !await confirmCanvasSaves(entries)) return
+            if (hasPendingNodeTypeEdits()) {
+                void vscode.window.showWarningMessage('节点类型编辑器仍有未保存的更改，请先保存或放弃草稿，再重载窗口。')
+                return
             }
-            setTimeout(() => {
-                void vscode.commands.executeCommand('workbench.action.reloadWindow')
-            }, 300)
+            if (webviewRegistry.size !== entries.length || entries.some(entry => !webviewRegistry.has(entry))) {
+                void vscode.window.showWarningMessage('打开的画布有变动，请重新执行保存并重载。')
+                return
+            }
+            await vscode.commands.executeCommand('workbench.action.reloadWindow')
         }),
         // 导出与导入全局命令
         vscode.commands.registerCommand('unimap.exportPng', () => handleSidebarAction('export-png')),
@@ -2086,12 +2178,11 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.commands.registerCommand('unimap.shelf.prevSlot', () => handleSidebarAction('shelf-prev')),
         vscode.commands.registerCommand('unimap.shelf.nextSlot', () => handleSidebarAction('shelf-next')),
         vscode.commands.registerCommand('unimap.stageToActiveShelf', (item?: unknown) => {
-            const target = resolveActionTarget()
+            const target = sidebarDisplayEntry()
             if (!target) {
                 void vscode.window.showInformationMessage('请先打开一篇 UniMap 思维导图后再暂存到缓存槽位')
                 return
             }
-            lastActiveMapEntry = target
             void target.panel.webview.postMessage({
                 __onelookCommand: true,
                 type: 'action',
@@ -2253,43 +2344,9 @@ export function activate(context: vscode.ExtensionContext): void {
 
     // 监听 VSCode Tab 切换与焦点状态（切到任意非 unimap.editor 标签立即将 unimap.editorActive 置为 false）
     if (vscode.window.tabGroups) {
-        const syncActiveTab = (): void => {
-            const activeTab = vscode.window.tabGroups.activeTabGroup?.activeTab
-            if (!activeTab) {
-                setFocusedMapEntry(null)
-                return
-            }
-            const input = activeTab.input
-            if (input && typeof input === 'object' && 'viewType' in input && (input as { viewType?: string }).viewType === 'unimap.editor') {
-                const docUri = (input as { uri?: vscode.Uri }).uri
-                if (docUri) {
-                    const matched = findEditorEntryByUri(docUri)
-                    if (matched) {
-                        setFocusedMapEntry(matched)
-                        return
-                    }
-                }
-                setFocusedMapEntry(null)
-                return
-            }
-            if (input && typeof input === 'object' && 'viewType' in input && (input as { viewType?: string }).viewType === 'unimap') {
-                const panelEntry = Array.from(webviewRegistry).find(e => e.mode === 'panel') ?? null
-                setFocusedMapEntry(panelEntry)
-                return
-            }
-            // 原生纯文本编辑器 / unimap.mermaidEditor / 任意其他标签 → 立即清零画布焦点上下文
-            setFocusedMapEntry(null)
-        }
-
         context.subscriptions.push(
-            vscode.window.tabGroups.onDidChangeTabs(() => {
-                syncActiveTab()
-                syncHostModeFromWorkspace()
-            }),
-            vscode.window.tabGroups.onDidChangeTabGroups(() => {
-                syncActiveTab()
-                syncHostModeFromWorkspace()
-            }),
+            vscode.window.tabGroups.onDidChangeTabs(syncActiveTab),
+            vscode.window.tabGroups.onDidChangeTabGroups(syncActiveTab),
         )
     }
 }
@@ -2306,7 +2363,7 @@ function resolveCommandTargetUri(resource?: vscode.Uri | MapEntry): vscode.Uri |
         if (entry.ctx.externalFile) return vscode.Uri.file(entry.ctx.externalFile)
         return entry.ctx.initPayload.file ? vaultUri(entry.ctx.initPayload.file) : undefined
     }
-    const fromFocused = entryUri(focusedMapEntry)
+    const fromFocused = entryUri(sidebarDisplayEntry())
     if (fromFocused) return fromFocused
     if (vscode.window.activeTextEditor) {
         const uri = vscode.window.activeTextEditor.document.uri
@@ -2314,7 +2371,7 @@ function resolveCommandTargetUri(resource?: vscode.Uri | MapEntry): vscode.Uri |
     }
     const tabUri = (vscode.window.tabGroups?.activeTabGroup?.activeTab?.input as { uri?: vscode.Uri } | undefined)?.uri
     if (tabUri && (tabUri.scheme === 'unimap-vault' || /\.(um|olook|mmd|mermaid)$/i.test(tabUri.path))) return tabUri
-    return entryUri(lastActiveMapEntry)
+    return undefined
 }
 
 /** 若目标 URI 对应的 TextDocument 已打开且有未保存修改，先安全落盘 */
@@ -2327,8 +2384,11 @@ async function saveDirtyDocumentForUri(uri: vscode.Uri): Promise<boolean> {
         doc = vscode.workspace.textDocuments.find(d => d.uri.toString() === uriStr)
     }
     if (!doc || !doc.isDirty) return true
-    const saved = await doc.save()
-    return saved !== false
+    try {
+        return await doc.save() && !doc.isDirty
+    } catch {
+        return false
+    }
 }
 
 export function deactivate(): void {
@@ -2339,12 +2399,12 @@ export function deactivate(): void {
         } catch {
             // ignore
         }
-        resolvePendingFlush(entry)
+        cancelPendingFlush(entry)
     }
     webviewRegistry.clear()
     focusedMapEntry = null
-    lastActiveMapEntry = null
-    textInputActive = false
+    hostMode = 'none'
+    hostTextFile = null
     vaultFsNotifier = null
     mermaidEditorProviderRef = null
     recentTextSaveNotified.clear()
@@ -2449,6 +2509,7 @@ function createVaultFileSystemProvider(): {
             const toBase = baseName(to)
             const fromExt = /\.(um|olook|mmd|mermaid)$/i.exec(from)?.[0] ?? ''
             const newName = /\.\w+$/.test(toBase) ? toBase : `${toBase}${fromExt}`
+            if (!await confirmVaultMove(from)) throw new Error('无法确认文档已保存，已取消重命名')
             await gatewayClient().vault.renameEntry({ path: from, newName })
             changeEmitter.fire([
                 { uri: oldUri, type: vscode.FileChangeType.Deleted },
@@ -2490,7 +2551,7 @@ function mountWebview(
         enableScripts: true,
         localResourceRoots: [vscode.Uri.joinPath(mediaRoot, 'webview')],
     }
-    const entry: WebviewEntry = { panel: webviewPanel, ctx, mode, uri }
+    const entry: WebviewEntry = { panel: webviewPanel, ctx, mode, uri, instanceId: ++nextInstanceId, textInputActive: false }
 
     try {
         webviewPanel.webview.html = buildHtml(webviewPanel.webview, mediaRoot)
@@ -2502,42 +2563,49 @@ function mountWebview(
 
     webviewPanel.webview.onDidReceiveMessage((msg: Record<string, unknown> | undefined) => {
         if (!msg) return
-        // Webview 文本编辑会话态同步：仅当该面板处于 active 状态时更新 unimap.textInputActive 上下文
+        // 保留各画布各自的输入状态；延迟到达的后台消息不可改写当前快捷键上下文。
+        if (msg.__onelookDraft === true) {
+            if (!webviewRegistry.has(entry) || ctx.initPayload.mode !== 'editor') return
+            try {
+                ctx.recovery?.update(msg.document)
+            } catch {
+                recoveryWarning(ctx)
+            }
+            return
+        }
         if (msg.type === 'edit-session-changed') {
-            if (webviewPanel.active) {
-                textInputActive = Boolean(msg.active)
-                void vscode.commands.executeCommand('setContext', 'unimap.textInputActive', textInputActive)
+            entry.textInputActive = Boolean(msg.active)
+            if (focusedMapEntry === entry && webviewPanel.active) {
+                void vscode.commands.executeCommand('setContext', 'unimap.textInputActive', entry.textInputActive)
             }
             return
         }
         if (msg.__onelookSidebarAction === true && typeof msg.action === 'string') {
-            handleSidebarAction(msg.action, msg.payload)
+            if (sidebarDisplayEntry() === entry) handleSidebarAction(msg.action, msg.payload)
+            return
+        }
+        if (msg.__onelookFlush === true && typeof msg.requestId === 'string') {
+            entry.pendingFlush?.get(msg.requestId)?.(msg.ok === true)
             return
         }
         if (msg.__onelookState === true) {
             const stateObj = msg.state as Record<string, unknown> | undefined
             if (stateObj && typeof stateObj.__hostAction === 'string') {
-                handleSidebarAction(stateObj.__hostAction, stateObj.payload)
+                if (sidebarDisplayEntry() === entry) handleSidebarAction(stateObj.__hostAction, stateObj.payload)
                 return
             }
             entry.lastState = stateObj
-            if (entry.lastState?.dirty === false) {
-                resolvePendingFlush(entry)
-            }
-            if (sidebarDisplayEntry() === entry) pushStateToSidebars(entry.lastState, entry)
+            if (sidebarDisplayEntry() === entry) pushStateToSidebars()
             return
         }
         return handleRpc(webviewPanel.webview, msg as RpcRequest, ctx, entry)
     })
     webviewRegistry.add(entry)
-    // 登记为远端侦听视图：dirty 实时读取最新状态快照（vault 外本地文件不做远端侦听）
+    // 登记为远端侦听视图：由画布核对本地更改（vault 外本地文件不做远端侦听）
     const watchView: WatchView = {
         mode,
         file: ctx.initPayload.mode === 'editor' && !ctx.externalFile ? ctx.initPayload.file : null,
         label: ctx.initPayload.mode === 'editor' ? baseName(ctx.initPayload.file) : mode,
-        get dirty() {
-            return entry.lastState?.dirty === true
-        },
         postCommand: (action, payload) => {
             void webviewPanel.webview.postMessage({ __onelookCommand: true, action, payload })
         },
@@ -2554,24 +2622,11 @@ function mountWebview(
     })
     if (webviewPanel.active) {
         setFocusedMapEntry(entry)
-    } else if (!lastActiveMapEntry) {
-        lastActiveMapEntry = entry
     }
     webviewPanel.onDidDispose(() => {
-        resolvePendingFlush(entry)
+        cancelPendingFlush(entry)
         webviewRegistry.delete(entry)
-        if (lastActiveMapEntry === entry) {
-            lastActiveMapEntry = Array.from(webviewRegistry).find(e => e.mode === 'editor')
-                ?? Array.from(webviewRegistry)[0]
-                ?? null
-        }
-        if (focusedMapEntry === entry) {
-            setFocusedMapEntry(null)
-        }
-        if (!lastActiveMapEntry) {
-            mapsViewRef?.setActiveMap(null)
-            if (hostMode === 'map') setHostMode('none')
-        }
+        if (focusedMapEntry === entry || (hostMode === 'map' && !sidebarDisplayEntry())) syncActiveTab()
         watchViewDispose.dispose()
     })
     return entry
@@ -2606,36 +2661,20 @@ function makeSidebarProvider(context: vscode.ExtensionContext, view: 'toolbar' |
             webviewView.webview.onDidReceiveMessage((msg: Record<string, unknown> | undefined) => {
                 if (!msg || msg.__onelookSidebarAction !== true) return
                 const action = String(msg.action ?? '')
-                if (action === 'sidebar-ready') {
-                    const display = sidebarDisplayEntry()
-                    const title = display ? (display.ctx.initPayload.mode === 'editor' ? baseName(String(display.ctx.initPayload.file ?? '')) : 'UniMap 面板') : null
-                    void webviewView.webview.postMessage({
-                        __onelookSidebarState: true,
-                        view,
-                        state: display?.lastState ?? null,
-                        active: title,
-                        hostMode,
-                        textFile: hostTextFile,
-                    })
+                const snapshot = sidebarSnapshot()
+                if (action === 'sidebar-ready' || !snapshot.targetId || msg.targetId !== snapshot.targetId) {
+                    void webviewView.webview.postMessage({ ...snapshot, view })
                     return
                 }
                 // 编辑模式切换：导图 ↔ 源码双栏预览（无需活跃 webview，宿主直接执行）
-                if (action === 'open-as-text') {
-                    void vscode.commands.executeCommand('unimap.openAsText')
-                    return
-                }
-                if (action === 'open-as-map') {
-                    void vscode.commands.executeCommand('unimap.openAsMap')
-                    return
-                }
+                if (action === 'open-as-text') return vscode.commands.executeCommand('unimap.openAsText')
+                if (action === 'open-as-map') return vscode.commands.executeCommand('unimap.openAsMap')
+                if (action === 'open-as-mermaid') return vscode.commands.executeCommand('unimap.openAsMermaidPreview')
                 handleSidebarAction(action, msg.payload)
             })
             // 变为可见时回放最近状态
             webviewView.onDidChangeVisibility(() => {
-                if (webviewView.visible) {
-                    const display = sidebarDisplayEntry()
-                    pushStateToSidebars(display?.lastState, display)
-                }
+                if (webviewView.visible) pushStateToSidebars()
             })
         },
     }
@@ -2646,7 +2685,6 @@ function openPanel(context: vscode.ExtensionContext): void {
     for (const entry of webviewRegistry) {
         if (entry.mode === 'panel') {
             entry.panel.reveal(targetCol)
-            lastActiveMapEntry = entry
             if (entry.panel.active) setFocusedMapEntry(entry)
             return
         }
@@ -2755,6 +2793,7 @@ async function resolveEditor(
 
     // 若 TextDocument 存在未保存脏缓冲且非空：优先落盘并解析脏缓冲作为真源，绝不丢用户未保存编辑！
     const wasDirty = document.isDirty === true
+    let unsaved = wasDirty
     let dirtyWrapper: UmFile | null = null
     if (rawDocText.trim() && wasDirty) {
         try {
@@ -2763,12 +2802,18 @@ async function resolveEditor(
             dirtyWrapper = null
         }
         try {
-            await document.save()
+            if (dirtyWrapper) unsaved = !await document.save() || document.isDirty
         } catch {
             // 落盘失败时仍用内存脏缓冲装载画布，避免丢字
         }
     }
 
+    if (wasDirty && !dirtyWrapper) {
+        webviewPanel.dispose()
+        void vscode.window.showWarningMessage('当前文本无法解析为导图，已保留文本编辑器中的更改。')
+        await vscode.commands.executeCommand('vscode.openWith', document.uri, 'default')
+        return
+    }
     const target = await resolveUriEditorTarget(document.uri)
     if (wasDirty && dirtyWrapper) {
         target.wrapper = dirtyWrapper
@@ -2776,11 +2821,19 @@ async function resolveEditor(
     }
 
     // 每个 CustomTextEditorPanel 忠实绑定自身 document.uri（彻底废弃单面板跨文件偷换 hack）
-    mountWebview(context, webviewPanel, {
+    const ctx: WebviewCtx = {
         allowedPaths: new Set(target.inVault ? [target.file] : []),
-        initPayload: { mode: 'editor', file: target.file, inVault: target.inVault, document: target.wrapper },
+        initPayload: { mode: 'editor', file: target.file, inVault: target.inVault, document: target.wrapper, unsaved },
         externalFile: target.external ? target.file : undefined,
-    }, 'editor', document.uri)
+    }
+    try {
+        if (target.inVault && draftRoot) ctx.vaultScope = await currentVaultScope()
+        const factory = draftFactory(target.external ? 'file' : 'vault', ctx.vaultScope)
+        if (factory) ctx.recovery = new CanvasRecovery(factory, target.file)
+    } catch {
+        recoveryWarning(ctx)
+    }
+    mountWebview(context, webviewPanel, ctx, 'editor', document.uri)
 }
 
 // ---------- .um 纯文本编辑模式：智能自动补全 ----------
@@ -2988,15 +3041,37 @@ async function handleRpc(webview: vscode.Webview, msg: RpcRequest, ctx: WebviewC
     }
 
     try {
+        if (ctx.vaultScope && (msg.op === 'read' || msg.op === 'write' || msg.op === 'writeCopy' || msg.op === 'delete')) {
+            await checkVaultScope(ctx.vaultScope)
+        }
         switch (msg.op) {
             case 'config': {
+                if (ctx.externalFile) {
+                    reply(true, { ok: true, vol: '本地文件', ...hostEnv() })
+                    break
+                }
                 const summary = await pingVault().catch(() => null)
                 reply(true, { ok: !!summary, vol: summary?.vaultName ?? '离线', ...hostEnv() })
                 break
             }
             case 'init': {
-                const { types: typeCatalog } = await uniditListTypes()
-                reply(true, { ...ctx.initPayload, ...hostEnv(), typeCatalog })
+                const typeCatalog = ctx.externalFile ? [] : (await uniditListTypes()).types
+                let recovery
+                if (ctx.initPayload.mode === 'editor' && ctx.recovery) {
+                    try {
+                        const previous = ctx.recovery.load()
+                        if (previous && ctx.initPayload.unsaved) {
+                            ctx.recovery = undefined
+                            void vscode.window.showWarningMessage('同时发现未保存的文本和本机画布草稿。请先处理当前文本，再重新打开文件查看旧草稿。')
+                        } else {
+                            recovery = previous
+                        }
+                    } catch {
+                        ctx.recovery = undefined
+                        recoveryWarning(ctx)
+                    }
+                }
+                reply(true, { ...ctx.initPayload, ...hostEnv(), typeCatalog, recovery })
                 break
             }
             case 'list': {
@@ -3010,11 +3085,19 @@ async function handleRpc(webview: vscode.Webview, msg: RpcRequest, ctx: WebviewC
             }
             case 'write': {
                 const written = await writeEditorFile(ctx, String(msg.args?.file ?? ''), msg.args?.content)
+                if (ctx.initPayload.mode === 'editor' && msg.args?.file === ctx.initPayload.file) {
+                    ctx.initPayload.document = msg.args.content
+                    ctx.initPayload.unsaved = false
+                    try {
+                        ctx.recovery?.saved((msg.args.content as UmFile)?.document)
+                    } catch {
+                        recoveryWarning(ctx)
+                    }
+                }
                 notifyHostDocumentSaved(written.savedPath, 'canvas', {
                     isExternal: written.isExternal,
                     sourceEntry: entry,
                 })
-                if (entry) resolvePendingFlush(entry)
                 reply(true)
                 break
             }

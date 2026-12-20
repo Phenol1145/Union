@@ -1934,11 +1934,7 @@ export type UniditShelfUpdateAction = 'stage' | 'pin' | 'unpin' | 'remove' | 'cl
 
 export type UnionTypeMultiplicity = '1' | '?' | '*' | '+';
 
-export interface UnionTypeSlot {
-  role: string;
-  label: string;
-  targetType?: string;
-  multiplicity?: UnionTypeMultiplicity;
+export interface UnionTypeSlot extends UniditCanonicalTypeSlot {
   ankiField?: string;
 }
 
@@ -2005,6 +2001,7 @@ export interface UniditCanonicalTypeSlot {
   role: string;
   label: string;
   targetType?: string;
+  valueType?: 'text' | 'integer' | 'number' | 'boolean' | 'date' | 'null';
   multiplicity?: UnionTypeMultiplicity;
 }
 
@@ -2045,6 +2042,7 @@ export interface UniAnkiTemplateArtifact {
   templates: UniAnkiTemplateCardSpec[];
   css: string;
   sourceTypeId?: string;
+  sourceSlots?: Array<UniditCanonicalTypeSlot & { field: string }>;
   updatedAt: number;
 }
 
@@ -2062,11 +2060,7 @@ export interface UniAnkiPresetArtifact {
   updatedAt: number;
 }
 
-export interface UniMapNodeTypeSlotConfig {
-  role: string;
-  label: string;
-  targetType?: string;
-  multiplicity?: UnionTypeMultiplicity;
+export interface UniMapNodeTypeSlotConfig extends UniditCanonicalTypeSlot {
   color?: string;
 }
 
@@ -5281,7 +5275,32 @@ export interface ManagerHealthResult {
   plane: ManagerPlaneStatusResult;
 }
 
+export interface ManagerWorkflowScope {
+  flowId: string;
+  projectId: string;
+  projectKey: string;
+}
+export interface ManagerWorkflowOperation extends ManagerWorkflowScope {
+  operationId: string;
+}
+export interface ManagerWorkflowWrite extends ManagerWorkflowOperation {
+  title: string;
+  inputVersion: string;
+  targetVersion: string;
+}
+export interface ManagerWorkflowReceipt extends ManagerWorkflowOperation {
+  status: 'committed';
+  identifier: string;
+  issueId: string;
+  inputVersion: string;
+  targetVersion: string;
+}
+
 export interface ManagerApi {
+  workflowTarget(params: ManagerWorkflowScope): Promise<ManagerWorkflowScope & { targetVersion: string }>;
+  workflowIssueCreate(params: ManagerWorkflowWrite): Promise<ManagerWorkflowReceipt & { replayed: boolean }>;
+  workflowStatus(params: ManagerWorkflowOperation): Promise<ManagerWorkflowReceipt |
+    (ManagerWorkflowOperation & { status: 'stale' | 'not_found' | 'unknown' })>;
   health(params?: { checkRemote?: boolean }): Promise<ManagerHealthResult>;
   info(params?: Record<string, never>): Promise<ManagerInfoResult>;
   projectCreate(params: {

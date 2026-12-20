@@ -3,10 +3,14 @@ import { fileURLToPath } from 'node:url'
 
 await build({
   absWorkingDir: fileURLToPath(new URL('.', import.meta.url)),
-  entryPoints: ['sample.mjs'],
-  outfile: 'dist/sample.mjs',
+  entryPoints: { sample: 'sample.mjs', 'forms-app': '../../scripts/workflow/forms-app.mjs' },
+  outdir: 'dist',
+  outExtension: { '.js': '.mjs' },
   bundle: true,
   platform: 'node',
+  // jsonc-parser's UMD factory hides relative requires from the bundler.
+  // The adapter image contains only this bundle, with no node_modules.
+  mainFields: ['module', 'main'],
   format: 'esm',
   target: 'node24',
   // The engine includes CommonJS modules that read Node's module globals.

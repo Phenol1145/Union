@@ -45,6 +45,8 @@ import {
   UNIANKI_TEMPLATES_DIR,
   UNIDIT_CLUSTERS_DIR,
   UNIMAP_TYPES_FILE,
+  canonicalTypeSlot,
+  checkTypedUmtSlots,
   extractStandardTypeFromUat,
   extractStandardTypeFromUmt,
   projectTypeToUat,
@@ -203,6 +205,8 @@ class ClosedTypeEditor extends SharedTypeEditor {
     throw new TypedFeatureError(this.closedCode);
   }
 }
+
+export class UniditPushBackConflict extends Error {}
 
 export class UniditSidecarEngine {
   public readonly store: UniditStore;
@@ -835,21 +839,26 @@ export class UniditSidecarEngine {
         currentDstHash !== null &&
         currentDstHash !== binding.dstCanonicalHash;
 
-      if (srcChanged && dstChanged && !force) {
-        conflictCount += 1;
-        if (!dryRun) {
-          this.store.updateBindingState(binding.id, { status: 'conflict' });
+      if (dstChanged && !force && (srcChanged || binding.policy === 'two-way-lens')) {
+        // A pending reverse edit must survive an ordinary forward refresh.
+        const status = srcChanged ? 'conflict' : 'stale';
+        if (srcChanged) conflictCount += 1;
+        else skippedCount += 1;
+        if (!dryRun && binding.status !== status) {
+          this.store.updateBindingState(binding.id, { status });
         }
         items.push({
           bindingId: binding.id,
           dstRelPath,
-          status: 'conflict',
+          status,
           changed: false,
           previousHash: binding.srcCanonicalHash,
           nextHash: livePrim.canonicalHash,
           previousText,
           nextText: projected.fragment,
-          skippedReason: 'conflict: both upstream and target modified (use force to overwrite)',
+          skippedReason: srcChanged
+            ? 'conflict: both upstream and target modified (use force to overwrite)'
+            : 'target has a pending pushBack (use force to overwrite)',
         });
         continue;
       }
@@ -930,20 +939,40 @@ export class UniditSidecarEngine {
       throw new Error(`Unidit binding 已解除 (detached): ${input.bindingId}`);
     }
 
-    const fragment =
-      input.editedFragment !== undefined
-        ? input.editedFragment
-        : this.readTargetFragment(binding);
+    // Reject non-writable bindings before conflict handling can alter their status.
+    if (binding.policy !== 'two-way-lens') {
+      throw new Error(`pushBack 仅允许 policy='two-way-lens' 的绑定（当前为 ${binding.policy}）`);
+    }
+
+    const diskFragment = this.readTargetFragment(binding);
+    const fragment = input.editedFragment ?? diskFragment;
     if (fragment === null || fragment === undefined) {
       throw new Error(`无法从目标文件读取已编辑片段: ${binding.dstRelPath ?? binding.id}`);
     }
 
     const dryRun = input.dryRun === true;
-    const res = applyPushBackToSource(this.kernels, binding, fragment, dryRun);
+    const live = extractPrimitive(this.kernels, { pointerId: binding.srcPointerId }, { readOnly: true });
+    const diskHash = diskFragment === null ? null : computeFragmentCanonicalHash(diskFragment, binding.dstSyntax);
+    const nextDstHash = computeFragmentCanonicalHash(fragment, binding.dstSyntax);
+    const srcChanged = live.canonicalHash !== binding.srcCanonicalHash;
+    const dstChanged = binding.dstCanonicalHash !== null && diskHash !== binding.dstCanonicalHash;
+    const separateEdit = nextDstHash !== diskHash;
+    if (srcChanged || (dstChanged && separateEdit)) {
+      const status = dstChanged ? 'conflict' : 'stale';
+      if (!dryRun && binding.status !== status) this.store.updateBindingState(binding.id, { status });
+      throw new UniditPushBackConflict(
+        srcChanged ? 'Unidit pushBack 冲突，源片段已更新，请核对草稿后同步。'
+          : 'Unidit pushBack 冲突，指定的片段与已修改的草稿不同。'
+      );
+    }
 
+    const res = applyPushBackToSource(this.kernels, binding, fragment, dryRun);
     let finalBinding = binding;
-    if (!dryRun) {
-      const nextDstHash = computeFragmentCanonicalHash(fragment, binding.dstSyntax);
+    if (!dryRun && separateEdit) {
+      // An explicit fragment edits the source only. Keep the last *shared*
+      // snapshot until sync refreshes the unchanged draft on disk.
+      finalBinding = this.store.updateBindingState(binding.id, { status: 'stale' });
+    } else if (!dryRun) {
       const snap = this.store.recordSnapshot({
         bindingId: binding.id,
         canonicalHash: res.nextSrcHash,
@@ -956,14 +985,16 @@ export class UniditSidecarEngine {
         dstCanonicalHash: nextDstHash,
         snapshotId: snap.id,
       });
+    }
+    if (!dryRun) {
       this.emitEvent({
-        type: 'unidit.binding.synced',
+        type: separateEdit ? 'unidit.binding.stale' : 'unidit.binding.synced',
         bindingId: finalBinding.id,
         srcPointerId: finalBinding.srcPointerId,
         dstFilePointerId: finalBinding.dstFilePointerId,
         dstRelPath: finalBinding.dstRelPath,
-        status: 'clean',
-        canonicalHash: finalBinding.srcCanonicalHash,
+        status: finalBinding.status,
+        canonicalHash: res.nextSrcHash,
         ts: Date.now(),
       });
     }
@@ -1195,14 +1226,14 @@ export class UniditSidecarEngine {
       if (!id) throw new Error(`saveUmtConfig: types[${idx}].id 不能为空`);
       if (!name) throw new Error(`saveUmtConfig: types[${idx}].name 不能为空`);
       const slots = Array.isArray(entry.slots) ? entry.slots : [];
+      checkTypedUmtSlots(slots);
       const out: UniMapNodeTypeConfig = {
         id,
         name,
         slots: slots.map((s) => ({
+          ...canonicalTypeSlot(s),
           role: String(s.role ?? '').trim(),
           label: String(s.label ?? '').trim(),
-          ...(s.targetType ? { targetType: s.targetType } : {}),
-          ...(s.multiplicity ? { multiplicity: s.multiplicity } : {}),
           ...(s.color ? { color: s.color } : {}),
         })),
       };

@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { isMindMapDocument, type AnyDocument, type PolymorphicProjection } from '@/types'
+import type { AnyDocument, PolymorphicProjection } from '@/types'
 import type {
     AvailableProjectionsResult,
     PointerProjectionResult,
@@ -53,7 +53,7 @@ import { setTypeCatalog, catalogEpoch } from './typeCatalog'
 
 declare const __UNION_DESKTOP_STANDALONE__: boolean | undefined
 
-const PROBE_TIMEOUT_MS = 800
+const PROBE_TIMEOUT_MS = 10000
 
 function detectInitialDesktopStandalone(): boolean {
     try {
@@ -220,6 +220,8 @@ type HostInit = {
     file: string
     inVault?: boolean
     document: OLookFile
+    unsaved?: boolean
+    recovery?: AnyDocument
     colorKind?: 'light' | 'dark'
     settings?: UnimapHostSettings
     typeCatalog?: UnionTypeSchema[]
@@ -258,6 +260,9 @@ function vsApi(): VsCodeApi | null {
     if (api && !listenerInstalled) {
         if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
             window.addEventListener('message', (ev: MessageEvent) => {
+                // Sandboxed view messages are accepted exclusively over their MessagePort.
+                // VS Code dispatches from its same-origin wrapper or as an event without a source.
+                if ((ev.source || ev.origin) && ev.origin !== window.origin) return
                 const data = ev.data as RpcResponse | HostPush | HostCommand | undefined
                 if (!data) return
                 // 宿主主动推送：主题跟随（VSCode 颜色主题变化）
@@ -310,6 +315,9 @@ export function _resetVsCodeStateForTest(): void {
     vscodeBootDataset.value = null
     initialLoadDone.value = false
     pinned.clear()
+    editorChange.value = null
+    editorRevision.value++
+    isInVault.value = true
 }
 
 /**
@@ -324,6 +332,19 @@ export function pushUiState(state: Record<string, unknown>): void {
     } catch (e) {
         console.warn('[vscodeVol] pushUiState serialization failed:', e)
     }
+}
+
+export function replyToImport(requestId: string, document?: AnyDocument, error?: string): void {
+    vsApi()?.postMessage({ __onelookConverted: true, requestId, document, error })
+}
+
+/** Recovery snapshots go only to the extension's local storage, never to the gateway. */
+export function publishCanvasDraft(document: AnyDocument | null): void {
+    vsApi()?.postMessage({ __onelookDraft: true, document })
+}
+
+export function acknowledgeFlush(requestId: string, ok: boolean): void {
+    vsApi()?.postMessage({ __onelookFlush: true, requestId, ok })
 }
 
 /**
@@ -564,10 +585,27 @@ function call<T>(op: RpcRequest['op'], args?: Record<string, unknown>): Promise<
     const host = vsApi()
     if (!host) return Promise.reject(new Error('不在 VSCode webview 中'))
     const id = nextId++
-    return new Promise<T>((resolve, reject) => {
+    const response = new Promise<T>((resolve, reject) => {
         pending.set(id, { resolve: resolve as (v: unknown) => void, reject })
         host.postMessage({ __onelookRpc: true, id, op, args } satisfies RpcRequest)
     })
+    // Stop before the host's 15 s flush deadline. A timeout cannot cancel a
+    // disk write, so hold auto-save until the user has reconciled the file.
+    const binding = pinned.values().next().value
+    if (!binding || binding.file !== args?.file || !['read', 'write', 'writeCopy'].includes(op)) {
+        return response
+    }
+    const timer = setTimeout(() => {
+        const wait = pending.get(id)
+        if (!wait) return
+        pending.delete(id)
+        if (op === 'write' && pinned.values().next().value === binding) {
+            editorRevision.value++
+            editorChange.value = 'unconfirmed'
+        }
+        wait.reject(new Error(op === 'read' ? '读取原文件超时' : '保存超时，请核对磁盘内容'))
+    }, 12_000)
+    return response.finally(() => clearTimeout(timer))
 }
 
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
@@ -591,16 +629,21 @@ async function initHost(): Promise<void> {
     if (inited) return
     const initialCatalog = catalogEpoch()
     const info = await withTimeout(call<HostInit>('init'), PROBE_TIMEOUT_MS)
+    if (!info || (info.mode === 'editor' && (!info.file || !info.document?.document))) {
+        throw new Error('宿主没有提供可编辑的文档')
+    }
     inited = true
-    if (info) {
-        applyHostPush({ colorKind: info.colorKind, settings: info.settings })
-        if (Array.isArray(info.typeCatalog) && initialCatalog === catalogEpoch()) {
-            setTypeCatalog(info.typeCatalog)
-        }
+    applyHostPush({ colorKind: info.colorKind, settings: info.settings })
+    if (Array.isArray(info.typeCatalog) && initialCatalog === catalogEpoch()) {
+        setTypeCatalog(info.typeCatalog)
     }
     if (info?.mode === 'editor' && typeof info.file === 'string' && info.document?.document) {
-        pinned.set(info.document.document.id, { file: info.file, doc: info.document.document })
-        vscodeBootDocument.value = info.document.document
+        const recovered = info.unsaved ? undefined : info.recovery
+        const doc = recovered ?? info.document.document
+        pinned.set(doc.id, { file: info.file, doc: structuredClone(doc) })
+        if (recovered) editorChange.value = 'recovered'
+        else if (info.unsaved) editorChange.value = 'unsaved'
+        vscodeBootDocument.value = doc
         vscodeHostMode.value = 'editor'
         isInVault.value = info.inVault !== false
     } else if (info?.mode === 'dataset' && (info.kind === 'table' || info.kind === 'graph' || info.kind === 'code' || info.kind === 'literature')) {
@@ -659,10 +702,10 @@ export const vscodeVol: VscodeVolBackend = {
             try {
                 const config = await withTimeout(call<{ ok?: boolean; vol?: string; colorKind?: 'light' | 'dark'; settings?: UnimapHostSettings }>('config'), PROBE_TIMEOUT_MS)
                 active = config?.ok === true && typeof config.vol === 'string' && config.vol.length > 0
-                if (active) {
-                    applyHostPush({ colorKind: config?.colorKind, settings: config?.settings })
-                    await initHost()
-                }
+                applyHostPush({ colorKind: config?.colorKind, settings: config?.settings })
+                await initHost()
+                // External files belong to the local editor even with the gateway offline.
+                if (vscodeHostMode.value === 'editor' && !isInVault.value) active = true
             } catch {
                 active = false
             }
@@ -677,7 +720,7 @@ export const vscodeVol: VscodeVolBackend = {
         const p = pinned.get(doc.id)
         if (p) {
             await io.writeFile(p.file, makeWrapper(doc))
-            p.doc = doc
+            p.doc = structuredClone(doc)
             window.dispatchEvent(new CustomEvent('onelook:doc-saved', { detail: { id: doc.id, doc } }))
             return p.file
         }
@@ -690,14 +733,14 @@ export const vscodeVol: VscodeVolBackend = {
     async get(id: string): Promise<AnyDocument | undefined> {
         // editor 模式锁定的文档可能不在卷目录里，优先返回内存副本
         const p = pinned.get(id)
-        if (p) return p.doc
+        if (p) return structuredClone(p.doc)
         return backend.get(id)
     },
 
     async getAll(): Promise<AnyDocument[]> {
         const docs = await backend.getAll()
         const byId = new Map(docs.map(d => [d.id, d]))
-        for (const [id, p] of pinned) byId.set(id, p.doc)
+        for (const [id, p] of pinned) byId.set(id, structuredClone(p.doc))
         return Array.from(byId.values()).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
     },
 
@@ -762,57 +805,48 @@ export interface UnikeysHostFiles {
 
 // ---------- 外部文件变更：热重载与冲突防护支持 ----------
 
-/**
- * 宿主导图重命名（rename-file 驱动）：
- * 同步更新 pinned 映射中的文件路径，以及关联内存文档名称与根节点文本。
- */
-export function notifyEditorRenamed(oldPath: string, newPath: string, name: string): void {
-    const norm = (p: string) => p.replace(/\\/g, '/').toLowerCase()
-    const normOld = oldPath ? norm(oldPath) : ''
-    for (const [, entry] of pinned.entries()) {
-        const normEntry = entry.file ? norm(entry.file) : ''
-        if (!normOld || normEntry === normOld || normEntry.endsWith(normOld)) {
-            entry.file = newPath
-            if (entry.doc) {
-                entry.doc.name = name
-                if (isMindMapDocument(entry.doc) && entry.doc.root) {
-                    entry.doc.root.text = name
-                }
-            }
-        }
-    }
+export function notifyEditorRenamed(oldPath: string, newPath: string): void {
+    const entry = pinned.values().next().value
+    if (!entry || entry.file !== oldPath || !newPath) return
+    editorRevision.value++
+    if (editorChange.value === 'reading') editorChange.value = 'conflict'
+    entry.file = newPath
 }
 
-/**
- * 宿主单实例窗口切换（switch-doc 驱动）：编辑目标从当前锁定文件切换到新文件。
- * 旧文档解除路径锁定，新文档锁定到 file（后续保存写回该绝对路径）。
- */
-export function switchEditorDocument(file: string, wrapper: OLookFile, inVault?: boolean): AnyDocument {
-    const norm = (p: string) => p.replace(/\\/g, '/').toLowerCase()
-    const normFile = norm(file)
-    for (const [id, p] of Array.from(pinned.entries())) {
-        if (norm(p.file) !== normFile) pinned.delete(id)
-    }
-    const doc = wrapper.document
-    pinned.set(doc.id, { file, doc })
-    isInVault.value = inVault !== false
-    if (vscodeHostMode.value !== 'dataset') vscodeHostMode.value = 'editor'
-    return doc
-}
+// An editor's URI is bound for the lifetime of its Webview. A delayed read
+// must neither repin the editor nor replace edits made while awaiting the host.
+export const editorChange = ref<'reading' | 'conflict' | 'unavailable' | 'unsaved' | 'unconfirmed' | 'recovered' | null>(null)
+export const editorRevision = ref(0)
 
-/**
- * 从磁盘重读 editor 锁定文档（宿主 external-reload / external-conflict 驱动）。
- * 更新 pinned 内存副本并返回最新文档；读取失败抛错由调用方兜底。
- */
-export async function reloadEditorDocument(targetFile?: string): Promise<AnyDocument | null> {
+export async function reloadEditorDocument(
+    targetFile?: string, canApply: () => boolean = () => true,
+): Promise<AnyDocument | null> {
     const first = pinned.values().next()
-    if (first.done) return null
-    if (targetFile) {
-        first.value.file = targetFile
+    if (first.done || (targetFile && targetFile !== first.value.file)) return null
+    const file = first.value.file
+    const revision = ++editorRevision.value
+    if (!canApply()) {
+        editorChange.value = 'conflict'
+        return null
     }
-    const wrapper = await io.readFile(first.value.file)
-    first.value.doc = wrapper.document
-    return wrapper.document
+    editorChange.value = 'reading'
+    try {
+        const wrapper = await io.readFile(file)
+        if (revision !== editorRevision.value || file !== first.value.file) return null
+        if (!canApply()) {
+            editorChange.value = 'conflict'
+            return null
+        }
+        const doc = wrapper.document
+        pinned.clear()
+        pinned.set(doc.id, { file, doc: structuredClone(doc) })
+        editorChange.value = null
+        return doc
+    } catch (error) {
+        if (revision !== editorRevision.value) return null
+        editorChange.value = 'unavailable'
+        throw error
+    }
 }
 
 /**

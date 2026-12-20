@@ -24,6 +24,7 @@ import {
     renderTypeMarkdownTemplate,
     resolveSlotIconColorId,
     updateSlotInList,
+    validateSlotInput,
     type UnionTypeSchema,
 } from '../src/types/typeHelpers'
 import { buildTypesTreeNodes } from '../src/types/typesTreeView'
@@ -111,6 +112,13 @@ describe('Wave 1: UniDit Union Type & Template Hub', () => {
 
         it('returns an empty array for blank input', () => {
             assert.deepStrictEqual(parseSlotSpecs('   '), [])
+        })
+
+        it('flags an invalid inline count before saving, while allowing legacy aliases and empty new types', () => {
+            assert.match(validateSlotInput('Title,Day:date:2') ?? '', /Day.*2/)
+            assert.equal(validateSlotInput('Title::one,Day:date:many'), undefined)
+            assert.equal(validateSlotInput('', true), undefined)
+            assert.ok(validateSlotInput('，'))
         })
     })
 
@@ -388,7 +396,7 @@ describe('Wave 1: UniDit Union Type & Template Hub', () => {
             const sampleType: UnionTypeSchema = {
                 id: 'concept',
                 name: '概念',
-                slots: [{ role: 'def', label: '定义' }],
+                slots: [{ role: 'def', label: '定义', valueType: 'text' }],
             }
 
             const server = http.createServer((req, res) => {
@@ -441,6 +449,7 @@ describe('Wave 1: UniDit Union Type & Template Hub', () => {
 
                 const upserted = await upsertType({ type: sampleType })
                 assert.strictEqual(upserted.type.id, 'concept')
+                assert.deepStrictEqual(calls[2].params?.type, sampleType)
 
                 const deleted = await deleteType({ id: 'concept' })
                 assert.deepStrictEqual(deleted, { ok: true, id: 'concept' })
@@ -613,7 +622,8 @@ describe('Wave 1: UniDit Union Type & Template Hub', () => {
                         res.end(
                             JSON.stringify({
                                 id: parsed.id,
-                                ns: parsed.ns, method: parsed.method,
+                                ns: parsed.ns,
+                                method: parsed.method,
                                 ok: true,
                                 result: { ok: true, restored: 4 },
                             }),
@@ -712,6 +722,41 @@ describe('Wave 1: UniDit Union Type & Template Hub', () => {
                 assert.notStrictEqual(normalized, 'many')
                 assert.notStrictEqual(normalized, 'one')
             }
+        })
+
+        it('keeps the basic value constraint visible when editing a domain target', () => {
+            const slot = { role: 'reading', label: '读数', targetType: 'concept', valueType: 'number' as const }
+            const [edited] = updateSlotInList([slot], 'reading', {
+                label: '温度读数',
+                targetType: 'temperature',
+                multiplicity: '+',
+            })
+            assert.deepStrictEqual(edited, {
+                role: 'reading', label: '温度读数', targetType: 'temperature', valueType: 'number', multiplicity: '+',
+            })
+            assert.match(formatSlotDescription(edited) ?? '', /number/)
+            assert.match(buildSlotTooltip(edited), /number/)
+        })
+
+        it('distinguishes a domain named date from a date value in the tree and tooltip', () => {
+            const target = { label: '时间', role: 'time', targetType: 'date' }
+            const basic = { label: '时间', role: 'time', valueType: 'date' as const }
+            assert.notStrictEqual(formatSlotDescription(target), formatSlotDescription(basic))
+            assert.match(formatSlotDescription(basic) ?? '', /日期/)
+            assert.match(buildSlotTooltip({ ...target, ...basic }), /基本值类型.*日期.*date/)
+        })
+
+        it('can require explicit null and then clear only the basic value constraint', () => {
+            const slot = { role: 'note', label: '备注', targetType: 'concept', multiplicity: '1', ankiField: 'Back' }
+            const requireNull = { ...slot, valueType: 'null' as const }
+            const [edited] = updateSlotInList([slot], 'note', requireNull)
+            assert.deepStrictEqual(edited, {
+                role: 'note', label: '备注', targetType: 'concept', valueType: 'null', multiplicity: '1', ankiField: 'Back',
+            })
+
+            const clear = { ...edited, valueType: undefined }
+            assert.deepStrictEqual(updateSlotInList([edited], 'note', clear), [slot])
+            assert.strictEqual(edited.valueType, 'null')
         })
 
         it('updates and removes slots in-place while preserving order and metadata', () => {

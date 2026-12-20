@@ -1,4 +1,4 @@
-import { authorizeView, validateBlockManifest, record, validateInput, type Approval, type Selection,
+import { authorizeView, validateBlockManifest, record, validateInput, type Approval, type Edit, type Selection,
   type TaskState, type ViewInput } from './contracts.js'
 import { isolatedFrame } from './frame.js'
 
@@ -13,6 +13,8 @@ export interface MountOptions {
   input: ViewInput
   /** A selection is an intent, never a write authorization. */
   onSelection?: (selection: Selection) => void
+  /** Untrusted draft only. Invalidate any prior preview and require fresh confirmation. */
+  onEdit?: (edit: Edit) => void
   /** Scoped by the host to one task. The returned function detaches the listener only. */
   observeTask?: (listener: (state: TaskState) => void) => () => void
   onError?: (error: Error) => void
@@ -28,7 +30,7 @@ type Transport = {
   onError?: (error: Error) => void
 } & (
   | { version: 1; input: ViewInput; grants: Set<string>; onSelection?: MountOptions['onSelection'];
-      observeTask?: MountOptions['observeTask'] }
+      onEdit?: MountOptions['onEdit']; observeTask?: MountOptions['observeTask'] }
   | { version: 2; session: Awaited<ReturnType<typeof prepareBlock>>; signal: AbortSignal }
 )
 
@@ -64,15 +66,16 @@ export class ViewHost {
   }
 
   async mount(target: HTMLElement, options: MountOptions): Promise<MountedView> {
-    const { source, approval, onSelection, observeTask, onError } = options
+    const { source, approval, onSelection, onEdit, observeTask, onError } = options
     const input = validateInput(options.input)
     const manifest = await authorizeView(options.manifest, source, approval)
     if (this.#active.has(manifest.id) || this.#pending.has(manifest.id)) throw new Error('DUPLICATE_ID')
     const grants = new Set(manifest.capabilities)
-    if ((grants.has('selection.emit') && !onSelection) || (grants.has('task.observe') && !observeTask)) {
+    if ((grants.has('selection.emit') && !onSelection) || (grants.has('edit.emit') && !onEdit) ||
+        (grants.has('task.observe') && !observeTask)) {
       throw new Error('MISSING_CAPABILITY_HANDLER')
     }
-    return this.#open(target, { id: manifest.id, version: 1, source, input, grants, onSelection, observeTask, onError })
+    return this.#open(target, { id: manifest.id, version: 1, source, input, grants, onSelection, onEdit, observeTask, onError })
   }
 
   #open(target: HTMLElement, config: Transport): Promise<MountedView> {
@@ -86,6 +89,7 @@ export class ViewHost {
       let loaded = false
       let ready = false
       let closed = false
+      let selected: string | undefined
       let unwatch: (() => void) | undefined
       let timer = window.setTimeout(() => fail('MOUNT_TIMEOUT'), 5000)
       let complete!: () => void
@@ -159,13 +163,23 @@ export class ViewHost {
             }
             return
           }
-          const { input, grants, onSelection, observeTask } = config
+          const { input, grants, onSelection, onEdit, observeTask } = config
           if (record(data, ['kind', 'id']) && data.kind === 'select') {
             if (!grants.has('selection.emit')) return fail('CAPABILITY_DENIED')
             const item = input.items.find(item => item.id === data.id)
             if (!item) return fail('INVALID_SELECTION')
             if (!ready) return fail('VIEW_NOT_READY')
+            selected = item.id
             onSelection!({ id: item.id })
+            return
+          }
+          if (record(data, ['kind', 'id', 'text']) && data.kind === 'edit') {
+            if (!grants.has('edit.emit')) return fail('CAPABILITY_DENIED')
+            if (!ready) return fail('VIEW_NOT_READY')
+            if (!selected || selected !== data.id || typeof data.text !== 'string' || data.text.length > 2048) {
+              return fail('INVALID_EDIT')
+            }
+            onEdit!({ id: selected, text: data.text })
             return
           }
           if (!record(data, ['kind'])) return fail('INVALID_MESSAGE')

@@ -11,46 +11,25 @@
 import { isDeepStrictEqual as equal } from 'node:util';
 import type { TypedRollout } from './typedRollout.js';
 import type { Evidence } from '@uni/type-kernel';
-import type { Medium, Pin, Snapshot } from '@uni/unidataset/medium';
+import { readBasic, type Medium, type Pin, type Snapshot } from '@uni/unidataset/medium';
 import type { EngineKernels, TypedGraph } from '../kernels/index.js';
 import type { IDbKernel } from '../kernels/db/index.js';
 import { proposeType, replayCases, type Choices, type Proposal } from './abstract.js';
 import { expectedEvidence, fail } from './construction.js';
-import { UNIDIT_TYPES_DIR, serializeCanonicalUd } from './projection.js';
+import { UNIDIT_TYPES_DIR, canonicalTypeSlot, serializeCanonicalUd } from './projection.js';
 import type {
   UniditDeleteTypeResult,
   UniditResetBuiltinTypesResult,
   UnionTypeAnkiProjection,
-  UnionTypeMultiplicity,
+  UnionTypeInstance,
   UnionTypeSchema,
   UnionTypeSlot,
+  UnionTypeSlotValue,
   UnionTypeUpsertInput,
 } from './types.js';
 
 export const SORRY_SLOT_ROLE = 'sorry';
 export const UNION_TYPE_ID_RE = /^[a-z0-9][a-z0-9-]*$/;
-
-const VALID_MULTIPLICITIES = new Set<UnionTypeMultiplicity>(['1', '?', '*', '+']);
-const LEGACY_MULTIPLICITY_ALIASES: Readonly<Record<string, UnionTypeMultiplicity>> = {
-  one: '1',
-  many: '*',
-};
-
-function normalizeMultiplicity(raw: unknown): UnionTypeMultiplicity {
-  if (typeof raw === 'string') {
-    const trimmed = raw.trim();
-    if (VALID_MULTIPLICITIES.has(trimmed as UnionTypeMultiplicity)) {
-      return trimmed as UnionTypeMultiplicity;
-    }
-    const mapped = LEGACY_MULTIPLICITY_ALIASES[trimmed.toLowerCase()];
-    if (mapped !== undefined) {
-      return mapped;
-    }
-  }
-  throw new Error(
-    `upsertType: 无效的 multiplicity "${String(raw)}"（仅支持 1 / ? / * / +）`
-  );
-}
 
 const CREATE_UNIDIT_TYPES_TABLE_SQL = `
 CREATE TABLE IF NOT EXISTS unidit_types (
@@ -187,16 +166,13 @@ function validateAndNormalizeSlots(rawSlots: unknown): UnionTypeSlot[] {
       throw new Error(`upsertType: slots[${i}].label 不能为空`);
     }
 
-    const slot: UnionTypeSlot = { role, label };
-
-    const targetType = normalizeOptionalString(raw.targetType);
-    if (targetType !== undefined) {
-      slot.targetType = targetType;
-    }
-
-    if (raw.multiplicity !== undefined) {
-      slot.multiplicity = normalizeMultiplicity(raw.multiplicity);
-    }
+    const slot: UnionTypeSlot = canonicalTypeSlot({
+      role,
+      label,
+      targetType: normalizeOptionalString(raw.targetType),
+      valueType: raw.valueType,
+      multiplicity: raw.multiplicity,
+    });
 
     const ankiField = normalizeOptionalString(raw.ankiField);
     if (ankiField !== undefined) {
@@ -356,11 +332,20 @@ export class UniditTypeRegistry {
   }
 
   private mapRow(row: RawTypeRow, strict = false): UnionTypeSchema {
+    let slots: UnionTypeSlot[];
+    try {
+      const raw = JSON.parse(row.slots_json);
+      // Validate persisted constraints without dropping private fields or reordering
+      // keys included in existing editor revision hashes.
+      slots = validateAndNormalizeSlots(raw).map((slot, index) => ({ ...raw[index], ...slot }));
+    } catch (cause) {
+      throw new Error(`类型 ${row.id} 的槽位定义损坏`, { cause });
+    }
     const schema: UnionTypeSchema = {
       id: row.id,
       name: row.name,
       builtin: row.builtin === 1,
-      slots: strict ? JSON.parse(row.slots_json) : parseJsonSafe<UnionTypeSlot[]>(row.slots_json, []),
+      slots,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -417,6 +402,56 @@ export class UniditTypeRegistry {
     return rows.length > 0 ? this.mapRow(rows[0]) : null;
   }
 
+  /**
+   * 校验一组已选的基本值。一个条目对应一次出现，缺省重数按 * 处理。
+   * typeId 只标明值所属的子块类型。这里不读取子块或验证整个子树。
+   */
+  public validateInstance(typeId: string, slots: readonly UnionTypeSlotValue[]): UnionTypeInstance {
+    const schema = this.getType(typeId);
+    if (!schema) throw new Error(`validateInstance: 类型不存在 (${typeId})`);
+    if (!Array.isArray(slots)) throw new TypeError('validateInstance: slots 必须为数组');
+    const byRole = new Map(schema.slots.map(slot => [slot.role, slot]));
+    const counts = new Map<string, number>();
+    const values: UnionTypeSlotValue[] = [];
+
+    for (const item of slots) {
+      const role = normalizeOptionalString(item?.role);
+      if (!role) throw new TypeError('validateInstance: 缺少 role');
+      const slot = byRole.get(role);
+      if (!slot && role !== SORRY_SLOT_ROLE) {
+        throw new TypeError(`validateInstance: 未声明槽位 ${role}`);
+      }
+      const childType = normalizeOptionalString(item.typeId);
+      if (item.typeId !== undefined && !childType) {
+        throw new TypeError(`validateInstance: ${role} 的 typeId 无效`);
+      }
+      const target = slot?.targetType;
+      if (target && target !== '*' && target !== 'none' && childType !== target) {
+        throw new TypeError(`validateInstance: ${role} 需要目标类型 ${target}`);
+      }
+      let value;
+      try {
+        value = readBasic(item.value);
+      } catch (cause) {
+        throw new TypeError(`validateInstance: ${role} 的基本值无效`, { cause });
+      }
+      if (slot?.valueType !== undefined && value.type !== slot.valueType) {
+        throw new TypeError(`validateInstance: ${role} 需要 ${slot.valueType}，收到 ${value.type}`);
+      }
+      values.push({ role, ...(childType && { typeId: childType }), value });
+      counts.set(role, (counts.get(role) ?? 0) + 1);
+    }
+
+    for (const { role, multiplicity } of schema.slots) {
+      const count = counts.get(role) ?? 0;
+      if ((count === 0 && (multiplicity === '1' || multiplicity === '+')) ||
+          (count > 1 && (multiplicity === '1' || multiplicity === '?'))) {
+        throw new TypeError(`validateInstance: ${role} 需要重数 ${multiplicity}，收到 ${count} 项`);
+      }
+    }
+    return { typeId: schema.id, slots: values };
+  }
+
   public upsertType(input: UnionTypeUpsertInput): UnionTypeSchema {
     this.rollout?.rejectLegacyWrite();
     const saved = this.upsertSemantic(input);
@@ -457,7 +492,7 @@ export class UniditTypeRegistry {
         for (const [index, slot] of slots.entries()) {
           const old = existing.slots.find(s => s.role === slot.role);
           if (!old) continue;
-          const { role, label, targetType, multiplicity, ankiField, ...extensions } = old;
+          const { role, label, targetType, valueType, multiplicity, ankiField, ...extensions } = old;
           slots[index] = { ...extensions, ...slot };
         }
       }

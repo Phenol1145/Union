@@ -10,11 +10,36 @@ import type { UmtConfigFile, UnionTypeSchema, UnionTypeSlot } from './volFs'
  * - 仅使用 --vscode-* 主题变量与 16x16 单色 inline SVG 图标，零彩色 Unicode Emoji
  */
 
+// The editable form may contain blank roles or an unfinished ID. Only validate
+// its shape for recovery. Apply .umt normalization when explicitly saving.
+export interface NodeTypesDraft {
+    version: 1
+    config: UmtConfigFile
+    selectedId: string
+    invalidIds: [string, string][]
+    savedTypes: string
+}
+
+export function isNodeTypesDraft(value: unknown): value is NodeTypesDraft {
+    const draft = value as Partial<NodeTypesDraft> | null
+    const config = draft?.config
+    return draft?.version === 1 && config?.kind === 'unimap.types' && config.version === 1
+        && typeof draft.selectedId === 'string' && typeof draft.savedTypes === 'string'
+        && Array.isArray(draft.invalidIds)
+        && draft.invalidIds.every(pair => Array.isArray(pair) && pair.length === 2 && pair.every(v => typeof v === 'string'))
+        && Array.isArray(config.types)
+        && config.types.every(t => typeof t?.id === 'string' && typeof t.name === 'string'
+            && Array.isArray(t.slots) && t.slots.every(s => typeof s?.label === 'string' && typeof s.role === 'string'))
+}
+
 export interface NodeTypesEditorHtmlOptions {
     nonce: string
     initialConfig: UmtConfigFile
     filePath?: string
     initialSelectedId?: string
+    draftEnabled?: boolean
+    draft?: NodeTypesDraft
+    draftWarning?: string
 }
 
 function slugifyToken(raw: string, fallback: string, separator: '-' | '_'): string {
@@ -55,21 +80,35 @@ export function deriveUniqueSlotRole(label: string, existingRoles: Iterable<stri
 }
 
 type CanonicalMultiplicity = '1' | '?' | '*' | '+'
+type BasicType = NonNullable<UnionTypeSlot['valueType']>
 
-function normalizeMultiplicity(raw: unknown): CanonicalMultiplicity {
+const VALUE_TYPES: Record<BasicType, string> = {
+    text: '文本',
+    integer: '整数',
+    number: '实数',
+    boolean: '布尔值',
+    date: '日期',
+    null: '显式空值',
+}
+
+function normalizeMultiplicity(raw: unknown, strict = false): CanonicalMultiplicity {
     if (raw === '1' || raw === '?' || raw === '*' || raw === '+') {
         return raw
     }
     if (raw === 'one') return '1'
     if (raw === 'many') return '*'
+    if (strict && raw !== undefined) throw new Error('槽位数量无效，请选择 1、?、+ 或 *')
     return '*'
 }
 
-function normalizeSlot(raw: unknown, usedRoles: Set<string>): UnionTypeSlot | null {
-    if (!raw || typeof raw !== 'object') return null
-    const rec = raw as Record<string, unknown>
+function normalizeSlot(raw: unknown, usedRoles: Set<string>, typed: boolean): UnionTypeSlot | null {
+    const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
     const rawLabel = typeof rec.label === 'string' ? rec.label.trim() : ''
     const rawRole = typeof rec.role === 'string' ? rec.role.trim() : ''
+    // 与 UniDit 的 checkTypedUmtSlots 一致，避免自动改名把值约束映射到另一角色。
+    if (typed && (!rawLabel || !rawRole || usedRoles.has(rawRole) || rawRole.toLowerCase() === 'sorry')) {
+        throw new Error('请填写槽位名称和唯一角色，角色不能使用 sorry')
+    }
     if (!rawRole && !rawLabel) return null
 
     const role = rawRole && !usedRoles.has(rawRole)
@@ -80,13 +119,19 @@ function normalizeSlot(raw: unknown, usedRoles: Set<string>): UnionTypeSlot | nu
     const label = rawLabel || role
     const rawTarget = typeof rec.targetType === 'string' ? rec.targetType.trim() : ''
     const targetType = rawTarget || '*'
-    const multiplicity = normalizeMultiplicity(rec.multiplicity)
+    const multiplicity = normalizeMultiplicity(rec.multiplicity, typed)
 
     const slot: UnionTypeSlot = {
         role,
         label,
         targetType,
         multiplicity,
+    }
+    if (rec.valueType !== undefined) {
+        if (typeof rec.valueType !== 'string' || !Object.hasOwn(VALUE_TYPES, rec.valueType)) {
+            throw new Error('槽位「' + label + '」的基本值类型无效')
+        }
+        slot.valueType = rec.valueType as BasicType
     }
     if (typeof rec.color === 'string' && rec.color.trim()) {
         slot.color = rec.color.trim()
@@ -119,9 +164,10 @@ export function normalizeUmtConfig(raw: unknown): UmtConfigFile {
         const name = rawName || id
         const usedRoles = new Set<string>()
         const rawSlots = Array.isArray(t.slots) ? t.slots : []
+        const typed = rawSlots.some(s => s?.valueType !== undefined)
         const slots: UnionTypeSlot[] = []
         for (const s of rawSlots) {
-            const normalized = normalizeSlot(s, usedRoles)
+            const normalized = normalizeSlot(s, usedRoles, typed)
             if (normalized) slots.push(normalized)
         }
 
@@ -193,6 +239,9 @@ export function renderNodeTypesEditorHtml(opts: NodeTypesEditorHtmlOptions): str
     const filePath = (opts.filePath || 'UniMap/node-types.umt').trim()
     const initialState = {
         config: normalized,
+        draftEnabled: opts.draftEnabled,
+        draft: opts.draft,
+        draftWarning: opts.draftWarning,
         filePath,
         selectedId: opts.initialSelectedId && normalized.types.some(t => t.id === opts.initialSelectedId)
             ? opts.initialSelectedId
@@ -273,6 +322,7 @@ export function renderNodeTypesEditorHtml(opts: NodeTypesEditorHtmlOptions): str
       align-items: center;
       gap: 6px;
       flex-wrap: wrap;
+      min-width: 0;
     }
     .nte-status {
       font-size: 11px;
@@ -294,6 +344,10 @@ export function renderNodeTypesEditorHtml(opts: NodeTypesEditorHtmlOptions): str
       background: var(--vscode-inputValidation-errorBackground, rgba(220, 38, 38, 0.15));
       color: var(--vscode-errorForeground, var(--vscode-foreground));
       border: 1px solid var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground));
+      white-space: normal;
+      overflow-wrap: anywhere;
+      max-height: 5em;
+      overflow-y: auto;
     }
     .nte-status[data-level="dirty"] {
       background: var(--vscode-inputValidation-warningBackground, var(--vscode-badge-background));
@@ -511,6 +565,7 @@ export function renderNodeTypesEditorHtml(opts: NodeTypesEditorHtmlOptions): str
       opacity: 0.72;
       cursor: default;
     }
+    .nte-input[aria-invalid="true"] { border-color: var(--vscode-errorForeground); }
     .nte-input-mono {
       font-family: var(--vscode-editor-font-family, monospace);
     }
@@ -521,10 +576,14 @@ export function renderNodeTypesEditorHtml(opts: NodeTypesEditorHtmlOptions): str
     }
     .nte-slots-header, .nte-slot-row {
       display: grid;
-      grid-template-columns: minmax(100px, 1.1fr) minmax(100px, 1fr) minmax(120px, 1.1fr) 124px 86px;
+      grid-template-columns: repeat(2, minmax(80px, 1fr)) minmax(120px, 1.3fr) minmax(128px, 1fr) 124px 80px;
       gap: 8px;
       align-items: center;
     }
+    .nte-slot-row label { min-width: 0; }
+    .nte-slot-row label span { display: none; }
+    .nte-slot-row select { padding-inline: 4px; }
+    .nte-slots-table + .nte-hint { margin: 8px 0 0; line-height: 1.6; }
     .nte-slots-header {
       padding: 0 6px 4px;
       font-size: 11px;
@@ -582,11 +641,45 @@ export function renderNodeTypesEditorHtml(opts: NodeTypesEditorHtmlOptions): str
       align-items: center;
       gap: 6px;
     }
+    .nte-conflict:not([hidden]) {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 8px 16px;
+      font-size: 12px;
+      background: var(--vscode-inputValidation-warningBackground, var(--vscode-sideBar-background));
+      border-bottom: 1px solid var(--vscode-inputValidation-warningBorder, var(--vscode-panel-border));
+    }
+    @media (max-width: 1000px) {
+      .nte-sidebar { width: 210px; }
+      .nte-main { padding: 14px; }
+      .nte-slots-header { display: none; }
+      .nte-slot-row { grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 10px; align-items: end; }
+      .nte-slot-row label span { display: block; font-size: 11px; margin-bottom: 4px; color: var(--vscode-descriptionForeground); }
+    }
     @media (max-width: 720px) {
       .nte-sidebar { width: 190px; }
-      .nte-form-grid { grid-template-columns: 1fr; }
-      .nte-slots-header { display: none; }
-      .nte-slot-row { grid-template-columns: 1fr 1fr; }
+      .nte-slot-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .nte-form-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (max-width: 560px) {
+      .nte-toolbar { gap: 8px; padding: 8px 12px; }
+      .nte-toolbar-actions { width: 100%; }
+      .nte-btn:not(.nte-btn-icon) { padding-inline: 6px; }
+      .nte-body { flex-direction: column; }
+      .nte-sidebar { width: 100%; border-right: 0; border-bottom: 1px solid var(--vscode-panel-border); }
+      .nte-sidebar-head { padding-block: 6px; }
+      .nte-type-list { flex: none; flex-direction: row; overflow-x: auto; }
+      .nte-type-item { flex: 0 0 auto; width: auto; max-width: 80%; padding: 5px 8px; }
+    }
+    @media (max-width: 345px) {
+      .nte-slot-row { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (max-height: 470px) {
+      .nte-app { overflow-y: auto; }
+      .nte-body { flex: 0 0 auto; min-height: 100%; }
+      .nte-sidebar, .nte-main { max-height: 100vh; }
     }
   </style>
 </head>
@@ -601,13 +694,20 @@ export function renderNodeTypesEditorHtml(opts: NodeTypesEditorHtmlOptions): str
         </div>
       </div>
       <div class="nte-toolbar-actions">
-        <span class="nte-status" id="nte-status" data-level="info">已加载</span>
-        <button type="button" class="nte-btn nte-btn-primary" id="btn-save">${ICONS.save}<span>保存并同步画布</span></button>
+        <span class="nte-status" id="nte-status" data-level="info" role="status" aria-live="polite">已加载</span>
+        <button type="button" class="nte-btn nte-btn-primary" id="btn-save" title="保存并同步画布 (Ctrl+S / Cmd+S)">${ICONS.save}<span id="btn-save-text">保存并同步画布</span></button>
+        <button type="button" class="nte-btn" id="btn-refresh" title="重新读取 .umt，有草稿时先确认">刷新</button>
         <button type="button" class="nte-btn" id="btn-import">${ICONS.download}<span>从 UniDit 导入…</span></button>
         <button type="button" class="nte-btn" id="btn-extract">${ICONS.upload}<span>提取到 UniDit (.ud)</span></button>
         <button type="button" class="nte-btn" id="btn-open-source">${ICONS.code}<span>打开 .umt 源码</span></button>
       </div>
     </header>
+    <div class="nte-conflict" id="nte-draft-warning" role="alert" hidden></div>
+    <div class="nte-conflict" id="nte-conflict" role="alert" hidden>
+      <span id="nte-conflict-text"></span>
+      <button type="button" class="nte-btn" id="btn-keep-draft">保留草稿</button>
+      <button type="button" class="nte-btn nte-btn-danger" id="btn-discard-draft">放弃草稿并重载</button>
+    </div>
 
     <div class="nte-body">
       <aside class="nte-sidebar">
@@ -631,12 +731,22 @@ export function renderNodeTypesEditorHtml(opts: NodeTypesEditorHtmlOptions): str
       const ICON_TRASH = ${JSON.stringify(ICONS.trash)};
       const ICON_UP = ${JSON.stringify(ICONS.up)};
       const ICON_DOWN = ${JSON.stringify(ICONS.down)};
+      const VALUE_TYPES = ${safeJsonForScript(VALUE_TYPES)};
 
       let config = { kind: 'unimap.types', version: 1, types: [] };
       let filePath = 'UniMap/node-types.umt';
       let selectedId = '';
       let persistedIds = new Set();
       let dirty = false;
+      let draftEnabled = false;
+      let editRevision = 0;
+      let requestId = 0;
+      let pendingSave = null;
+      let pendingReload = null;
+      let saveFailed = false;
+      let savedTypes = '';
+      // 临时重名或清空 ID 时继续以原 ID 定位，不把输入写到同名类型上。
+      const invalidIds = new WeakMap();
       let confirmingDeleteId = '';
 
       function slugify(raw, fallback, sep) {
@@ -678,9 +788,34 @@ export function renderNodeTypesEditorHtml(opts: NodeTypesEditorHtmlOptions): str
         el.title = message;
       }
 
+      function showDraftWarning(message) {
+        const warning = document.getElementById('nte-draft-warning');
+        warning.textContent = message || '';
+        warning.hidden = !message;
+      }
+
+      function setDirty(value, completed) {
+        if (!draftEnabled && dirty === value) return;
+        dirty = value;
+        const msg = { type: 'dirty', value };
+        if (draftEnabled && value) {
+          const invalid = config.types.filter(t => invalidIds.has(t));
+          msg.draft = {
+            version: 1, config, selectedId, savedTypes,
+            invalidIds: invalid.map(t => [t.id, invalidIds.get(t)]),
+          };
+        } else if (draftEnabled && completed) {
+          if (completed.type === 'save-result') msg.requestId = completed.requestId;
+          else msg.discard = true;
+        }
+        vscode.postMessage(msg);
+      }
+
       function markDirty() {
-        dirty = true;
-        setStatus('dirty', '有未保存修改');
+        editRevision++;
+        setDirty(true);
+        setStatus('dirty', pendingSave ? '保存中，另有新修改' : '有未保存修改');
+        updateToolbarButtons();
       }
 
       function escapeText(str) {
@@ -692,6 +827,16 @@ export function renderNodeTypesEditorHtml(opts: NodeTypesEditorHtmlOptions): str
       }
 
       function updateToolbarButtons() {
+        const saving = !!pendingSave;
+        document.getElementById('btn-save').disabled = saving || !!pendingReload || !dirty;
+        document.getElementById('btn-save-text').textContent = saving ? '正在保存…' : saveFailed ? '重试保存' : '保存并同步画布';
+        document.getElementById('btn-refresh').disabled = saving;
+        const idInput = document.getElementById('field-id');
+        if (idInput) idInput.readOnly = saving || persistedIds.has(selectedId);
+        const importBtn = document.getElementById('btn-import');
+        importBtn.disabled = dirty || saving;
+        importBtn.title = dirty ? '请先保存草稿，或刷新并放弃草稿后再导入' : '从 UniDit 选择标准型';
+        document.getElementById('nte-conflict').hidden = !pendingReload || saving;
         const extractBtn = document.getElementById('btn-extract');
         if (extractBtn) {
           const current = getSelectedType();
@@ -753,6 +898,15 @@ export function renderNodeTypesEditorHtml(opts: NodeTypesEditorHtmlOptions): str
         return options.join('');
       }
 
+      function buildValueOptionsHtml(current) {
+        const options = ['<option value=""' + (!current ? ' selected' : '') + '>不限</option>'];
+        for (const [value, label] of Object.entries(VALUE_TYPES)) {
+          options.push('<option value="' + value + '"' + (value === current ? ' selected' : '') +
+            '>' + label + ' (' + value + ')</option>');
+        }
+        return options.join('');
+      }
+
       function normalizeMultiplicity(raw) {
         if (raw === '1' || raw === '?' || raw === '*' || raw === '+') return raw;
         if (raw === 'one') return '1';
@@ -784,24 +938,26 @@ export function renderNodeTypesEditorHtml(opts: NodeTypesEditorHtmlOptions): str
             '<div class="nte-slots-header">' +
               '<span>名称 (label)</span>' +
               '<span>角色 (role)</span>' +
-              '<span>目标类型 (targetType)</span>' +
-              '<span>基数</span>' +
-              '<span style="text-align:right">操作</span>' +
+              '<span>目标领域类型</span>' +
+              '<span>基本值类型</span>' +
+              '<span>重数</span>' +
+              '<span>操作</span>' +
             '</div>'
           ];
           slots.forEach((slot, idx) => {
             const mult = normalizeMultiplicity(slot.multiplicity);
             rows.push(
               '<div class="nte-slot-row" data-slot-index="' + idx + '">' +
-                '<input type="text" class="nte-input" data-slot-field="label" data-slot-index="' + idx + '" value="' + escapeText(slot.label) + '" placeholder="槽位显示名称" />' +
-                '<input type="text" class="nte-input nte-input-mono" data-slot-field="role" data-slot-index="' + idx + '" value="' + escapeText(slot.role) + '" placeholder="role_id" />' +
-                '<select class="nte-select" data-slot-field="targetType" data-slot-index="' + idx + '">' + buildTargetOptionsHtml(slot.targetType) + '</select>' +
-                '<select class="nte-select" data-slot-field="multiplicity" data-slot-index="' + idx + '">' +
+                '<label><span>名称</span><input aria-label="名称" type="text" class="nte-input" data-slot-field="label" data-slot-index="' + idx + '" value="' + escapeText(slot.label) + '" placeholder="槽位显示名称" /></label>' +
+                '<label><span>角色</span><input aria-label="角色" type="text" class="nte-input nte-input-mono" data-slot-field="role" data-slot-index="' + idx + '" value="' + escapeText(slot.role) + '" placeholder="role_id" /></label>' +
+                '<label><span>目标领域类型</span><select aria-label="目标领域类型" class="nte-select" data-slot-field="targetType" data-slot-index="' + idx + '">' + buildTargetOptionsHtml(slot.targetType) + '</select></label>' +
+                '<label><span>基本值类型</span><select aria-label="基本值类型" class="nte-select" data-slot-field="valueType" data-slot-index="' + idx + '">' + buildValueOptionsHtml(slot.valueType) + '</select></label>' +
+                '<label><span>重数</span><select aria-label="重数" class="nte-select" data-slot-field="multiplicity" data-slot-index="' + idx + '">' +
                   '<option value="*"' + (mult === '*' ? ' selected' : '') + '>任意多值 (*)</option>' +
                   '<option value="1"' + (mult === '1' ? ' selected' : '') + '>必选单值 (1)</option>' +
                   '<option value="?"' + (mult === '?' ? ' selected' : '') + '>可选单值 (?)</option>' +
                   '<option value="+"' + (mult === '+' ? ' selected' : '') + '>至少一个 (+)</option>' +
-                '</select>' +
+                '</select></label>' +
                 '<div class="nte-slot-ops">' +
                   '<button type="button" class="nte-btn nte-btn-icon" data-slot-op="up" data-slot-index="' + idx + '" title="上移槽位"' + (idx === 0 ? ' disabled' : '') + '>' + ICON_UP + '</button>' +
                   '<button type="button" class="nte-btn nte-btn-icon" data-slot-op="down" data-slot-index="' + idx + '" title="下移槽位"' + (idx === slots.length - 1 ? ' disabled' : '') + '>' + ICON_DOWN + '</button>' +
@@ -810,7 +966,8 @@ export function renderNodeTypesEditorHtml(opts: NodeTypesEditorHtmlOptions): str
               '</div>'
             );
           });
-          slotsHtml = '<div class="nte-slots-table">' + rows.join('') + '</div>';
+          slotsHtml = '<div class="nte-slots-table">' + rows.join('') + '</div>' +
+            '<p class="nte-hint">目标领域类型约束子节点，基本值类型约束每个值，重数决定需要几项。「不限」允许任意基本值，「显式空值」只接受 null。</p>';
         }
 
         const deleteSectionHtml = confirmingDeleteId === current.id
@@ -834,7 +991,7 @@ export function renderNodeTypesEditorHtml(opts: NodeTypesEditorHtmlOptions): str
               '</label>' +
               '<label class="nte-field">' +
                 '<span class="nte-label">类型 ID (id)</span>' +
-                '<input type="text" class="nte-input nte-input-mono" id="field-id" value="' + escapeText(current.id) + '"' + (isPersisted ? ' readonly' : '') + ' placeholder="例如：concept" />' +
+                '<input type="text" class="nte-input nte-input-mono" id="field-id" value="' + escapeText(invalidIds.get(current) ?? current.id) + '" aria-invalid="' + invalidIds.has(current) + '"' + (isPersisted ? ' readonly' : '') + ' placeholder="例如：concept" />' +
                 '<span class="nte-hint">' + (isPersisted ? '已保存类型的 ID 已锁定，避免破坏已有导图引用' : '建议使用小写字母、数字和短横线 (slug)') + '</span>' +
               '</label>' +
               '<label class="nte-field nte-field-full">' +
@@ -883,10 +1040,11 @@ export function renderNodeTypesEditorHtml(opts: NodeTypesEditorHtmlOptions): str
       }
 
       function saveConfig() {
+        if (!dirty || pendingSave || pendingReload) return;
         // 基本校验：非空且无重复 ID
         const seen = new Set();
         for (const t of config.types) {
-          const cleanId = String(t.id || '').trim();
+          const cleanId = invalidIds.get(t) ?? String(t.id || '').trim();
           const cleanName = String(t.name || '').trim();
           if (!cleanId) {
             selectedId = t.id;
@@ -894,7 +1052,7 @@ export function renderNodeTypesEditorHtml(opts: NodeTypesEditorHtmlOptions): str
             setStatus('error', '存在空的类型 ID，请填写后再保存');
             return;
           }
-          if (seen.has(cleanId)) {
+          if (invalidIds.has(t) || seen.has(cleanId)) {
             selectedId = t.id;
             renderAll();
             setStatus('error', '存在重复的类型 ID: ' + cleanId);
@@ -905,12 +1063,97 @@ export function renderNodeTypesEditorHtml(opts: NodeTypesEditorHtmlOptions): str
             t.name = cleanId;
           }
         }
+        pendingSave = { requestId: ++requestId, revision: editRevision };
+        updateToolbarButtons();
         setStatus('info', '正在保存并同步画布…');
-        vscode.postMessage({ type: 'save', config });
+        vscode.postMessage({ type: 'save', config, requestId });
+      }
+
+      function applyConfig(msg) {
+        config = msg.config;
+        if (msg.filePath) filePath = msg.filePath;
+        persistedIds = new Set(config.types.map(t => t.id));
+        savedTypes = JSON.stringify(config.types);
+        if (persistedIds.has(msg.selectId)) selectedId = msg.selectId;
+        else if (!persistedIds.has(selectedId)) selectedId = config.types[0]?.id || '';
+        if (dirty) setDirty(false, msg);
+        saveFailed = false;
+        pendingReload = null;
+        confirmingDeleteId = '';
+        renderAll();
+        setStatus('ok', msg.message || '已同步最新类型配置');
+      }
+
+      function handleReload(msg) {
+        if (!dirty) {
+          applyConfig(msg);
+          return;
+        }
+        const changed = JSON.stringify(msg.config.types) !== savedTypes;
+        if (!changed && msg.source === 'external') return;
+        pendingReload = msg;
+        document.getElementById('nte-conflict-text').textContent = changed
+          ? '.umt 已更新。保留草稿后再次保存会覆盖文件中的变更。'
+          : '重新载入文件会放弃未保存的修改。';
+        if (!pendingSave) setStatus('dirty', '草稿尚未保存');
+        updateToolbarButtons();
+      }
+
+      function handleSaveResult(msg) {
+        if (!pendingSave || msg.requestId !== pendingSave.requestId) return;
+        const editedWhileSaving = pendingSave.revision !== editRevision;
+        pendingSave = null;
+        if (!msg.ok || !msg.config) {
+          saveFailed = true;
+          setStatus('error', msg.message || '保存失败，已保留草稿');
+          updateToolbarButtons();
+          return;
+        }
+        const reload = pendingReload;
+        pendingReload = null;
+        const conflict = reload && JSON.stringify(reload.config.types) !== JSON.stringify(msg.config.types);
+        if (editedWhileSaving || conflict) {
+          savedTypes = JSON.stringify(msg.config.types);
+          persistedIds = new Set(msg.config.types.map(t => t.id));
+          saveFailed = false;
+          // Keep newer edits, rebased on the actual write receipt.
+          setDirty(true);
+          setStatus('dirty', '上一版已保存，仍有新修改');
+          updateToolbarButtons();
+        } else {
+          applyConfig(msg);
+        }
+        if (conflict) {
+          handleReload(reload);
+          if (!editedWhileSaving) setStatus('dirty', '已保存，另有外部变更');
+        }
+      }
+
+      function editSlot(target) {
+        const slotField = target.getAttribute && target.getAttribute('data-slot-field');
+        if (!slotField) return;
+        const idx = Number(target.getAttribute('data-slot-index'));
+        const slot = getSelectedType()?.slots[idx];
+        if (!slot || (slot[slotField] ?? '') === target.value) return;
+        if (slotField === 'valueType' && !target.value) delete slot.valueType;
+        else slot[slotField] = target.value;
+        markDirty();
       }
 
       function bindEvents() {
         document.getElementById('btn-save')?.addEventListener('click', saveConfig);
+        document.getElementById('btn-refresh')?.addEventListener('click', () => {
+          setStatus('info', '正在读取 .umt…');
+          vscode.postMessage({ type: 'refresh' });
+        });
+        document.getElementById('btn-keep-draft')?.addEventListener('click', () => {
+          pendingReload = null;
+          setStatus('dirty', '已保留草稿，尚未保存');
+          updateToolbarButtons();
+        });
+        document.getElementById('btn-discard-draft')?.addEventListener('click', () => {
+          if (pendingReload && !pendingSave) applyConfig(pendingReload);
+        });
         document.getElementById('btn-new-type')?.addEventListener('click', createNewType);
         document.getElementById('btn-import')?.addEventListener('click', () => {
           setStatus('info', '正在打开 UniDit 导入选择器…');
@@ -948,12 +1191,20 @@ export function renderNodeTypesEditorHtml(opts: NodeTypesEditorHtmlOptions): str
             current.name = target.value;
             markDirty();
             renderSidebar();
-            updateToolbarButtons();
             return;
           }
           if (target.id === 'field-id' && !persistedIds.has(current.id)) {
             const oldId = current.id;
             const nextId = target.value.trim();
+            const invalid = !nextId || config.types.some(t => t !== current && t.id === nextId);
+            target.setAttribute('aria-invalid', String(invalid));
+            if (invalid) {
+              invalidIds.set(current, nextId);
+              markDirty();
+              setStatus('error', nextId ? '类型 ID 已存在' : '请填写类型 ID');
+              return;
+            }
+            invalidIds.delete(current);
             current.id = nextId;
             selectedId = nextId;
             // 同步更新其他槽位对旧 ID 的引用
@@ -966,7 +1217,6 @@ export function renderNodeTypesEditorHtml(opts: NodeTypesEditorHtmlOptions): str
             }
             markDirty();
             renderSidebar();
-            updateToolbarButtons();
             return;
           }
           if (target.id === 'field-desc') {
@@ -975,28 +1225,10 @@ export function renderNodeTypesEditorHtml(opts: NodeTypesEditorHtmlOptions): str
             return;
           }
 
-          const slotField = target.getAttribute && target.getAttribute('data-slot-field');
-          if (slotField) {
-            const idx = Number(target.getAttribute('data-slot-index'));
-            if (!Number.isInteger(idx) || !current.slots[idx]) return;
-            current.slots[idx][slotField] = target.value;
-            markDirty();
-          }
+          editSlot(target);
         });
 
-        mainEl?.addEventListener('change', (ev) => {
-          const target = ev.target;
-          if (!target) return;
-          const current = getSelectedType();
-          if (!current) return;
-          const slotField = target.getAttribute && target.getAttribute('data-slot-field');
-          if (slotField) {
-            const idx = Number(target.getAttribute('data-slot-index'));
-            if (!Number.isInteger(idx) || !current.slots[idx]) return;
-            current.slots[idx][slotField] = target.value;
-            markDirty();
-          }
-        });
+        mainEl?.addEventListener('change', (ev) => editSlot(ev.target));
 
         mainEl?.addEventListener('click', (ev) => {
           const btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
@@ -1078,40 +1310,25 @@ export function renderNodeTypesEditorHtml(opts: NodeTypesEditorHtmlOptions): str
         window.addEventListener('message', (ev) => {
           const msg = ev.data;
           if (!msg || typeof msg !== 'object') return;
-          if (msg.type === 'reload' && msg.config) {
-            config = msg.config;
-            if (typeof msg.filePath === 'string' && msg.filePath) {
-              filePath = msg.filePath;
-            }
-            persistedIds = new Set((config.types || []).map(t => t.id));
-            if (msg.selectId && config.types.some(t => t.id === msg.selectId)) {
-              selectedId = msg.selectId;
-            } else if (!config.types.some(t => t.id === selectedId)) {
-              selectedId = config.types[0]?.id || '';
-            }
-            dirty = false;
-            confirmingDeleteId = '';
-            renderAll();
-            setStatus('ok', msg.message || '已同步最新类型配置');
-            return;
-          }
+          if (msg.type === 'save-result') return handleSaveResult(msg);
+          if (msg.type === 'reload' && msg.config) return handleReload(msg);
+          if (msg.type === 'draft-warning') return showDraftWarning(msg.message);
           if (msg.type === 'status') {
-            if (Array.isArray(msg.savedIds)) {
-              persistedIds = new Set(msg.savedIds);
-              dirty = false;
-              renderAll();
-            }
             setStatus(msg.level || 'info', msg.message || '');
           }
         });
       }
 
       function boot() {
+        let recovered;
         const stateEl = document.getElementById('nte-initial-state');
         if (stateEl && stateEl.textContent) {
           try {
             const parsed = JSON.parse(stateEl.textContent);
             if (parsed.config) config = parsed.config;
+            draftEnabled = !!parsed.draftEnabled;
+            recovered = parsed.draft;
+            showDraftWarning(parsed.draftWarning);
             if (typeof parsed.filePath === 'string') filePath = parsed.filePath;
             if (typeof parsed.selectedId === 'string') selectedId = parsed.selectedId;
             if (Array.isArray(parsed.persistedIds)) persistedIds = new Set(parsed.persistedIds);
@@ -1120,8 +1337,24 @@ export function renderNodeTypesEditorHtml(opts: NodeTypesEditorHtmlOptions): str
           }
         }
         bindEvents();
-        renderAll();
-        setStatus('info', '已加载 ' + config.types.length + ' 个类型');
+        if (recovered) {
+          const disk = config;
+          config = recovered.config;
+          selectedId = recovered.selectedId;
+          savedTypes = recovered.savedTypes;
+          const invalid = new Map(recovered.invalidIds);
+          for (const t of config.types) {
+            if (invalid.has(t.id)) invalidIds.set(t, invalid.get(t.id));
+          }
+          dirty = true;
+          renderAll();
+          handleReload({ source: 'external', config: disk });
+          setStatus('dirty', '已恢复本地草稿，尚未写入 .umt');
+        } else {
+          savedTypes = JSON.stringify(config.types);
+          renderAll();
+          setStatus('info', '已加载 ' + config.types.length + ' 个类型');
+        }
       }
 
       if (document.readyState === 'loading') {

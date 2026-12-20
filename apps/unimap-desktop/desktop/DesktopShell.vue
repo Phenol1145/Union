@@ -47,6 +47,7 @@
           <button
             v-for="tab in MODULE_TABS"
             :key="tab.id"
+            :data-testid="tab.id === 'views' ? 'union-views-open' : undefined"
             class="module-tab"
             :class="{ active: drawerOpen && activeTab === tab.id }"
             @click="selectModule(tab.id)"
@@ -81,7 +82,7 @@
           </div>
           <div class="drawer-actions">
             <button
-              v-if="gatewayConnected"
+              v-if="gatewayConnected && activeTab !== 'views'"
               class="drawer-icon-btn"
               title="刷新当前面板"
               @click="refreshActivePanel"
@@ -100,7 +101,7 @@
 
         <div class="drawer-content">
           <!-- 离线引导：优雅展示 uni server start -->
-          <div v-if="!gatewayConnected" class="offline-guide">
+          <div v-if="!gatewayConnected && activeTab !== 'views'" class="offline-guide">
             <div class="offline-badge">
               <PlugZap :size="20" />
             </div>
@@ -141,27 +142,13 @@
             </div>
           </div>
 
-          <!-- 在线多模块面板 -->
-          <template v-else>
-            <PointerExplorerPanel
-              v-if="activeTab === 'pointer'"
-              ref="pointerPanelRef"
-              :focus-pointer-id="focusedPointerId"
-            />
-            <CardsOverviewPanel
-              v-else-if="activeTab === 'cards'"
-              ref="cardsPanelRef"
-            />
-            <QuoteLibraryPanel
-              v-else-if="activeTab === 'quote'"
-              ref="quotePanelRef"
-              @inspect-pointer="jumpToPointer"
-            />
-            <AgentsMonitorPanel
-              v-else-if="activeTab === 'agents'"
-              ref="agentsPanelRef"
-            />
-          </template>
+          <component
+            v-else
+            :is="activeTabMeta.component"
+            :key="activeTab"
+            ref="panelRef"
+            v-bind="panelBindings"
+          />
         </div>
       </aside>
     </div>
@@ -245,12 +232,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import {
-  BookOpen,
-  Bot,
   Check,
   Copy,
-  Layers,
-  Network,
   PanelRightClose,
   PanelRightOpen,
   Plug,
@@ -272,19 +255,7 @@ import {
   gatewayUrl,
   gatewayVol,
 } from '@/services/gatewayVol'
-import PointerExplorerPanel from './panels/PointerExplorerPanel.vue'
-import CardsOverviewPanel from './panels/CardsOverviewPanel.vue'
-import QuoteLibraryPanel from './panels/QuoteLibraryPanel.vue'
-import AgentsMonitorPanel from './panels/AgentsMonitorPanel.vue'
-
-type ModuleTabId = 'pointer' | 'cards' | 'quote' | 'agents'
-
-const MODULE_TABS: Array<{ id: ModuleTabId; label: string; fullTitle: string; icon: unknown }> = [
-  { id: 'pointer', label: 'Pointer', fullTitle: 'Pointer Explorer (Cypher / SQL)', icon: Network },
-  { id: 'cards', label: 'Cards', fullTitle: 'Unicards 复习概览', icon: Layers },
-  { id: 'quote', label: 'Quote', fullTitle: 'Quote 文献与引用', icon: BookOpen },
-  { id: 'agents', label: 'Agents', fullTitle: 'Agents 遥测与记忆', icon: Bot },
-]
+import { panels as MODULE_TABS, type PanelId as ModuleTabId } from './panels/registry'
 
 const drawerOpen = ref(false)
 const activeTab = ref<ModuleTabId>('pointer')
@@ -301,10 +272,12 @@ const syncFeedback = ref<string | null>(null)
 const syncFeedbackError = ref(false)
 const copiedCmd = ref(false)
 
-const pointerPanelRef = ref<InstanceType<typeof PointerExplorerPanel> | null>(null)
-const cardsPanelRef = ref<InstanceType<typeof CardsOverviewPanel> | null>(null)
-const quotePanelRef = ref<InstanceType<typeof QuoteLibraryPanel> | null>(null)
-const agentsPanelRef = ref<InstanceType<typeof AgentsMonitorPanel> | null>(null)
+const panelRef = ref<{ refresh?: () => void } | null>(null)
+const panelBindings = computed(() => {
+  if (activeTab.value === 'pointer') return { focusPointerId: focusedPointerId.value }
+  if (activeTab.value === 'quote') return { onInspectPointer: jumpToPointer }
+  return {}
+})
 
 const activeTabMeta = computed(
   () => MODULE_TABS.find(t => t.id === activeTab.value) ?? MODULE_TABS[0],
@@ -422,7 +395,7 @@ async function handleSyncPointers() {
     const res = await gatewayVol.syncPointers()
     showSyncToast(`指针已同步：目录 ${res.dirsSynced} · 文件 ${res.filesSynced} · 新增 ${res.created}`)
     if (drawerOpen.value && activeTab.value === 'pointer') {
-      pointerPanelRef.value?.refresh()
+      refreshActivePanel()
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
@@ -434,10 +407,7 @@ async function handleSyncPointers() {
 
 function refreshActivePanel() {
   if (!drawerOpen.value || !gatewayConnected.value) return
-  if (activeTab.value === 'pointer') pointerPanelRef.value?.refresh()
-  else if (activeTab.value === 'cards') cardsPanelRef.value?.refresh()
-  else if (activeTab.value === 'quote') quotePanelRef.value?.refresh()
-  else if (activeTab.value === 'agents') agentsPanelRef.value?.refresh()
+  panelRef.value?.refresh?.()
 }
 
 async function copyStartCommand() {

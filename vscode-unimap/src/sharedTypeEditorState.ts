@@ -4,13 +4,16 @@ type InitialInput = { kind: 'hole' | 'value' | 'construct' | 'ref' | 'template',
 export interface EditorSlot extends UnionTypeSlot { input?: InitialInput }
 interface ComponentRef { id: string, version: string }
 interface Component extends ComponentRef { label: string, targets: string[], reason: string }
-interface Instance {
+type ValueType = NonNullable<EditorSlot['valueType']>
+type SlotType = Pick<EditorSlot, 'targetType' | 'valueType'>
+export interface EditorInstance {
     id: string
     typeId: string
+    valueType?: ValueType
     label: string
     reason: string
     preview: string
-    suggestions?: Pick<EditorSlot, 'role' | 'targetType' | 'multiplicity'>[]
+    suggestions?: Pick<EditorSlot, 'role' | 'targetType' | 'valueType' | 'multiplicity'>[]
 }
 export interface EditorEntry extends UnionTypeSchema {
     slots: EditorSlot[]
@@ -23,7 +26,7 @@ interface Catalog {
     entries: EditorEntry[]
     pending?: string[]
     components?: Component[]
-    instances?: Instance[]
+    instances?: EditorInstance[]
     versions?: Record<string, number>
     revisions?: Record<string, string>
 }
@@ -59,13 +62,14 @@ export function createSharedEditor(post: (message: WebMessage) => void) {
     // The catalog may advance independently of the revision used to start each draft.
     const heads = new Map<string, string>()
     const generations = new Map<string, number>()
-    const builtins = new Map([
-        ['*', '不限类型'], ['text', '文本'], ['integer', '整数'], ['number', '数值'],
-        ['date', '日期'], ['boolean', '布尔值'], ['null', '空值'], ['code', '代码'], ['table', '表格'],
+    const values = new Map<ValueType, string>([
+        ['text', '文本'], ['integer', '整数'], ['number', '实数'],
+        ['date', '日期'], ['boolean', '布尔值'], ['null', '显式空值'],
     ])
+    const builtins = new Map<string, string>([['*', '不限类型'], ...values, ['code', '代码块'], ['table', '表格']])
     const kinds = { hole: '留待补全', value: '直接输入', ref: '已有实例', construct: '新建实例', template: '从模板构造' }
     let components: Component[] = []
-    let instances: Instance[] = []
+    let instances: EditorInstance[] = []
     let active: DocumentState | undefined
     let notice = ''
 
@@ -73,8 +77,9 @@ export function createSharedEditor(post: (message: WebMessage) => void) {
         const targets = new Set(['*', active?.typeId, ...(active?.entry.slots.map(slot => slot.targetType) ?? [])])
         return components.filter(component => component.targets.some(target => targets.has(target)))
     }
-    function matchingInstances(target: string) {
-        return instances.filter(item => target === '*' || item.typeId === target)
+    function matchingInstances(target: string, valueType?: ValueType) {
+        return instances.filter(item => (target === '*' || target === 'none' || item.typeId === target) &&
+            (valueType === undefined || item.valueType === valueType))
     }
     function targets() {
         const names = new Map(builtins)
@@ -83,46 +88,90 @@ export function createSharedEditor(post: (message: WebMessage) => void) {
         if (active) names.set(active.typeId, active.entry.name)
         return names
     }
+    // A workspace type may be called "date". Never infer a new value constraint from its name.
+    function typeKey({ targetType = '*', valueType }: SlotType) {
+        if (!valueType) return targetType
+        return targetType === '*' ? 'value:' + valueType : JSON.stringify([targetType, valueType])
+    }
+    function typeOptions(slot: SlotType) {
+        const options = new Map<string, { label: string, patch: SlotType }>()
+        const names = targets()
+        const target = slot.targetType ?? '*'
+        function add(patch: SlotType, label: string) {
+            options.set(typeKey(patch), { label, patch })
+        }
+        add({ targetType: '*', valueType: undefined }, '不限类型')
+        for (const [valueType, label] of values) {
+            add({ targetType: '*', valueType }, label + ' · ' + valueType)
+        }
+        for (const [id, name] of names) {
+            if (id === '*') continue
+            const workspace = catalog.has(id) || active?.typeId === id
+            const legacy = values.has(id as ValueType)
+            if (legacy && !workspace && id !== target && !instances.some(item => item.typeId === id)) continue
+            const label = id === name ? name : name + ' · ' + id
+            add({ targetType: id, valueType: undefined }, legacy ? label + (workspace ? ' · 工作区' : ' · 已有类型') : label)
+        }
+        if (!options.has(typeKey(slot))) {
+            const name = names.get(target) ?? target
+            const suffix = slot.valueType ? '（正文为' + (values.get(slot.valueType) ?? slot.valueType) + '）' : ''
+            add({ targetType: target, valueType: slot.valueType }, name + suffix + ' · 当前配置')
+        }
+        return options
+    }
     function candidates(slot: EditorSlot, raw: string) {
         const target = slot.targetType ?? '*'
         const query = raw.trim().toLowerCase()
         const result: { id: string, label: string, reason: string, preview?: string }[] = []
-        for (const instance of matchingInstances(target)) {
+        for (const instance of matchingInstances(target, slot.valueType)) {
             const { id, label, typeId, reason, preview } = instance
             if ([id, label, typeId].some(text => text.toLowerCase().includes(query))) {
                 result.push({ id, label: label + ' · ' + typeId, reason, preview })
             }
         }
-        for (const [id, name] of targets()) {
-            const entry = catalog.get(id)
-            if (![id, name, entry?.description].some(text => text?.toLowerCase().includes(query))) continue
-            const same = slot.label === name || slot.role === id
-            const source = builtins.has(id) ? '内置' : entry || id === active?.typeId ? '工作区' : '已授权实例的类型'
-            const why = id === target ? '当前字段的目标类型' : same ? '与字段名称或角色相同'
-                : supports(id, 'template') ? '有可复用的模板' : supports(id, 'value') ? '可直接输入' : '可新建实例'
-            const item = { id, label: name + ' · ' + id, reason: source + ' · ' + why }
-            if (id === target || same) result.unshift(item)
+        const selected = typeKey(slot)
+        for (const [id, { label, patch }] of typeOptions(slot)) {
+            const key = patch.targetType ?? '*'
+            const entry = catalog.get(key)
+            if (![key, label, entry?.description].some(text => text?.toLowerCase().includes(query))) continue
+            const same = slot.label === entry?.name || slot.role === (patch.valueType ?? id)
+            const source = entry || key === active?.typeId ? '工作区' : builtins.has(key) ? '内置' : '已有类型'
+            const why = id === selected ? '当前字段的类型' : same ? '与字段名称或角色相同'
+                : supports(key, 'template') ? '有可复用的模板' : supports(key, 'value', patch.valueType) ? '可直接输入' : '可新建实例'
+            const item = { id, label, reason: source + ' · ' + why }
+            if (id === selected || same) result.unshift(item)
             else result.push(item)
         }
         return result
     }
-    function supports(target: string, kind: InitialInput['kind']) {
-        if (kind === 'value') return target === 'real' || (builtins.has(target) && !['*', 'table', 'code'].includes(target))
+    function supports(target: string, kind: InitialInput['kind'], valueType?: ValueType) {
+        if (kind === 'value') return valueType !== undefined || target === 'real' || values.has(target as ValueType)
         if (kind === 'template') return (catalog.get(target)?.template as {version?: number} | undefined)?.version === 1
-        if (kind === 'ref') return matchingInstances(target).length > 0
+        if (kind === 'ref') return matchingInstances(target, valueType).length > 0
         return true
     }
-    function inputError({ targetType: target = '*', input }: EditorSlot) {
+    function inputError({ targetType = '*', valueType, input }: EditorSlot) {
+        if (valueType !== undefined && !values.has(valueType)) return '请选择有效的字段类型。'
         if (!input) return ''
-        if (input.kind === 'ref' && !matchingInstances(target).some(item => item.id === input.instanceId)) {
+        if (input.kind === 'ref' && !matchingInstances(targetType, valueType).some(item => item.id === input.instanceId)) {
             return '请选择符合目标类型的实例。'
         }
-        if (input.kind === 'template' && !supports(target, 'template')) return '目标类型尚无已保存的模板。'
+        if (input.kind === 'template' && !supports(targetType, 'template')) return '目标类型尚无已保存的模板。'
         if (input.kind !== 'value') return ''
+        const target = valueType ?? targetType
         if (!supports(target, 'value')) return '此类型不支持直接输入，请选择其他构造方式。'
         const value = input.value ?? ''
-        if (target === 'integer' && (!/^[+-]?\d+$/.test(value) || !Number.isSafeInteger(Number(value)))) return '请输入安全范围内的整数。'
-        if ((target === 'number' || target === 'real') && (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value) || !Number.isFinite(Number(value)))) return '请输入有限数值。'
+        // Match parseBasic at the explicit text boundary. Keep the original target-only spellings readable.
+        if (/[\ud800-\udfff]/u.test(value)) return '请输入有效的文本。'
+        if (target === 'integer') {
+            const format = valueType ? /^-?(?:0|[1-9]\d*)$/ : /^[+-]?\d+$/
+            if (!format.test(value) || !Number.isSafeInteger(Number(value))) return '请输入安全范围内的整数。'
+        }
+        if (target === 'number' || target === 'real') {
+            const format = valueType ? /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:e[+-]?\d+)?$/i : /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i
+            if (!format.test(value) || !Number.isFinite(Number(value)) ||
+                (valueType && Number(value) === 0 && /[1-9]/.test(value.split(/e/i)[0]))) return '请输入有限数值。'
+        }
         if (target === 'date') {
             const date = new Date(value + 'T00:00:00Z')
             if (!/^\d{4}-\d\d-\d\d$/.test(value) || value.startsWith('0000') || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
@@ -150,7 +199,7 @@ export function createSharedEditor(post: (message: WebMessage) => void) {
             if (roles.get(role)! > 1) return '角色标识重复，请为每个字段指定不同的标识。'
             const target = slot.targetType ?? '*'
             const existing = catalog.get(entry!.id)?.slots.some(s => s.role === role && s.targetType === target)
-            if (!available.has(target) && target !== 'real' && !existing) return '目录中没有这个目标类型，请选择已有类型。'
+            if (!available.has(target) && target !== 'real' && target !== 'none' && !existing) return '目录中没有这个目标类型，请选择已有类型。'
             return inputError(slot)
         }) ?? []
         const known = components.find(c => c.id === entry?.component?.id && c.version === entry.component.version)
@@ -179,6 +228,7 @@ export function createSharedEditor(post: (message: WebMessage) => void) {
         if (!active?.entry.slots[index]) return
         const slots = [...active.entry.slots]
         slots[index] = { ...slots[index], ...patch }
+        if (slots[index].valueType === undefined) delete slots[index].valueType
         edit({ slots })
     }
     function addSlot() {
@@ -205,6 +255,7 @@ export function createSharedEditor(post: (message: WebMessage) => void) {
     function previewTemplate(exampleId?: string) {
         const fields = proposedSlots(exampleId).map(slot => ({
             role: slot.role, targetType: slot.targetType ?? '*', multiplicity: multiplicity(slot),
+            ...(slot.valueType && { valueType: slot.valueType }),
             ...(slot.input && { input: slot.input }),
         }))
         return { version: 1, fields }
@@ -372,6 +423,6 @@ export function createSharedEditor(post: (message: WebMessage) => void) {
     return {
         documents, catalog, builtins, kinds, get active() { return active }, get notice() { return notice },
         receive, select, create, edit, changeSlot, addSlot, multiplicity, errors, canSave, save, retry, recover, discard,
-        matchingComponents, matchingInstances, targets, candidates, supports, examples, previewTemplate, applyTemplate,
+        matchingComponents, matchingInstances, targets, typeOptions, typeKey, candidates, supports, examples, previewTemplate, applyTemplate,
     }
 }

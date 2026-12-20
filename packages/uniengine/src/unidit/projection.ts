@@ -6,6 +6,7 @@
  * - `.ud`（UniDit Canonical Standard Type）保持完全中立，不含任何插件视觉/渲染字段；
  * - 提供 `.ud` <-> `.uat`（UniAnki Template）与 `.ud` <-> `.umt`（UniMap Types Config）双向纯投影与提取函数。
  */
+import { isBasicType } from '@uni/unidataset/medium';
 import type {
   UniditClusterGroup,
   UnionTypeMultiplicity,
@@ -81,12 +82,8 @@ export const DEFAULT_UNIANKI_TEMPLATE_CSS = [
 
 // ---------- Canonical Workspace Artifact Contracts ----------
 
-export interface UniditCanonicalTypeSlot {
-  role: string;
-  label: string;
-  targetType?: string;
-  multiplicity?: UnionTypeMultiplicity;
-}
+export type UniditCanonicalTypeSlot = Pick<UnionTypeSlot,
+  'role' | 'label' | 'targetType' | 'valueType' | 'multiplicity'>;
 
 export interface UniditCanonicalTypeFile {
   kind: 'unidit.type';
@@ -125,6 +122,8 @@ export interface UniAnkiTemplateArtifact {
   templates: UniAnkiTemplateCardSpec[];
   css: string;
   sourceTypeId?: string;
+  /** 用投影后唯一的字段名匹配槽位。仅有基本值约束的模板需要此映射。 */
+  sourceSlots?: Array<UniditCanonicalTypeSlot & { field: string }>;
   updatedAt: number;
 }
 
@@ -142,11 +141,7 @@ export interface UniAnkiPresetArtifact {
   updatedAt: number;
 }
 
-export interface UniMapNodeTypeSlotConfig {
-  role: string;
-  label: string;
-  targetType?: string;
-  multiplicity?: UnionTypeMultiplicity;
+export interface UniMapNodeTypeSlotConfig extends UniditCanonicalTypeSlot {
   color?: string;
 }
 
@@ -263,6 +258,25 @@ function deriveRoleFromFieldName(fieldName: string, index: number, seen: Set<str
 
 // ---------- Pure Canonical Serialization ----------
 
+function normalizeMultiplicity(raw: unknown): UnionTypeMultiplicity {
+  const value = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (value === 'one') return '1';
+  if (value === 'many') return '*';
+  if (value === '1' || value === '?' || value === '*' || value === '+') return value;
+  throw new TypeError(`无效的 multiplicity "${String(raw)}"（仅支持 1 / ? / * / +）`);
+}
+
+export function canonicalTypeSlot(slot: UnionTypeSlot): UniditCanonicalTypeSlot {
+  const clean: UniditCanonicalTypeSlot = { role: slot.role, label: slot.label };
+  if (slot.targetType) clean.targetType = slot.targetType;
+  if (slot.valueType !== undefined) {
+    if (!isBasicType(slot.valueType)) throw new TypeError(`${slot.role}: 无效的 valueType`);
+    clean.valueType = slot.valueType;
+  }
+  if (slot.multiplicity !== undefined) clean.multiplicity = normalizeMultiplicity(slot.multiplicity);
+  return clean;
+}
+
 /**
  * 将 UnionTypeSchema / UnionTypeUpsertInput 序列化为严格中立的 `.ud` IR 对象：
  * 剔除所有插件特定字段（如 `ankiProjection`、`slot.ankiField`、画布颜色等）。
@@ -275,15 +289,7 @@ export function serializeCanonicalUd(
     version: 1,
     id: schema.id,
     name: schema.name,
-    slots: schema.slots.map((slot) => {
-      const clean: UniditCanonicalTypeSlot = {
-        role: slot.role,
-        label: slot.label,
-      };
-      if (slot.targetType) clean.targetType = slot.targetType;
-      if (slot.multiplicity) clean.multiplicity = slot.multiplicity;
-      return clean;
-    }),
+    slots: schema.slots.map(canonicalTypeSlot),
   };
   if (schema.description && schema.description.trim()) {
     out.description = schema.description.trim();
@@ -308,7 +314,7 @@ export function projectTypeToUat(
 ): UniAnkiTemplateArtifact {
   const fields: string[] = ['Title'];
   const seenFields = new Set<string>(['Title']);
-  const slotFields: Array<{ label: string; fieldName: string }> = [];
+  const slotFields: Array<{ label: string; fieldName: string; slot: UnionTypeSlot }> = [];
 
   for (const slot of schema.slots) {
     const rawLabel = (slot.label || slot.role).trim();
@@ -321,7 +327,7 @@ export function projectTypeToUat(
     }
     seenFields.add(fieldName);
     fields.push(fieldName);
-    slotFields.push({ label: rawLabel, fieldName });
+    slotFields.push({ label: rawLabel, fieldName, slot });
   }
 
   const qfmt = [
@@ -358,6 +364,9 @@ export function projectTypeToUat(
     ],
     css: DEFAULT_UNIANKI_TEMPLATE_CSS,
     sourceTypeId: schema.id,
+    ...(schema.slots.some(slot => slot.valueType !== undefined) && {
+      sourceSlots: slotFields.map(({ fieldName, slot }) => ({ field: fieldName, ...canonicalTypeSlot(slot) })),
+    }),
     updatedAt: now,
   };
 }
@@ -374,21 +383,37 @@ export function projectTypeToUmtEntry(
     name: schema.name.trim() || schema.id,
     badgeColor: pickPaletteColor(schema.id),
     edgeStyle: 'solid',
-    slots: schema.slots.map((slot) => {
-      const projectedSlot: UniMapNodeTypeSlotConfig = {
-        role: slot.role,
-        label: slot.label,
-        color: pickPaletteColor(`${schema.id}:${slot.role}`),
-      };
-      if (slot.targetType) projectedSlot.targetType = slot.targetType;
-      if (slot.multiplicity) projectedSlot.multiplicity = slot.multiplicity;
-      return projectedSlot;
-    }),
+    slots: schema.slots.map((slot) => ({
+      ...canonicalTypeSlot(slot),
+      color: pickPaletteColor(`${schema.id}:${slot.role}`),
+    })),
   };
   if (schema.description && schema.description.trim()) {
     entry.description = schema.description.trim();
   }
   return entry;
+}
+
+/** 拒绝悬空或重复的映射，避免字段改名或重排后将约束移到另一栏。 */
+export function readUatSourceSlots(
+  artifact: Pick<UniAnkiTemplateArtifact, 'fields' | 'sourceSlots'>
+): NonNullable<UniAnkiTemplateArtifact['sourceSlots']> {
+  const { fields, sourceSlots } = artifact;
+  if (sourceSlots === undefined) return [];
+  if (!Array.isArray(sourceSlots)) throw new TypeError('uat: sourceSlots 必须为数组');
+  if (new Set(fields).size !== fields.length) throw new TypeError('uat: sourceSlots 对应的字段名重复');
+  const available = new Set(fields.slice(1));
+  const seen = new Set<string>();
+  return sourceSlots.map(slot => {
+    const role = typeof slot?.role === 'string' ? slot.role.trim() : '';
+    if (!role || role.toLowerCase() === RESERVED_SORRY_ROLE || seen.has(role) ||
+        typeof slot.label !== 'string' || !slot.label.trim()) {
+      throw new TypeError('uat: sourceSlots 包含无效的槽位');
+    }
+    if (!available.delete(slot.field)) throw new TypeError('uat: sourceSlots 包含缺失或重复的字段');
+    seen.add(role);
+    return { field: slot.field, ...canonicalTypeSlot(slot), role };
+  });
 }
 
 /**
@@ -426,11 +451,13 @@ export function extractStandardTypeFromUat(
     }
   }
 
-  const seenRoles = new Set<string>();
-  const slots: UnionTypeSlot[] = slotFields.map((label, idx) => ({
-    role: deriveRoleFromFieldName(label, idx, seenRoles),
-    label,
-  }));
+  const sourceSlots = readUatSourceSlots({ fields: rawFields, sourceSlots: uat.sourceSlots });
+  const byField = new Map(sourceSlots.map(slot => [slot.field, slot]));
+  const seenRoles = new Set(sourceSlots.map(slot => slot.role));
+  const slots: UnionTypeSlot[] = slotFields.map((label, idx) => {
+    const source = byField.get(label);
+    return source ? canonicalTypeSlot(source) : { role: deriveRoleFromFieldName(label, idx, seenRoles), label };
+  });
 
   return {
     id,
@@ -439,10 +466,25 @@ export function extractStandardTypeFromUat(
   };
 }
 
+// Legacy free-form templates may derive roles from labels. Once a schema
+// declares primitive types, keep the role mapping stable in both directions.
+export function checkTypedUmtSlots(slots: UnionTypeSlot[]): void {
+  if (!slots.some(slot => slot?.valueType !== undefined)) return;
+  const roles = new Set<string>();
+  for (const slot of slots) {
+    const role = typeof slot?.role === 'string' ? slot.role.trim() : '';
+    if (!role || role.toLowerCase() === RESERVED_SORRY_ROLE || roles.has(role) ||
+        typeof slot.label !== 'string' || !slot.label.trim()) {
+      throw new TypeError('umt: 类型化槽位必须有标签和唯一的有效角色');
+    }
+    roles.add(role);
+  }
+}
+
 /**
  * 反向提取：UniMap `.umt` 节点类型配置 -> 中立标准 `.ud` 类型输入
  * - 剔除 `badgeColor`、`edgeStyle`、槽位 `color` 等画布视觉字段
- * - 完整保留纯语义 `slots`（`role`、`label`、`targetType`、`multiplicity`）
+ * - 完整保留纯语义 `slots`（`role`、`label`、`targetType`、`valueType`、`multiplicity`）
  */
 export function extractStandardTypeFromUmt(
   umtEntry: UniMapNodeTypeConfig,
@@ -461,6 +503,7 @@ export function extractStandardTypeFromUmt(
 
   const seenRoles = new Set<string>();
   const rawSlots = Array.isArray(umtEntry.slots) ? umtEntry.slots : [];
+  checkTypedUmtSlots(rawSlots);
   const slots: UnionTypeSlot[] = [];
 
   for (let i = 0; i < rawSlots.length; i += 1) {
@@ -475,10 +518,12 @@ export function extractStandardTypeFromUmt(
         : deriveRoleFromFieldName(label, i, seenRoles);
 
     const cleanSlot: UnionTypeSlot = { role, label };
+    if (s.valueType !== undefined) cleanSlot.valueType = s.valueType;
     if (typeof s.targetType === 'string' && s.targetType.trim()) {
       cleanSlot.targetType = s.targetType.trim();
     }
     if (
+      s.valueType !== undefined ||
       s.multiplicity === '1' ||
       s.multiplicity === '?' ||
       s.multiplicity === '*' ||
@@ -486,7 +531,7 @@ export function extractStandardTypeFromUmt(
     ) {
       cleanSlot.multiplicity = s.multiplicity;
     }
-    slots.push(cleanSlot);
+    slots.push(canonicalTypeSlot(cleanSlot));
   }
 
   const out: UnionTypeUpsertInput = {

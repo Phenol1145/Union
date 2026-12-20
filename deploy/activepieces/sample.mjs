@@ -27,15 +27,23 @@ const project = await seed('projectCreate', { key: 'FLOW', name: 'Synthetic work
 const issue = await seed('issueCreate', { projectIdOrKey: project.id, title: 'Union sample' })
 if (issue.identifier !== 'FLOW-1') throw new Error('Expected an empty test project')
 const rpc = await startGatewayServer({ gateway, host: '127.0.0.1', port: 0, token })
+const permissions = [{ token: reader, actions: ['read'] }]
+const routes = new Map([['/v1/issues/read', reader]])
+if (process.argv.includes('--test-replay')) {
+  const writer = randomUUID()
+  permissions.push({ token: writer, actions: ['create'], flowId: 'smoke-replay' })
+  for (const action of ['target', 'create', 'status']) routes.set('/v1/issues/' + action, writer)
+}
 const handle = createAdapter({
   gatewayUrl: 'http://127.0.0.1:' + rpc.port, gatewayToken: token,
-  projectId: project.id, projectKey: project.key, permissions: [{ token: reader, actions: ['read'] }],
+  projectId: project.id, projectKey: project.key, permissions,
 })
-// This demo port is private to Compose and only holds a grant to read synthetic
-// issues. Never point this unauthenticated fixture at another gateway.
+// Private to Compose and read-only by default. Never point this anonymous
+// synthetic fixture at a different gateway, even when testing replay.
 const sample = createServer((req, res) => {
-  if (req.method !== 'POST' || req.url !== '/v1/issues/read') return res.writeHead(404).end()
-  req.headers.authorization = 'Bearer ' + reader
+  const grant = routes.get(req.url)
+  if (req.method !== 'POST' || !grant) return res.writeHead(404).end()
+  req.headers.authorization = 'Bearer ' + grant
   return handle(req, res)
 })
 sample.listen(8787, '0.0.0.0', () => console.log('Synthetic FLOW-1 ready'))

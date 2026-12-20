@@ -33,6 +33,7 @@ export const TOOLCHAIN = Object.freeze([
 const build = 'pnpm --filter \'./packages/*\' -r run build && '
 const legacyRerun = 'node --test scripts/workflow/inspect-legacy.test.mjs scripts/workflow/typed-rollback.test.mjs'
 const unavailable = {
+  manager: 'MANAGER_RECEIPTS_MISSING: 需绑定提供 #11 写入与对账接口的 UniManager 网关',
   lean: 'LEAN_UNAVAILABLE: 未找到 Lean 4.36.0',
   paged: 'PAGED_ENGINE_UNAVAILABLE: 未找到 Python 分页依赖',
 }
@@ -78,7 +79,7 @@ const CAPABILITIES = Object.freeze([
   },
   {
     id: 'workflow.roundtrip', issue: '#37', plugins: ['UniMap', 'UniManager'],
-    closed: 'MANAGER_RECEIPTS_MISSING: 常规网关未注册 #11 的 workflowTarget、workflowIssueCreate 和 workflowStatus，仅在合成适配器上通过',
+    requires: ['manager'],
     rerun: 'node --test scripts/workflow/typed-roundtrip.test.mjs',
   },
 ].map(row => Object.freeze({ entry: 'new', ...row, rerun: (row.rerun.startsWith('node') ? build : '') + row.rerun })))
@@ -92,8 +93,11 @@ function check(ok, code) {
 }
 const openKernels = root => createEngineKernels({ workspaceRoot: root, dbPath: join(root, dbFile) })
 
-/** Probe only versions and imports. A capability still verifies its own output when it runs. */
-export function probeToolchain({ env = process.env } = {}) {
+// No discovery, ambient credentials or test writes. The host supplies its own mounted gateway.
+export function probeToolchain({ env = process.env, gateway } = {}) {
+  const manager = Boolean(gateway?.services?.manager?.workflow) &&
+    ['workflowTarget', 'workflowIssueCreate', 'workflowStatus', 'issueGet']
+      .every(method => gateway.hasMethod?.('manager', method) === true)
   const { PATH, HOME, ELAN_HOME, SystemRoot } = env
   const options = { encoding: 'utf8', timeout: 15_000, windowsHide: true }
   const lean = spawnSync('lean', ['--version'], {
@@ -104,6 +108,7 @@ export function probeToolchain({ env = process.env } = {}) {
     ['-I', '-B', '-c', 'import playwright, pypdfium2, docx'], { ...options, env: { PATH, HOME, SystemRoot } })
   return Object.freeze({
     node: process.versions.node,
+    manager: Object.freeze({ available: manager }),
     lean: Object.freeze({ available: 'leanprover/lean4:v' + version === kernel.toolchain, version }),
     paged: Object.freeze({ available: paged.status === 0 }),
     toolchain: TOOLCHAIN,
@@ -113,8 +118,8 @@ export function probeToolchain({ env = process.env } = {}) {
 /** A row passes only if its branch acceptance passed and every local requirement is present. */
 export function typedCapabilities(probe) {
   check(typeof probe?.lean?.available === 'boolean' && typeof probe?.paged?.available === 'boolean', 'INVALID_PROBE')
-  return CAPABILITIES.map(({ closed, requires = [], ...row }) => {
-    const reason = closed ?? (requires.filter(name => !probe[name].available).map(name => unavailable[name]).join('；') || undefined)
+  return CAPABILITIES.map(({ requires = [], ...row }) => {
+    const reason = requires.filter(name => probe[name]?.available !== true).map(name => unavailable[name]).join('；')
     return Object.freeze({ ...row, requires, status: reason ? 'closed' : 'pass', ...(reason ? { reason } : {}) })
   })
 }

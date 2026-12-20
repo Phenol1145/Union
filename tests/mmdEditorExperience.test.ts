@@ -24,7 +24,7 @@ import { matchMermaidDiagramHeader } from '@uni/unimap-engine/codec'
 /**
  * .mmd / 导图编辑体验专项回归：
  * 1. 重编译吞字 / 光标错位 / 画面闪烁（knownWebviewTexts 回声防护 + 400ms 防抖 + 字体同构）
- * 2. .um → .mmd 统一文本编辑前端 + 迅捷编辑模式权限（仅 mindmap / unimap）
+ * 2. .um / .olook 导图画布与 .mmd / .mermaid 源码双栏独立注册，均可回到原生文本
  * 3. 文本模式预览固定关于图中心缩放（不随鼠标漂移）
  * 4. 导图树视图标题栏唯一搜索入口
  */
@@ -80,7 +80,7 @@ describe('2. Unimap 标准思维导图格式注册（mindmap / unimap）', () =>
         expect(matchMermaidDiagramHeader('flowchart TD')).toBe('flowchart')
     })
 
-    it('mermaidMindmapCapability：mindmap / unimap → mindmap；其余图型 → diagram；JSON/frontmatter → unknown', () => {
+    it('mermaidMindmapCapability：mindmap / unimap → mindmap；其余图型 → diagram；跳过已闭合 frontmatter', () => {
         expect(mermaidMindmapCapability('mindmap\n  root((x))\n')).toBe('mindmap')
         expect(mermaidMindmapCapability('unimap\n  root((x))\n')).toBe('mindmap')
         expect(mermaidMindmapCapability('%% 注释\n  \nunimap\n  root((x))')).toBe('mindmap')
@@ -106,16 +106,18 @@ describe('2. Unimap 标准思维导图格式注册（mindmap / unimap）', () =>
     })
 })
 
-describe('3. Webview 编辑器（mermaidHtml）：闪烁 / 光标 / 缩放 / 迅捷模式', () => {
-    const html = renderMermaidEditorHtml({
+describe('3. Webview 编辑器（mermaidHtml）：闪烁 / 光标 / 缩放 / 双栏模式', () => {
+    const renderEditor = (initialText: string) => renderMermaidEditorHtml({
         title: 'demo.mmd',
         fileName: 'demo.mmd',
-        initialText: 'mindmap\n  root((中心))\n',
+        initialText,
         cspSource: 'https://test.vscode-cdn.net',
         mermaidScriptSrc: 'https://test.vscode-cdn.net/mermaid.min.js',
         nonce: 'nonce-for-test',
         templates: MERMAID_EDITOR_DEFAULT_TEMPLATES,
     })
+
+    const html = renderEditor('mindmap\n  root((中心))\n')
 
     it('双层 Overlay 字体栈 / 连字 / 字距 / 抗锯齿严格同构（光标与 CJK 字符错位根因）', () => {
         const sharedRule = /#highlighting, #editor \{[^}]+\}/.exec(html)?.[0] ?? ''
@@ -159,15 +161,13 @@ describe('3. Webview 编辑器（mermaidHtml）：闪烁 / 光标 / 缩放 / 迅
         expect(html).toMatch(/setZoom\(state\.zoom \+ 0\.1\)/)
     })
 
-    it('迅捷编辑模式按钮：仅 mindmap / unimap 激活，其余图型禁用并提示', () => {
-        expect(html).toContain('id="open-canvas"')
-        expect(html).toContain('迅捷编辑模式')
-        expect(html).toContain("var MINDMAP_HEADERS = ('mindmap unimap').split(' ');")
-        expect(html).toContain("canvasBtn.disabled = !allowed;")
-        expect(html).toContain('仅思维导图支持迅捷图形编辑模式')
-        expect(html).toContain("type: 'openInCanvas'")
-        // 默认 disabled（等待首帧 detectDiagramKind 判定）
-        expect(html).toMatch(/id="open-canvas"[^>]*disabled/)
+    it.each(['mindmap', 'unimap', 'flowchart TD'])('%s 在 Mermaid 双栏只提供原生文本切换，不跨入画布', header => {
+        const page = renderEditor(header + (header === 'flowchart TD' ? '\n  A --> B' : '\n  root((中心))'))
+        expect(page).toContain('<textarea id="editor"')
+        expect(page).toContain('id="preview-pane"')
+        expect(page).toMatch(/<button[^>]*id="open-as-text"[^>]*aria-label="原生纯文本"/)
+        expect(page).not.toContain('id="open-canvas"')
+        expect(page).not.toContain('openInCanvas')
     })
 
     it('吞字防线：textarea 聚焦且存在未同步本地输入时不覆盖，回传本地文本', () => {
@@ -202,31 +202,10 @@ describe('4. Host 侧（mermaidEditor / extension）接线', () => {
         expect(editorSrc).not.toContain('lastTextFromWebview')
     })
 
-    it('mermaidEditor：openInCanvas → vscode.openWith unimap.editor', () => {
-        expect(editorSrc).toContain("case 'openInCanvas'")
-        expect(editorSrc).toMatch(/'vscode\.openWith', document\.uri, 'unimap\.editor'/)
-    })
-
-    it('mermaidEditor：openAsPlainText → default 文本编辑器（语言 mermaid/unimap）', () => {
-        expect(editorSrc).toContain("case 'openAsPlainText'")
-        expect(editorSrc).toMatch(/'vscode\.openWith', document\.uri, 'default'/)
-    })
-
-    it('extension：unimap.editor 守卫非 mindmap 图型并退回统一文本前端', () => {
-        expect(extensionSrc).toContain('const rawDocText = document.getText()')
-        expect(extensionSrc).toContain("mermaidMindmapCapability(rawDocText) === 'diagram'")
-        expect(extensionSrc).toContain('迅捷图形编辑模式仅支持思维导图')
-        expect(extensionSrc).toMatch(/resolveEditor[\s\S]*?'unimap\.mermaidEditor'/)
-    })
-
+    // 切换消息、原生文本命令与画布回退在 unimapSingleEditor.test.ts 中通过注册的宿主处理器验证。
     it('extension：quickOpenMap 命令别名为 findMapDialog（旧快捷键兼容）', () => {
         expect(extensionSrc).toMatch(/'unimap\.quickOpenMap', \(\) => findMapDialog\(\)/)
         expect(extensionSrc).not.toContain('quickOpenMapDialog')
-    })
-
-    it('extension：openAsText 统一路由 .mmd/.mermaid/.um/.olook → unimap.mermaidEditor', () => {
-        expect(extensionSrc).toContain('/\\.(mmd|mermaid|um|olook)$/i.test(targetUri.path)')
-        expect(extensionSrc).toMatch(/'unimap\.openAsText'[\s\S]*?'unimap\.mermaidEditor'/)
     })
 
     it('extension：新建导图（已是 .mmd）经 unimap.openMap 路由', () => {
@@ -239,7 +218,7 @@ describe('4. Host 侧（mermaidEditor / extension）接线', () => {
     })
 })
 
-describe('5. package.json：唯一搜索入口 + 统一文本前端注册', () => {
+describe('5. package.json：唯一搜索入口 + 独立编辑器注册', () => {
     const pkg = JSON.parse(readSrc('../vscode-unimap/package.json'))
 
     it('视图标题栏仅保留唯一 findMap 搜索按钮（移除 quickOpenMap 重复放大镜）', () => {
@@ -255,12 +234,14 @@ describe('5. package.json：唯一搜索入口 + 统一文本前端注册', () =
         expect(kb?.key).toBe('ctrl+alt+o')
     })
 
-    it('unimap.mermaidEditor 能打开 *.mmd / *.mermaid / *.um / *.olook（统一文本编辑前端）', () => {
+    it('Mermaid 双栏仅接管 .mmd / .mermaid，并覆盖全部 Mermaid 语言扩展名', () => {
         const mermaidEditor = (pkg.contributes.customEditors as Array<{ viewType: string; selector: Array<{ filenamePattern: string }> }>)
             .find(e => e.viewType === 'unimap.mermaidEditor')
         expect(mermaidEditor).toBeDefined()
         const patterns = mermaidEditor!.selector.map(s => s.filenamePattern)
-        expect(patterns).toEqual(expect.arrayContaining(['*.mmd', '*.mermaid', '*.um', '*.olook']))
+        expect(patterns.sort()).toEqual(['*.mermaid', '*.mmd'])
+        const language = pkg.contributes.languages.find((l: { id: string }) => l.id === 'mermaid')
+        expect(language.extensions.map((ext: string) => '*' + ext).sort()).toEqual(patterns)
     })
 
     it('mermaid 语言覆盖 .mmd 与 .mermaid 扩展名；版本自增', () => {

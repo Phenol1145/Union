@@ -1,7 +1,7 @@
 <template>
   <div class="diagram-shell">
     <header class="diagram-header">
-      <button class="diagram-back" @click="handleClose">← 返回导图</button>
+      <button v-if="vscodeHostMode !== 'editor'" class="diagram-back" @click="handleClose">← 返回导图</button>
       <span class="diagram-title">{{ doc.name }}</span>
       <span class="diagram-type">{{ kindLabel }}</span>
       <select
@@ -87,7 +87,9 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import mermaid from 'mermaid'
 import type { MermaidDiagramDocument } from '@/types'
-import { documentService, dirtyTracker } from '@/services/db'
+import { documentService } from '@/services/db'
+import { documentKey } from '@/services/dirtyTracker'
+import { vscodeHostMode } from '@/services/vscodeVol'
 import { getMermaidStudioSpec, groupMermaidSpecsByFamily } from '@/types'
 import { beginSession, endSession, isImeComposing } from '@/services/editSession'
 import { highlightMermaid } from './mermaidHighlight'
@@ -413,12 +415,15 @@ let saveTimer: number | null = null
 
 function scheduleSave() {
   if (saveTimer) clearTimeout(saveTimer)
+  saveLabel.value = '未保存'
   saveTimer = window.setTimeout(async () => {
+    saveTimer = null
     saveLabel.value = '保存中…'
-    doc.value.updatedAt = Date.now()
-    await documentService.save(JSON.parse(JSON.stringify(doc.value)))
-    dirtyTracker.markSaved(doc.value)
-    saveLabel.value = '已保存'
+    const snapshot = getLatestDocument()
+    try {
+      await documentService.save(snapshot)
+      if (documentKey(snapshot) === documentKey(doc.value)) saveLabel.value = '已保存'
+    } catch { saveLabel.value = '保存失败' }
   }, 800)
 }
 
@@ -427,15 +432,21 @@ async function handleClose() {
   doc.value.dsl = dsl.value
   doc.value.updatedAt = Date.now()
   emitDocumentSnapshot()
-  await documentService.save(JSON.parse(JSON.stringify(doc.value)))
-  dirtyTracker.markSaved(doc.value)
+  const snapshot = getLatestDocument()
+  try {
+    await documentService.save(snapshot)
+    if (documentKey(snapshot) !== documentKey(doc.value)) return
+  } catch {
+    saveLabel.value = '保存失败'
+    return
+  }
   releaseSourceSession()
   emit('close')
 }
 
 function handleDocSaved(event: Event): void {
-  const detail = (event as CustomEvent<{ id?: string }>).detail
-  if (detail?.id === doc.value.id) {
+  const detail = (event as CustomEvent<{ doc?: MermaidDiagramDocument }>).detail
+  if (detail?.doc && documentKey(detail.doc) === documentKey(doc.value)) {
     if (saveTimer) {
       clearTimeout(saveTimer)
       saveTimer = null

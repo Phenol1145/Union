@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { TypeDrafts, type TypeDraft } from './typeDrafts'
+import type { EditorInstance } from './sharedTypeEditorState'
 import type { UmtConfigFile } from './volFs'
 
 interface Catalog {
@@ -10,7 +11,7 @@ interface Catalog {
     revisions: Record<string, string>
     pending: string[]
     diagnostics: Record<string, string>
-    instances?: { id: string; label: string; typeId: string; reason: string; preview: string }[]
+    instances?: EditorInstance[]
 }
 interface Reply extends Catalog {
     status: 'saved' | 'pending' | 'conflict'
@@ -76,6 +77,7 @@ export class SharedTypeSession {
     }
 
     get workspace() { return this.catalog.workspace }
+    get hasPendingEdits() { return this.drafts.size > 0 || this.busy.size > 0 }
     dispose() { this.disposed = true }
     private publish(data: object) { if (!this.disposed) this.post(data) }
 
@@ -115,9 +117,10 @@ export class SharedTypeSession {
     }
 
     private remember(draft: TypeDraft) {
-        this.store.put(draft)
+        // A failed disk write must still block reload and supersede any older in-flight save.
         this.drafts.set(draft.typeId, draft)
         this.versions.set(draft.typeId, draft.version)
+        this.store.put(draft)
     }
 
     async handle(raw: unknown) {
@@ -216,6 +219,14 @@ export class SharedTypeSession {
                     reply.pending.includes(typeId) !== (reply.status === 'pending') ||
                     (retry && reply.revision !== revision))) {
                 throw new Error('保存状态不一致，草稿已保留。')
+            }
+            // A pre-merge gateway may acknowledge a save while dropping or retaining a value constraint.
+            if (remote && reply.status !== 'conflict' && draft && draft.version === generation) {
+                const constraints = (slots: TypeDraft['entry']['slots']) =>
+                    new Map(slots.filter(s => s.valueType !== undefined).map(s => [s.role, s.valueType]))
+                if (!isDeepStrictEqual(constraints(remote.slots), constraints(draft.entry.slots))) {
+                    throw new Error('回执中的字段类型与提交不一致，请核对网关版本和已保存内容。草稿已保留。')
+                }
             }
             // Merge only the responding type. An earlier response for another ID may still be in flight.
             const list = this.catalog.config.types

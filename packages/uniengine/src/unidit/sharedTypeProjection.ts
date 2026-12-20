@@ -49,6 +49,9 @@ export function overlay(base: EditorType | null, next: EditorType): EditorType {
       const old = previous.get(slot.role);
       if (!old) return slot;
       const merged = { ...old, ...slot };
+      // The shared editor submits a complete slot. Dropping a scalar constraint
+      // must clear it in both the map and the neutral type definition.
+      if (slot.valueType === undefined) delete merged.valueType;
       if (old.multiplicity && count(old.multiplicity) === count(slot.multiplicity)) merged.multiplicity = old.multiplicity;
       return merged;
     }),

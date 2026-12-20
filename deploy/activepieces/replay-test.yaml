@@ -1,0 +1,4 @@
+# Only smoke.mjs opts into write access to its short-lived synthetic project.
+services:
+  adapter:
+    command: ["node", "/opt/union/sample.mjs", "--test-replay"]

@@ -47,7 +47,10 @@ function definition(workspace: string, type: EditorType) {
     v: 1, kind: 'record', schema: { workspace, id: 'unidit.type', revision: '1' },
     fields: [
       field('metadata', 'definition', 0, metadata),
-      ...slots.map((slot, i) => field('slot:' + slot.role, slot.role, i + 1, { ...slot, input: type.slots[i].input })),
+      // Graph revisions retain the projection's original one/many spelling.
+      ...slots.map((slot, i) => field('slot:' + slot.role, slot.role, i + 1, {
+        ...slot, multiplicity: type.slots[i].multiplicity, input: type.slots[i].input,
+      })),
     ],
   } as const;
 }

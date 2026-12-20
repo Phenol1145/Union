@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createMindMapDocument, createMindMapNode, parseUmFile, serializeUmFile } from '../../packages/unimap-engine/dist/index.js'
 import { createRoundtrip, deliverTwice, nodeGrant, selectNode } from './typed-roundtrip.mjs'
+import { openForms } from './forms-core.mjs'
 import { startFixture, sourceFixture } from './typed-roundtrip.fixture.mjs'
 
 function external(text = '007', data = {}) {
@@ -28,7 +29,12 @@ async function setup(t, options = {}) {
   const server = await startFixture(directory)
   t.after(() => server.close())
   const scope = { generation: 1, currentGeneration: () => 1, grants: [] }
-  const host = { ...server.config, scope, authorize: () => true, ...options }
+  const host = {
+    ...server.config, scope,
+    authorize: (_action, target) =>
+      ['projectId', 'projectKey', 'flowId'].every(key => target[key] === server.config[key]),
+    ...options,
+  }
   const workflow = createRoundtrip(host)
   const preview = (raw, operationId, nodeId = 'chosen') => {
     scope.grants.push(nodeGrant(raw, nodeId))
@@ -133,6 +139,30 @@ test('复用操作号配其他载荷、并发目标变化、撤权均拒绝', as
   assert.deepEqual(server.counts(), { issues: 1, receipts: 2 })
 })
 
+test('同一确认经 HTTP 并发投递只写一次，删除后只返回未知状态，不补建任务', async t => {
+  const { server, workflow, preview } = await setup(t)
+  const { manager, kernels: { db } } = server.gateway.services
+  const op = workflow.confirm(await preview(external('PRIVATE_TITLE_SENTINEL'), randomUUID()))
+  const results = await Promise.all(Array.from({ length: 3 }, () => op.deliver()))
+  assert.equal(results.filter(row => !row.replayed).length, 1)
+  for (const row of results) assert.deepEqual(row.receipt, results[0].receipt)
+  assert.deepEqual(server.counts(), { issues: 1, receipts: 1 })
+  assert.equal(manager.getProject(op.projectId).issueSeqCounter, 1)
+  const { identifier } = results[0].receipt
+  manager.deleteIssue(identifier)
+  assert.deepEqual(await workflow.reconcile(op.operationId), { operationId: op.operationId, status: 'unknown' })
+  await assert.rejects(op.deliver(), { code: 'OUTCOME_UNKNOWN' })
+  assert.deepEqual(server.counts(), { issues: 0, receipts: 1 })
+  assert.equal(manager.getProject(op.projectId).issueSeqCounter, 1)
+  const entries = db.sqlQuery('SELECT * FROM manager_workflow_audit ORDER BY rowid')
+  assert.deepEqual(entries.map(row => row.outcome), ['committed', 'replayed', 'replayed', 'unknown'])
+  assert.ok(entries.every(row => row.operation_id === op.operationId && row.flow_id === op.flowId &&
+    row.project_id === op.projectId && row.project_key === op.projectKey))
+  const logs = JSON.stringify([entries, server.gateway.getAuditLog(), db.sqlQuery('SELECT * FROM manager_workflow_operations')])
+  assert.doesNotMatch(logs, /SENTINEL/)
+  assert.equal(logs.includes(server.config.gatewayToken), false)
+})
+
 test('不导出只读选区，不解析未声明格式、错误节点、歧义或非文本载荷', async t => {
   const source = sourceFixture(workspace(t), () => false)
   try {
@@ -172,9 +202,13 @@ test('绑定网关、项目和授权角色，拒绝替换目标、附加参数�
   const writeOnly = createRoundtrip({ ...host, authorize: action => action === 'create' })
   await assert.rejects(writeOnly.preview(input), { code: 'ACCESS_DENIED' })
   assert.equal((await workflow.reconcile(input.operationId)).status, 'not_found')
-  for (const changes of [{ projectKey: 'OTHER' }, { flowId: 'other-flow' }, { gatewayToken: randomUUID() }]) {
-    await assert.rejects(createRoundtrip({ ...host, ...changes }).preview(input), { code: 'GATEWAY_FAILURE' })
+  for (const changes of [{ projectKey: 'OTHER' }, { flowId: 'other-flow' }]) {
+    await assert.rejects(createRoundtrip({ ...host, ...changes }).preview(input), { code: 'ACCESS_DENIED' })
   }
+  // A misconfigured host grant cannot make a mismatched ID/key pair resolve at the gateway.
+  const mismatch = createRoundtrip({ ...host, projectKey: 'OTHER', authorize: () => true })
+  await assert.rejects(mismatch.preview(input), { code: 'STALE_TARGET' })
+  await assert.rejects(createRoundtrip({ ...host, gatewayToken: randomUUID() }).preview(input), { code: 'GATEWAY_FAILURE' })
   assert.deepEqual(server.counts(), { issues: 0, receipts: 0 })
 })
 
@@ -250,4 +284,42 @@ test('显式直连 #11 时检查已注册的协议，缺失写入方法时禁止
   await assert.rejects(op.deliver(), { code: 'OUTCOME_UNKNOWN' })
   assert.deepEqual(attempts, [])
   assert.deepEqual(server.counts(), { issues: 0, receipts: 0 })
+})
+
+test('工作台导出的文本导图可在正式任务网关重选，整数不会被当作标题', async t => {
+  const forms = openForms({directory:workspace(t), seed:true})
+  const pick = column => {
+    const [{ id, version }] = forms.search('',column)
+    const {raw} = forms.ingest({id,version,column})
+    return {raw,nodeId:parseUmFile(raw).document.root.id}
+  }
+  const text = pick('label')
+  const count = pick('count')
+  forms.close()
+  const {server,workflow,preview} = await setup(t)
+  await assert.rejects(preview(count.raw,randomUUID(),count.nodeId), {code:'SOURCE_MISMATCH'})
+  assert.deepEqual(server.counts(), {issues:0, receipts:0})
+  const plan = await preview(text.raw,randomUUID(),text.nodeId)
+  assert.equal(plan.diff.title,'光合作用')
+  assert.doesNotMatch(JSON.stringify(plan), /unidataset:|隐藏备注|细胞呼吸/)
+  assert.equal((await deliverTwice(workflow.confirm(plan))).newRecords,1)
+  assert.deepEqual(server.counts(), {issues:1,receipts:1})
+})
+
+test('新内核的独立导图可在无源表的工作台写入笔记，文本前导零不丢失', async t => {
+  const source = sourceFixture(workspace(t))
+  const {raw} = await source.ingest(source.search('007')[0])
+  source.close()
+  const forms = openForms({directory:workspace(t)})
+  t.after(() => forms.close())
+  const [{id:nodeId}] = forms.nodes(raw)
+  const operation = randomUUID()
+  const plan = forms.preview({raw,nodeId,operation,target:'notes'})
+  assert.deepEqual(plan.medium.value,{type:'text',value:'007'})
+  const first = forms.confirm(plan)
+  assert.deepEqual(forms.confirm(forms.recover({operation})),{...first,replayed:true})
+  const rows = forms.lookup('')
+  assert.equal(rows.length,1)
+  assert.equal(rows[0].text,'007')
+  assert.doesNotMatch(JSON.stringify(rows), /SENTINEL|sample-table/)
 })

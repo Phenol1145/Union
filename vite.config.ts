@@ -11,6 +11,7 @@ export default defineConfig({
       '@uni/unidataset/shelf': resolve(__dirname, 'packages/unidataset/src/shelf/index.ts'),
       // UniPointer 通用指针契约（源码直连，同上）
       '@uni/unidataset/pointer': resolve(__dirname, 'packages/unidataset/src/pointer/index.ts'),
+      '@uni/unidataset/medium': resolve(__dirname, 'packages/unidataset/src/medium/index.ts'),
       // UniEngine 统一核心引擎（源码直连）
       '@uni/uniengine': resolve(__dirname, 'packages/uniengine/src/index.ts'),
       // 导图引擎（源码直连：纯类型 + 纯函数，无 Node 依赖）

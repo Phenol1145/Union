@@ -66,7 +66,7 @@ export async function prepareBlock(options: BlockMountOptions) {
   const allowed = new Set(manifest.capabilities)
   function receive(data: unknown) {
     assertLive()
-    if (!record(data, ['kind', 'key']) || typeof data.kind !== 'string' || !Object.hasOwn(grants, data.kind)) {
+    if (!record(data, ['kind', 'key']) || typeof data.kind !== 'string' || !Object.prototype.hasOwnProperty.call(grants, data.kind)) {
       throw new Error('INVALID_MESSAGE')
     }
     const event = data.kind as Proposal['event']

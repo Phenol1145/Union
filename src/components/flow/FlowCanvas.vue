@@ -1,7 +1,7 @@
 <template>
   <div class="flow-shell">
     <header class="flow-header">
-      <button class="flow-back" @click="handleClose">← 返回导图</button>
+      <button v-if="vscodeHostMode !== 'editor'" class="flow-back" @click="handleClose">← 返回导图</button>
       <span class="flow-title">{{ flow.document?.name || document.name }}</span>
       <span class="flow-type">流程图</span>
       <span class="flow-hint">hjkl/方向键 导航 · l/h 上下游跳转 · Tab 追加节点 · c 连线 · 1-6 切类型 · Enter/Space 编辑 · 右键菜单</span>
@@ -154,6 +154,8 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch, nextTick } from
 import type { FlowDocument, FlowNode, FlowNodeKind } from '@/types'
 import { FlowLayoutEngine, flowNodeSize, type FlowLayoutNode } from '@/core/layout/flowEngine'
 import type { PositionedGraphNode } from '@/core/layout/graph'
+import { documentKey } from '@/services/dirtyTracker'
+import { vscodeHostMode } from '@/services/vscodeVol'
 import { useFlowStore } from '@/stores/flowStore'
 import { editSession, beginSession, endSession, isImeComposing, isDomTextInput } from '@/services/editSession'
 import NodeEditor from '@/components/editor/NodeEditor.vue'
@@ -651,10 +653,15 @@ let saveTimer: number | null = null
 
 function scheduleSave() {
   if (saveTimer) clearTimeout(saveTimer)
+  saveLabel.value = '未保存'
   saveTimer = window.setTimeout(async () => {
     saveLabel.value = '保存中…'
-    await flow.save()
-    saveLabel.value = '已保存'
+    saveTimer = null
+    const key = flow.document && documentKey(flow.document)
+    try {
+      await flow.save()
+      if (flow.document && key === documentKey(flow.document)) saveLabel.value = '已保存'
+    } catch { saveLabel.value = '保存失败' }
   }, 800)
 }
 
@@ -670,13 +677,16 @@ watch(
 async function handleClose() {
   if (editSession.kind === 'flow-node') editSession.commitSession('flow-node')
   if (saveTimer) clearTimeout(saveTimer)
-  await flow.save()
-  emit('close')
+  const key = flow.document && documentKey(flow.document)
+  try {
+    await flow.save()
+    if (flow.document && key === documentKey(flow.document)) emit('close')
+  } catch { saveLabel.value = '保存失败' }
 }
 
 function handleDocSaved(event: Event): void {
-  const detail = (event as CustomEvent<{ id?: string }>).detail
-  if (detail?.id && flow.document && detail.id === flow.document.id) {
+  const detail = (event as CustomEvent<{ doc?: FlowDocument }>).detail
+  if (detail?.doc && flow.document && documentKey(detail.doc) === documentKey(flow.document)) {
     if (saveTimer) {
       clearTimeout(saveTimer)
       saveTimer = null
