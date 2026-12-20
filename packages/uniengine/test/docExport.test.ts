@@ -189,29 +189,34 @@ test('publish atomically, close the source, then reopen just the deliverables', 
   }
 });
 
-test('missing resources, revoked scope and a corrupted temporary file preserve the previous delivery', t => {
-  const service = localProduct(t);
-  const previous = service.publishDoc(render(quiz), 'html', 'last.html');
-  assert.throws(() => service.publishDoc(render(figure), 'html', 'last.html'), { code: 'MISSING_RESOURCE' });
-  let authorized = true;
-  assert.throws(() => service.publishDoc(report(), 'html', 'last.html', {
-    authorize() {
-      const allowed = authorized;
-      authorized = false;
-      return allowed;
-    },
-  }), { code: 'EXPORT_DENIED' });
-  assert.throws(() => service.publishDoc(report(), 'html', 'last.html', {
-    authorize() {
-      for (const file of fs.readdirSync(service.productRoot)) {
-        if (file !== 'last.html') fs.writeFileSync(path.join(service.productRoot, file), '<html>short</html>');
-      }
-      return true;
-    },
-  }), { code: 'READBACK_FAILED' });
-  assert.deepEqual(fs.readdirSync(service.productRoot), ['last.html']);
-  assert.equal(fs.readFileSync(previous.absPath, 'utf8'), previous.content);
-});
+for (const target of ['html', 'svg'] as const) {
+  test(target + ' keeps the previous delivery on missing resources, revocation or temporary file damage', t => {
+    const service = localProduct(t);
+    const name = 'last.' + target;
+    const previous = service.publishDoc(render(quiz), target, name, staticOptions);
+    assert.throws(() => service.publishDoc(render(figure), target, name, staticOptions), { code: 'MISSING_RESOURCE' });
+    let authorized = true;
+    assert.throws(() => service.publishDoc(report(), target, name, {
+      ...staticOptions,
+      authorize() {
+        const allowed = authorized;
+        authorized = false;
+        return allowed;
+      },
+    }), { code: 'EXPORT_DENIED' });
+    assert.throws(() => service.publishDoc(report(), target, name, {
+      ...staticOptions,
+      authorize() {
+        for (const file of fs.readdirSync(service.productRoot)) {
+          if (file !== name) fs.writeFileSync(path.join(service.productRoot, file), 'truncated');
+        }
+        return true;
+      },
+    }), { code: 'READBACK_FAILED' });
+    assert.deepEqual(fs.readdirSync(service.productRoot), [name]);
+    assert.equal(fs.readFileSync(previous.absPath, 'utf8'), previous.content);
+  });
+}
 
 test('output path cannot escape through absolute names, mismatched extensions or symlinked folders', t => {
   const service = localProduct(t);

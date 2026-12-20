@@ -36,12 +36,12 @@ node scripts/workflow/typed-rollback.mjs rehearse ./sample ./drill
 | `gateway.selection` | #26 | 新 | UniEngine | 无 | pass | `node --test packages/uniengine/test/typedSelection.test.ts` |
 | `check.lean` | #27、#28 | 新 | UniDit | Lean 4.36.0 | pass | `node --test packages/type-kernel/test/check.test.ts packages/uniengine/test/construction.test.ts` |
 | `unidit.abstract` | #29 | 新 | UniDit | Lean 4.36.0 | pass | `node --test packages/uniengine/test/abstract.test.ts` |
-| `views.template` | #30 | 新 | presentation | 无 | pass | `node --test packages/presentation/test/renderer.test.ts scripts/workflow/typed-views.contracts.test.mjs` |
+| `views.template` | #30 | 新 | presentation | 无 | pass | `node --test packages/presentation/test/renderer.test.ts` |
 | `views.blocks` | #31 | 新 | presentation、view-sdk、UniMap | 无 | pass | `node --test packages/presentation/test/blocks.test.ts packages/view-sdk/test/typedBlocks.test.mjs` |
 | `export.html`、`export.svg` | #32 | 新 | product | 无 | pass | `node --test packages/uniengine/test/docExport.test.ts` |
 | `export.pdf`、`export.docx` | #33 | 新 | product | Python 分页依赖 | pass | `node --test packages/presentation/test/docx.test.ts packages/uniengine/test/pagedExport.test.ts` |
 | `editor.shared` | #36 | 新 | UniMap、UniDit | 无 | pass | `pnpm --dir vscode-unimap test test/sharedTypeEditor.test.ts` |
-| `workflow.pilot` | #35 | 新 | UniEngine、presentation | Lean 4.36.0 | pass | `node --test scripts/workflow/typed-views.test.mjs` |
+| `workflow.pilot` | #35 | 新 | UniEngine、presentation | Lean 4.36.0 | pass | `node --test scripts/workflow/typed-views.contracts.test.mjs scripts/workflow/typed-views.test.mjs` |
 | `workflow.roundtrip` | #37 | 新 | UniMap、UniManager | 带 #11 方法的网关 | **closed** | `node --test scripts/workflow/typed-roundtrip.test.mjs` |
 
 `workflow.roundtrip` 只在合成的 #11 适配器上通过。常规网关没有注册 `workflowTarget`、`workflowIssueCreate` 和 `workflowStatus`，因此保持关闭。去掉 `PATH` 中的 Lean 后，`check.lean`、`unidit.abstract` 和 `workflow.pilot` 变为 `closed`，原因为 `LEAN_UNAVAILABLE`。缺少 Playwright、pypdfium2 或 python-docx 时，PDF 和 DOCX 以 `PAGED_ENGINE_UNAVAILABLE` 关闭。探测只核对版本和导入。导出时仍需读回成功才会发布，Chromium 和中文字体缺失会在导出时报错。

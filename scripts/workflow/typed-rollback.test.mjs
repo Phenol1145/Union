@@ -150,6 +150,10 @@ test('an offline checker closes every Lean capability, never reports valid and d
   const offline = probeToolchain({ env: { ...process.env, PATH: '' } })
   assert.equal(offline.lean.available, false)
   const rows = typedCapabilities(offline)
+  const template = rows.find(row => row.id === 'views.template')
+  assert.equal(template.status, 'pass')
+  assert.doesNotMatch(template.rerun, /typed-views\.contracts/, 'standalone Vue verification must not need Lean')
+  assert.match(rows.find(row => row.id === 'workflow.pilot').rerun, /typed-views\.contracts/)
   for (const id of leanFeatures) {
     const row = rows.find(item => item.id === id)
     assert.equal(row.status, 'closed')

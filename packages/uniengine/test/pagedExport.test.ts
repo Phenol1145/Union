@@ -111,18 +111,22 @@ test('PDF and DOCX reopen from the product folder alone after the source workspa
   }
 });
 
-test('a damaged temporary DOCX never replaces the previous file', t => {
-  const host = service(t);
-  const previous = host.publishDoc(sampleReport(), 'docx', 'report.docx', approved);
-  assert.throws(() => host.publishDoc(sampleReport(), 'docx', 'report.docx', {
-    ...approved, authorize() {
-      const tmp = readdirSync(host.productRoot).find(f => f.includes('.tmp.'));
-      if (tmp) writeFileSync(join(host.productRoot, tmp), 'PK');
-      return true;
-    },
-  }), { code: 'READBACK_FAILED' });
-  assert.deepEqual(readFileSync(previous.absPath), previous.content);
-});
+for (const target of targets) {
+  test('a damaged temporary ' + target + ' never replaces the previous file', t => {
+    const host = service(t);
+    const name = 'report.' + target;
+    const previous = host.publishDoc(sampleReport(), target, name, approved);
+    assert.throws(() => host.publishDoc(sampleReport(), target, name, {
+      ...approved, authorize() {
+        const tmp = readdirSync(host.productRoot).find(f => f.includes('.tmp.'));
+        if (tmp) writeFileSync(join(host.productRoot, tmp), 'truncated');
+        return true;
+      },
+    }), { code: 'READBACK_FAILED' });
+    assert.deepEqual(readFileSync(previous.absPath), previous.content);
+    assert.deepEqual(readdirSync(host.productRoot), [name]);
+  });
+}
 
 test('the format matrix distinguishes editable tables, static answers and native interactivity', () => {
   assert.equal(product.docCapabilities.html.quiz, 'expand');

@@ -210,12 +210,42 @@ def exercise(home, env, server, pw):
         show('dit', 'Renamed')
         show('beta', 'Beta')
         frame = show('map', 'Renamed')
+        # A text field cannot use the authorized torsion. Use a new field for the reference.
+        frame.locator('[data-slot="0"]').get_by_text('查找类型或实例').click()
+        frame.fill('#candidate-search', 'Example observation')
+        expect(frame.locator('#candidates')).to_contain_text('没有匹配')
+        frame.click('#close-search')
+        frame.click('#add-slot')
+        field = frame.locator('[data-slot="1"]')
+        field.locator('[name=role]').fill('sorry')
+        expect(field.get_by_role('alert')).to_contain_text('保留')
+        expect(frame.locator('#save')).to_be_disabled()
+        field.locator('[name=role]').fill('measurement')
+        expect(field.locator('[role=alert]')).to_be_empty()
+        expect(frame.locator('#save')).to_be_enabled()
+        field.locator('[name=targetType]').select_option('Torsion')
+        field.get_by_text('查找类型或实例').click()
+        frame.fill('#candidate-search', 'Example observation')
+        candidate = frame.locator('#candidates button')
+        expect(candidate).to_have_count(1)
+        expect(candidate).to_contain_text('已授权的 Torsion @1')
+        expect(candidate).to_contain_text('-4500')
+        candidate.click()
+        expect(field.locator('[name=instanceId]')).to_have_value('M1@1')
+        expect(frame.locator('#save')).to_be_enabled()
+        print('PASS field diagnostic, compatible instance search, reason, preview and reference', flush=True)
         frame.select_option('#component', 'builtin.report@1')
         frame.click('#extract')
         expect(frame.locator('#template-source option')).to_have_count(2)
-        frame.select_option('#template-source', index=1)
+        frame.select_option('#template-source', 'M1@1')
         expect(frame.locator('#preview')).to_contain_text('atom')
+        expect(frame.locator('#preview')).to_contain_text('M1@1')
+        frame.click('#cancel-template')
+        expect(frame.locator('[data-slot]')).to_have_count(2)
+        frame.click('#extract')
+        frame.select_option('#template-source', 'M1@1')
         frame.click('#confirm-template')
+        assert inspect()['writes'] == []
         frame.click('#save')
         expect(frame.locator('#retry')).to_be_visible()
         pending = inspect()
@@ -229,6 +259,9 @@ def exercise(home, env, server, pw):
         assert projected()['badgeColor'] == '#abcd12' and projected()['edgeStyle'] == 'dashed'
         assert saved['alpha']['slots'][0]['ankiField'] == 'Front'
         assert saved['alpha']['component']['id'] == 'builtin.report'
+        reference = {'kind': 'ref', 'instanceId': 'M1@1'}
+        assert saved['alpha']['slots'][1]['input'] == reference
+        assert saved['alpha']['template']['fields'][1]['input'] == reference
         assert any(field['role'] == 'atom' for field in saved['alpha']['template']['fields'])
         print('PASS shared tab, type switch, template, pending write and same-revision repair', flush=True)
         frame.fill('#name', 'Recovered')
@@ -253,6 +286,7 @@ def exercise(home, env, server, pw):
         final = inspect()
         assert final['writes'] == [*blocked['writes'], 'saved'] and not final['pending']
         assert final['revision'] != saved['revision'] and final['alpha']['name'] == projected()['name'] == 'Recovered'
+        assert projected()['slots'][1]['input'] == reference
         assert json.loads((vault / 'UniDit/types/alpha.ud').read_text())['name'] == 'Recovered'
     assert proc.returncode == 0
 

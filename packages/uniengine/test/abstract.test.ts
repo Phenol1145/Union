@@ -8,6 +8,7 @@ import { DbKernel, TypedGraph } from '../dist/kernels/index.js';
 import * as gateway from '../dist/gateway/index.js';
 import type { ConstructionGrant } from '../dist/gateway/index.js';
 import { buildTypedViewsFixture } from '../../../scripts/workflow/typed-views.fixture.mjs';
+import { backupLegacy, restoreLegacy } from '../../../scripts/workflow/inspect-legacy-copy.mjs';
 
 const { graph, snapshots } = buildTypedViewsFixture();
 const { schema } = snapshots.measurement;
@@ -186,6 +187,46 @@ test('positive examples and counterexample checked by Lean, then an authorized t
   assert.deepEqual([m1, m2, view].map(p => store.read(p)), old);
   assert.deepEqual([m1, m2, view].map(p => store.head(p)), [m1, m2, view]);
   assert.equal(db.sqlQuery('SELECT * FROM typed_checks').length, 1);
+});
+
+test('a restored copy replays a checked instance and reuses its constructor only after authorization', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'union-proof-restore-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const source = mkdtempSync(join(root, 'source-'));
+  const { service, grant, grants, db, host } = fixture(t, join(source, 'proofs.sqlite'));
+  const proposal = service.proposeType([m1, m2], choices);
+  assert.equal((await service.confirmType(proposal, save)).status, 'committed');
+  grant(save.method);
+  grant(save.definition);
+  const args = { crystal: graph.crystal, hundredths: 1250 };
+  const reply = await service.construct(save.method, args, third);
+  assert.equal((await service.registerChecked(reply)).status, 'committed');
+  grant(third);
+  db.close();
+
+  const archive = join(root, 'archive');
+  const copy = join(root, 'restored');
+  await backupLegacy(source, archive);
+  await restoreLegacy(archive, copy);
+  const restored = new DbKernel({ path: join(copy, 'proofs.sqlite') });
+  t.after(() => restored.close());
+  const authorized: ConstructionGrant[] = [];
+  const next = new gateway.TypedConstruction(restored, {
+    ...host, scope: { generation: 2, currentGeneration: () => 2, grants: authorized },
+  });
+  const fourth = pin('fourth');
+  await assert.rejects(next.replay(third), { code: 'ACCESS_DENIED' });
+  await assert.rejects(next.construct(save.method, args, fourth), { code: 'ACCESS_DENIED' });
+  authorized.push(...structuredClone(grants));
+  const replay = await next.replay(third);
+  assert.equal(replay.status, 'valid');
+  assert.deepEqual(replay.evidence, reply.result.evidence);
+  const fresh = await next.construct(save.method, { ...args, hundredths: -4500 }, fourth);
+  assert.equal((await next.registerChecked(fresh)).status, 'committed');
+  const store = new TypedGraph(restored);
+  assert.equal(store.read(third).fields[4].input.value, 1250);
+  assert.equal(store.read(fourth).fields[4].input.value, -4500);
+  assert.deepEqual(store.dependenciesOf(fourth), [graph.crystal]);
 });
 
 test('an out-of-range positive example cannot mint a constructor', async t => {

@@ -49,7 +49,7 @@ const CAPABILITIES = Object.freeze([
   { id: 'unidit.abstract', issue: '#29', plugins: ['UniDit'], requires: ['lean'], rerun: 'node --test packages/uniengine/test/abstract.test.ts' },
   {
     id: 'views.template', issue: '#30', plugins: ['presentation'],
-    rerun: 'node --test packages/presentation/test/renderer.test.ts scripts/workflow/typed-views.contracts.test.mjs',
+    rerun: 'node --test packages/presentation/test/renderer.test.ts',
   },
   {
     id: 'views.blocks', issue: '#31', plugins: ['presentation', 'view-sdk', 'UniMap'],
@@ -74,7 +74,7 @@ const CAPABILITIES = Object.freeze([
   { id: 'editor.shared', issue: '#36', plugins: ['UniMap', 'UniDit'], rerun: 'pnpm --dir vscode-unimap test test/sharedTypeEditor.test.ts' },
   {
     id: 'workflow.pilot', issue: '#35', plugins: ['UniEngine', 'presentation'], targets: ['html', 'svg'], requires: ['lean'],
-    rerun: 'node --test scripts/workflow/typed-views.test.mjs',
+    rerun: 'node --test scripts/workflow/typed-views.contracts.test.mjs scripts/workflow/typed-views.test.mjs',
   },
   {
     id: 'workflow.roundtrip', issue: '#37', plugins: ['UniMap', 'UniManager'],
