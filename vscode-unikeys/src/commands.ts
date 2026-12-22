@@ -81,20 +81,30 @@ export async function enumerateCommands(globalStorageUri?: vscode.Uri): Promise<
 
 /**
  * 读取用户 keybindings.json → 命令 → 首个键位。
- * globalStorageUri = <userData>/User/globalStorage/<ext-id>，上两级即 User/，
- * 与平台无关；读取失败（文件不存在/JSONC 解析失败）返回空表。
+ * 优先使用 UNI_KEYBINDINGS_PATH / UNI_STATE_DIR 或 globalStorageUri 推导的隔离 User/keybindings.json；
+ * 一旦传入 globalStorageUri 或处于隔离环境变量中，绝不回退读取用户真实 HOME 目录键位。
  */
-function readUserKeybindings(globalStorageUri?: vscode.Uri): Map<string, string> {
+export function readUserKeybindings(
+    globalStorageUri?: vscode.Uri | { fsPath: string },
+    options?: { keybindingsPath?: string; isolatedOnly?: boolean },
+): Map<string, string> {
     const map = new Map<string, string>()
     const candidates: string[] = []
-    if (globalStorageUri) {
+    if (options?.keybindingsPath) {
+        candidates.push(options.keybindingsPath)
+    } else if (process.env.UNI_KEYBINDINGS_PATH?.trim()) {
+        candidates.push(path.resolve(process.env.UNI_KEYBINDINGS_PATH.trim()))
+    } else if (process.env.UNI_STATE_DIR?.trim()) {
+        candidates.push(path.join(path.resolve(process.env.UNI_STATE_DIR.trim()), 'unikeys', 'keybindings.json'))
+    } else if (globalStorageUri) {
         const userDir = path.dirname(path.dirname(globalStorageUri.fsPath))
         candidates.push(path.join(userDir, 'keybindings.json'))
+    } else if (!options?.isolatedOnly) {
+        candidates.push(
+            path.join(process.env.HOME ?? '', 'Library', 'Application Support', 'Code', 'User', 'keybindings.json'),
+            path.join(process.env.HOME ?? '', '.config', 'Code', 'User', 'keybindings.json'),
+        )
     }
-    candidates.push(
-        path.join(process.env.HOME ?? '', 'Library', 'Application Support', 'Code', 'User', 'keybindings.json'),
-        path.join(process.env.HOME ?? '', '.config', 'Code', 'User', 'keybindings.json'),
-    )
     for (const file of candidates) {
         try {
             const raw = fs.readFileSync(file, 'utf8')
