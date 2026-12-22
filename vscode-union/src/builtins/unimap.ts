@@ -1,8 +1,27 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { GatewayClientError, GatewayRemoteClient } from '@uni/gateway-client'
 import type { SubpluginApi } from '@uni/subplugin-sdk'
+import {
+  createMindMapDocument,
+  createMindMapNode,
+  isMindMapDocument,
+  parseUmFile,
+  serializeUmFile,
+  type MindMapDocument,
+  type MindMapNode,
+} from '../../../packages/unimap-engine/dist/index.js'
+import { parsePointerUri } from '../../../packages/unidataset/dist/pointer/index.js'
+import {
+  getTableRendererApi,
+  tryGetVscodeApi,
+  type TableCellType,
+  type TableColumnModel,
+  type TableRowModel,
+  type TensorBindingModel,
+} from '../../../vscode-unimaterials/src/datasets/singleHostEngine'
 import {
   DEFAULT_SHARED_COMPONENTS,
   roundtripTypeEntry,
@@ -110,6 +129,48 @@ interface TypeEditorFacade {
 }
 
 interface DocumentsFacade {
+  openDocument(input: {
+    readonly uri?: string
+    readonly fsPath?: string
+    readonly scheme?: string
+    readonly viewType?: string
+    readonly ownerModuleId?: string
+    readonly content?: string
+    readonly activate?: boolean
+  }): DocumentSnapshot
+  getDocument(docKeyOrInput: string | { readonly uri?: string; readonly fsPath?: string }): DocumentSnapshot | undefined
+  stageDocumentDraft(opts: { readonly moduleId: string; readonly docKey: string; readonly content: string }): {
+    readonly docVersion: number
+    readonly draftVersion: number
+  }
+  saveDocument(opts: {
+    readonly moduleId: string
+    readonly docKey: string
+    readonly panelId?: string
+    readonly persist: (doc: {
+      readonly docKey: string
+      readonly content: string
+      readonly version: number
+      readonly revision: string
+    }) => Promise<{ readonly revision: string }>
+  }): Promise<{ readonly ok: boolean; readonly revision?: string; readonly error?: string; readonly draftPreserved: boolean }>
+  recoverDraft<T = unknown>(scope: {
+    readonly workspaceId: string
+    readonly docKey: string
+    readonly moduleId: string
+    readonly kind?: string
+  }): DraftRecord<T> | undefined
+  discardDraft(scope: {
+    readonly workspaceId: string
+    readonly docKey: string
+    readonly moduleId: string
+    readonly kind?: string
+  }): boolean
+  listRecoverableDrafts(filter?: {
+    readonly workspaceId?: string
+    readonly moduleId?: string
+    readonly docKey?: string
+  }): readonly DraftRecord[]
   requestPreview(opts: {
     readonly moduleId: string
     readonly docKey: string
@@ -127,7 +188,171 @@ interface DocumentsFacade {
 }
 
 interface SessionBridgeFacade {
-  openSession(input: { readonly moduleId: string; readonly workspaceId: string }): unknown
+  openSession(input: { readonly moduleId: string; readonly workspaceId: string; readonly serverUrl?: string }): {
+    readonly endpoints?: {
+      readonly businessRpc: string | null
+      readonly legacyServerUrl: string | null
+    }
+  }
+}
+
+interface ParsedCellPointer {
+  readonly raw: string
+  readonly baseUri: string
+  readonly datasetId: string
+  readonly rowId: string
+  readonly columnId: string
+  readonly elementId?: string
+  readonly mode: 'live' | 'frozen'
+  readonly pinnedRevision?: number
+}
+
+interface MountedCellState {
+  readonly docId: string
+  readonly nodeId: string
+  readonly pointerUri: string
+  readonly datasetId: string
+  readonly rowId: string
+  readonly columnId: string
+  readonly elementId: string
+  readonly mode: 'live' | 'frozen'
+  readonly pinnedRevision?: number
+  sourceRevision: number
+  status: 'resolved' | 'frozen-pinned' | 'MISSING_SOURCE' | 'UNISTORAGE_DISABLED'
+  stale: boolean
+  warning?: string
+  cachedValue: string
+  cachedCellType?: TableCellType
+  renderedHtml: string
+}
+
+interface WritebackPreviewState {
+  readonly operationId: string
+  readonly docId: string
+  readonly nodeId: string
+  readonly docKey: string
+  readonly workspaceId: string
+  readonly datasetId: string
+  readonly rowId: string
+  readonly columnId: string
+  readonly elementId: string
+  readonly baseRevision: number
+  readonly currentValue: string
+  readonly proposedValue: string
+  readonly createdAt: number
+}
+
+interface DatasetPayloadLike {
+  readonly id: string
+  readonly name?: string
+  readonly columns: TableColumnModel[]
+  readonly rows: TableRowModel[]
+  readonly tensorBinding?: TensorBindingModel | null
+}
+
+function parseCellPointerUri(rawInput: string): ParsedCellPointer | null {
+  if (typeof rawInput !== 'string') return null
+  const trimmed = rawInput.trim()
+  if (!trimmed || /[\s\x00-\x1f\x7f]/.test(trimmed)) return null
+
+  let mode: 'live' | 'frozen' = 'live'
+  let pinnedRevision: number | undefined
+  let withoutRev = trimmed
+
+  const revMatch = /@rev:(live|[1-9]\d*)$/i.exec(trimmed)
+  if (revMatch) {
+    withoutRev = trimmed.slice(0, revMatch.index)
+    if (revMatch[1].toLowerCase() === 'live') {
+      mode = 'live'
+    } else {
+      const revNum = Number(revMatch[1])
+      if (!Number.isSafeInteger(revNum) || revNum < 1) return null
+      mode = 'frozen'
+      pinnedRevision = revNum
+    }
+  } else if (trimmed.includes('@rev:')) {
+    return null
+  }
+
+  let baseUri = withoutRev
+  let elementId: string | undefined
+  const elementMarker = '&element='
+  const elementIdx = withoutRev.indexOf(elementMarker)
+  if (elementIdx >= 0) {
+    baseUri = withoutRev.slice(0, elementIdx)
+    const encodedEl = withoutRev.slice(elementIdx + elementMarker.length)
+    if (!encodedEl || encodedEl.includes('&')) return null
+    try {
+      elementId = decodeURIComponent(encodedEl)
+    } catch {
+      return null
+    }
+    if (!elementId.trim() || elementId.includes('\0')) return null
+  }
+
+  const parsed = parsePointerUri(baseUri)
+  if (!parsed || parsed.kind !== 'table_cell' || !parsed.containerId.trim() || !parsed.fragment) {
+    return null
+  }
+  const cellPrefix = 'cell='
+  if (!parsed.fragment.startsWith(cellPrefix)) return null
+  const cellBody = parsed.fragment.slice(cellPrefix.length)
+  const parts = cellBody.split(':')
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null
+  let rowId: string
+  let columnId: string
+  try {
+    rowId = decodeURIComponent(parts[0])
+    columnId = decodeURIComponent(parts[1])
+  } catch {
+    return null
+  }
+  if (!rowId.trim() || !columnId.trim()) return null
+
+  return {
+    raw: trimmed,
+    baseUri,
+    datasetId: parsed.containerId,
+    rowId,
+    columnId,
+    ...(elementId ? { elementId } : {}),
+    mode,
+    ...(pinnedRevision !== undefined ? { pinnedRevision } : {}),
+  }
+}
+
+function renderCellPreviewHtml(rawText: string, cellType?: TableCellType): string {
+  try {
+    const renderer = getTableRendererApi()
+    if (cellType?.kind === 'code') {
+      return renderer.renderCode(rawText, cellType.language || 'plaintext')
+    }
+    if (cellType?.kind === 'formula') {
+      return renderer.renderCellFormula(rawText)
+    }
+    return renderer.hasCellMath(rawText) ? renderer.renderCellMathHtml(rawText) : `<span class="tn-text">${escapeHtml(rawText)}</span>`
+  } catch {
+    return `<pre>${escapeHtml(rawText)}</pre>`
+  }
+}
+
+function findNodeInMindMap(root: MindMapNode, nodeId: string): MindMapNode | undefined {
+  if (root.id === nodeId) return root
+  for (const child of root.children ?? []) {
+    const hit = findNodeInMindMap(child, nodeId)
+    if (hit) return hit
+  }
+  return undefined
+}
+
+function inferCellKindFromNode(node: MindMapNode): string {
+  const data = node.data as Record<string, unknown> | undefined
+  if (data && typeof data === 'object') {
+    if ('code' in data && data.code) return 'code'
+    if ('math' in data && data.math) return 'formula'
+    if ('valueType' in data && typeof data.valueType === 'string') return data.valueType
+  }
+  return 'text'
 }
 
 interface TypePanelSelection {
@@ -199,13 +424,120 @@ export async function setup(api: SubpluginApi): Promise<void> {
   const meta = ui.getModuleMetadata(moduleId)
 
   let sessionSummary = 'gateway-session:deferred'
+  let sessionBridgeRef: SessionBridgeFacade | null = null
   try {
     const bridge = api.hostService<SessionBridgeFacade>('union.sessionBridge')
+    sessionBridgeRef = bridge
     const wsId = bus.getActiveWorkspace()?.workspaceId || 'empty-window'
     bridge.openSession({ moduleId, workspaceId: wsId })
     sessionSummary = `gateway-session:scoped(${wsId})`
   } catch {
     // Optional gateway.client capability boundary.
+  }
+
+  const gatewayClients = new Map<string, GatewayRemoteClient>()
+  const mapDocs = new Map<string, MindMapDocument>()
+  const mountedCells = new Map<string, Map<string, MountedCellState>>()
+  const writebackPreviews = new Map<string, WritebackPreviewState>()
+  let writebackSeq = 0
+
+  const resolveServerUrl = (explicitUrl?: string): string => {
+    if (typeof explicitUrl === 'string' && explicitUrl.trim() && explicitUrl.trim() !== 'auto') {
+      return explicitUrl.trim()
+    }
+    const vscodeApi = tryGetVscodeApi()
+    if (vscodeApi?.workspace?.getConfiguration) {
+      for (const sec of ['unimap', 'unistorage', 'unidataset']) {
+        const val = (vscodeApi.workspace.getConfiguration(sec).get<string>('serverUrl') ?? '').trim()
+        if (val && val !== 'auto') return val
+      }
+    }
+    if (sessionBridgeRef) {
+      const wsId = bus.getActiveWorkspace()?.workspaceId || 'empty-window'
+      const snap = sessionBridgeRef.openSession({ moduleId, workspaceId: wsId })
+      const ep = snap.endpoints?.businessRpc || snap.endpoints?.legacyServerUrl
+      if (ep && ep !== 'auto') return ep
+    }
+    return 'auto'
+  }
+
+  const getGatewayClient = (explicitUrl?: string): GatewayRemoteClient => {
+    const serverUrl = resolveServerUrl(explicitUrl)
+    let client = gatewayClients.get(serverUrl)
+    if (!client) {
+      client = new GatewayRemoteClient({
+        serverUrl,
+        client: `union-unimap-${randomBytes(4).toString('hex')}`,
+      })
+      gatewayClients.set(serverUrl, client)
+    }
+    return client
+  }
+
+  const isUniStorageEnabled = (): boolean => isModuleEnabledInHost(capabilities, 'union.unistorage')
+
+  const getOrCreateMapDoc = (docId: string, name?: string, rootText?: string): MindMapDocument => {
+    let doc = mapDocs.get(docId)
+    if (!doc) {
+      const root = createMindMapNode({
+        id: 'root',
+        text: rootText || name || docId,
+        children: [],
+      })
+      doc = createMindMapDocument({
+        id: docId,
+        name: name || docId,
+        root,
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      mapDocs.set(docId, doc)
+    }
+    return doc
+  }
+
+  const getDocMountedMap = (docId: string): Map<string, MountedCellState> => {
+    let m = mountedCells.get(docId)
+    if (!m) {
+      m = new Map<string, MountedCellState>()
+      mountedCells.set(docId, m)
+    }
+    return m
+  }
+
+  const writebackDocKeyFor = (docId: string, nodeId: string): string => `unimap-wb://${docId}/${nodeId}`
+
+  const readDatasetWithTensor = async (
+    datasetId: string,
+    serverUrl?: string,
+  ): Promise<{ ok: true; dataset: DatasetPayloadLike } | { ok: false; code: 'MISSING_SOURCE' | 'GATEWAY_ERROR'; message: string }> => {
+    const client = getGatewayClient(serverUrl)
+    try {
+      const raw = await client.call<DatasetPayloadLike>('dataset', 'read', {
+        category: 'tables',
+        id: datasetId,
+        includeTensor: true,
+      })
+      if (!raw || typeof raw !== 'object' || !Array.isArray(raw.columns) || !Array.isArray(raw.rows)) {
+        return { ok: false, code: 'MISSING_SOURCE', message: `源数据集 "${datasetId}" 不存在或格式无效` }
+      }
+      return { ok: true, dataset: raw }
+    } catch (err) {
+      const code =
+        err instanceof GatewayClientError
+          ? err.code
+          : typeof (err as { code?: unknown } | null)?.code === 'string'
+            ? (err as { code: string }).code
+            : undefined
+      if (code === 'NOT_FOUND') {
+        return { ok: false, code: 'MISSING_SOURCE', message: `源数据集 "${datasetId}" 已被删除或不存在` }
+      }
+      return {
+        ok: false,
+        code: 'GATEWAY_ERROR',
+        message: err instanceof Error ? err.message : String(err),
+      }
+    }
   }
 
   let cachedCatalog: TypeCatalogSnapshot | undefined
@@ -289,6 +621,17 @@ export async function setup(api: SubpluginApi): Promise<void> {
       }
     }
     extraPanels.clear()
+    for (const client of gatewayClients.values()) {
+      try {
+        client.dispose()
+      } catch {
+        // ignore
+      }
+    }
+    gatewayClients.clear()
+    mapDocs.clear()
+    mountedCells.clear()
+    writebackPreviews.clear()
   })
 
   const refreshCatalog = async (typeId?: string): Promise<TypeCatalogSnapshot> => {
@@ -830,7 +1173,91 @@ export async function setup(api: SubpluginApi): Promise<void> {
   })
 
   registerCmd('unimap.inspectPointer', async (arg?: unknown) => {
-    const query = normalizePointerInput(typeof arg === 'string' ? arg : '')
+    const rawUri = typeof arg === 'string' ? arg : (arg as { uri?: string } | undefined)?.uri ?? ''
+    const serverUrl = typeof arg === 'object' && arg !== null ? (arg as { serverUrl?: string }).serverUrl : undefined
+    const query = normalizePointerInput(rawUri)
+    const parsedCell = parseCellPointerUri(query)
+    if (parsedCell) {
+      if (!isUniStorageEnabled()) {
+        return {
+          ok: false,
+          moduleId,
+          query,
+          fallback: true,
+          reason: 'UNISTORAGE_DISABLED',
+          message: 'UniStorage 在当前工作区已停用，无法解析实时单元格指针。',
+        }
+      }
+      if (serverUrl || resolveServerUrl() !== 'auto') {
+        const res = await readDatasetWithTensor(parsedCell.datasetId, serverUrl)
+        if (!res.ok) {
+          return {
+            ok: false,
+            moduleId,
+            query,
+            code: res.code,
+            status: res.code,
+            message: res.message,
+          }
+        }
+        const ds = res.dataset
+        const row = ds.rows.find(r => r.id === parsedCell.rowId)
+        const col = ds.columns.find(c => c.id === parsedCell.columnId)
+        const bound = ds.tensorBinding?.elements.find(
+          e => e.rowId === parsedCell.rowId && e.columnId === parsedCell.columnId,
+        )
+        const hasCell = Boolean(row && col && Object.prototype.hasOwnProperty.call(row.cells, col.id))
+        const elementMatches = !parsedCell.elementId || (bound && bound.elementId === parsedCell.elementId)
+        if (!hasCell || !bound || !elementMatches) {
+          return {
+            ok: false,
+            moduleId,
+            query,
+            code: 'MISSING_SOURCE',
+            status: 'MISSING_SOURCE',
+            message: '目标单元格已被删除或元素 ID 不匹配，拒绝静默重定向',
+          }
+        }
+        const sourceValue = String(row!.cells[col!.id] ?? '')
+        const cellType = row!.cellTypes?.[col!.id]
+        return {
+          ok: true,
+          moduleId,
+          query,
+          status: 'resolved',
+          mode: parsedCell.mode,
+          pinnedRevision: parsedCell.pinnedRevision,
+          sourceRevision: ds.tensorBinding?.revision ?? 1,
+          elementId: bound.elementId,
+          value: sourceValue,
+          ...(cellType ? { cellType } : {}),
+          markdown: formatPointerInspectMarkdown({
+            query,
+            decomposed: {
+              root: {
+                id: bound.elementId,
+                kind: 'unidataset.cell',
+                label: `${col!.name}: ${parsedCell.rowId}`,
+                props: {
+                  datasetId: parsedCell.datasetId,
+                  rowId: parsedCell.rowId,
+                  columnId: parsedCell.columnId,
+                  revision: ds.tensorBinding?.revision ?? 1,
+                  mode: parsedCell.mode,
+                },
+                contentHash: null,
+                createdAt: 0,
+                updatedAt: 0,
+              },
+              members: [],
+              internalEdges: [],
+            },
+            whereUsed: [],
+            serverUrl: resolveServerUrl(serverUrl),
+          }),
+        }
+      }
+    }
     return {
       ok: true,
       moduleId,
@@ -999,6 +1426,545 @@ export async function setup(api: SubpluginApi): Promise<void> {
           panelId: sharedPanelId,
           showEmptyEdgeTypes,
           cachedTypeCount: cachedCatalog?.types.length ?? 0,
+        }
+    }
+  })
+
+  // ---------- Cross-Module Cell Pointer, Embedded View & Writeback Session Bridge ----------
+  api.registerContribution('event', 'unimap.cellSession', async (rawReq?: unknown) => {
+    const req = (rawReq && typeof rawReq === 'object' ? rawReq : { action: 'getState' }) as Record<string, unknown>
+    const docId = typeof req.docId === 'string' && req.docId.trim() ? req.docId.trim() : 'default-map'
+    const serverUrl = typeof req.serverUrl === 'string' ? req.serverUrl : undefined
+
+    switch (req.action) {
+      case 'createMapDoc': {
+        const doc = getOrCreateMapDoc(
+          docId,
+          typeof req.name === 'string' ? req.name : docId,
+          typeof req.rootText === 'string' ? req.rootText : undefined,
+        )
+        return {
+          ok: true,
+          docId: doc.id,
+          name: doc.name,
+          unistorageEnabled: isUniStorageEnabled(),
+          uniditEnabled: isUniditEnabled(),
+        }
+      }
+
+      case 'mountCellPointer': {
+        if (!isUniStorageEnabled()) {
+          return {
+            ok: false,
+            fallback: true,
+            reason: 'UNISTORAGE_DISABLED',
+            message: 'UniStorage 在当前工作区已停用，无法挂载新的源单元格指针。',
+          }
+        }
+        const pointerUri = String(req.pointerUri ?? '')
+        const parsed = parseCellPointerUri(pointerUri)
+        if (!parsed) {
+          return {
+            ok: false,
+            code: 'INVALID_POINTER_URI',
+            message: `无效的单元格指针 URI: ${pointerUri}`,
+          }
+        }
+        const res = await readDatasetWithTensor(parsed.datasetId, serverUrl)
+        if (!res.ok) {
+          return {
+            ok: false,
+            code: res.code,
+            status: res.code,
+            message: res.message,
+          }
+        }
+        const ds = res.dataset
+        const row = ds.rows.find(r => r.id === parsed.rowId)
+        const col = ds.columns.find(c => c.id === parsed.columnId)
+        const bound = ds.tensorBinding?.elements.find(
+          e => e.rowId === parsed.rowId && e.columnId === parsed.columnId,
+        )
+        const hasCell = Boolean(row && col && Object.prototype.hasOwnProperty.call(row.cells, col.id))
+        const elementMatches = !parsed.elementId || (bound && bound.elementId === parsed.elementId)
+        if (!hasCell || !bound || !elementMatches) {
+          return {
+            ok: false,
+            code: 'MISSING_SOURCE',
+            status: 'MISSING_SOURCE',
+            message: '目标单元格不存在或元素 ID 不匹配，拒绝静默重定向',
+          }
+        }
+
+        const sourceRev = ds.tensorBinding?.revision ?? 1
+        const mode: 'live' | 'frozen' = req.pinRevision === true ? 'frozen' : parsed.mode
+        const pinnedRevision = mode === 'frozen' ? (parsed.pinnedRevision ?? sourceRev) : undefined
+        const rawValue = String(row!.cells[col!.id] ?? '')
+        const cellType = row!.cellTypes?.[col!.id]
+        const renderedHtml = renderCellPreviewHtml(rawValue, cellType)
+
+        const doc = getOrCreateMapDoc(docId)
+        const nodeId = typeof req.nodeId === 'string' && req.nodeId.trim() ? req.nodeId.trim() : `node-${doc.root.children.length + 1}`
+        const tableView = {
+          datasetId: parsed.datasetId,
+          rowIds: [parsed.rowId],
+          columnIds: [parsed.columnId],
+          cell: true as const,
+          elements: [[bound.elementId]],
+          ...(mode === 'frozen' && pinnedRevision !== undefined ? { revision: pinnedRevision } : {}),
+        }
+        const engineCellType = cellType
+          ? cellType.kind === 'code'
+            ? ({ kind: 'code' as const, language: cellType.language || 'plaintext' })
+            : ({ kind: 'formula' as const })
+          : undefined
+        const tableData = {
+          header: [col!.name],
+          rows: [[rawValue]],
+          ...(engineCellType ? { cellTypes: [[engineCellType]] } : {}),
+        }
+        const nodeData: MindMapNode['data'] = {
+          tableView,
+          table: tableData,
+        }
+
+        const existingNode = findNodeInMindMap(doc.root, nodeId)
+        if (existingNode) {
+          existingNode.text = typeof req.label === 'string' ? req.label : existingNode.text
+          existingNode.data = nodeData
+        } else {
+          doc.root.children.push(
+            createMindMapNode({
+              id: nodeId,
+              parentId: doc.root.id,
+              text: typeof req.label === 'string' ? req.label : `${col!.name}:${parsed.rowId}`,
+              data: nodeData,
+            }),
+          )
+        }
+
+        const mountedMap = getDocMountedMap(docId)
+        const state: MountedCellState = {
+          docId,
+          nodeId,
+          pointerUri,
+          datasetId: parsed.datasetId,
+          rowId: parsed.rowId,
+          columnId: parsed.columnId,
+          elementId: bound.elementId,
+          mode,
+          ...(pinnedRevision !== undefined ? { pinnedRevision } : {}),
+          sourceRevision: sourceRev,
+          status: mode === 'frozen' && pinnedRevision !== sourceRev ? 'frozen-pinned' : 'resolved',
+          stale: mode === 'frozen' && pinnedRevision !== sourceRev,
+          cachedValue: rawValue,
+          ...(cellType ? { cachedCellType: { ...cellType } } : {}),
+          renderedHtml,
+        }
+        mountedMap.set(nodeId, state)
+
+        selectionSvc.emitSelection({
+          kind: 'node',
+          itemIds: [nodeId],
+          primaryId: nodeId,
+          metadata: {
+            docId,
+            pointerUri,
+            elementId: bound.elementId,
+            mode,
+          },
+        })
+
+        return {
+          ok: true,
+          docId,
+          nodeId,
+          state: { ...state },
+          tableView,
+          table: tableData,
+        }
+      }
+
+      case 'syncMapViews': {
+        const mountedMap = getDocMountedMap(docId)
+        const doc = getOrCreateMapDoc(docId)
+        if (!isUniStorageEnabled()) {
+          const warnings: Array<{ nodeId: string; code: string; message: string; preservedCache: boolean }> = []
+          for (const st of mountedMap.values()) {
+            st.status = 'UNISTORAGE_DISABLED'
+            st.warning = 'UniStorage 已停用，保留已缓存视图并暂停源同步'
+            warnings.push({
+              nodeId: st.nodeId,
+              code: 'UNISTORAGE_DISABLED',
+              message: st.warning,
+              preservedCache: true,
+            })
+          }
+          return {
+            ok: false,
+            fallback: true,
+            reason: 'UNISTORAGE_DISABLED',
+            docId,
+            preservedCachedViews: mountedMap.size,
+            nodes: [...mountedMap.values()].map(s => ({ ...s })),
+            warnings,
+          }
+        }
+
+        const warnings: Array<{ nodeId: string; code: string; message: string; preservedCache: boolean }> = []
+        const datasetCache = new Map<string, Awaited<ReturnType<typeof readDatasetWithTensor>>>()
+        for (const st of mountedMap.values()) {
+          let dsRes = datasetCache.get(st.datasetId)
+          if (!dsRes) {
+            dsRes = await readDatasetWithTensor(st.datasetId, serverUrl)
+            datasetCache.set(st.datasetId, dsRes)
+          }
+          if (!dsRes.ok) {
+            st.status = 'MISSING_SOURCE'
+            st.warning = dsRes.message
+            warnings.push({
+              nodeId: st.nodeId,
+              code: 'MISSING_SOURCE',
+              message: dsRes.message,
+              preservedCache: true,
+            })
+            continue
+          }
+
+          const ds = dsRes.dataset
+          const row = ds.rows.find(r => r.id === st.rowId)
+          const col = ds.columns.find(c => c.id === st.columnId)
+          const bound = ds.tensorBinding?.elements.find(
+            e => e.rowId === st.rowId && e.columnId === st.columnId,
+          )
+          const hasCell = Boolean(row && col && Object.prototype.hasOwnProperty.call(row.cells, col.id))
+          if (!hasCell || !bound || bound.elementId !== st.elementId) {
+            st.status = 'MISSING_SOURCE'
+            st.warning = '源单元格已被删除或元素 ID 不匹配，拒绝静默重定向至其他位置'
+            warnings.push({
+              nodeId: st.nodeId,
+              code: 'MISSING_SOURCE',
+              message: st.warning,
+              preservedCache: true,
+            })
+            continue
+          }
+
+          const currentRev = ds.tensorBinding?.revision ?? 1
+          st.sourceRevision = currentRev
+          st.warning = undefined
+
+          if (st.mode === 'frozen' && st.pinnedRevision !== undefined) {
+            st.stale = currentRev !== st.pinnedRevision
+            st.status = st.stale ? 'frozen-pinned' : 'resolved'
+            continue
+          }
+
+          const nextValue = String(row!.cells[col!.id] ?? '')
+          const nextCellType = row!.cellTypes?.[col!.id]
+          st.cachedValue = nextValue
+          st.cachedCellType = nextCellType ? { ...nextCellType } : undefined
+          st.renderedHtml = renderCellPreviewHtml(nextValue, nextCellType)
+          st.stale = false
+          st.status = 'resolved'
+
+          const node = findNodeInMindMap(doc.root, st.nodeId)
+          if (node) {
+            const engineCellType = nextCellType
+              ? nextCellType.kind === 'code'
+                ? ({ kind: 'code' as const, language: nextCellType.language || 'plaintext' })
+                : ({ kind: 'formula' as const })
+              : undefined
+            node.data = {
+              ...(node.data ?? {}),
+              table: {
+                header: [col!.name],
+                rows: [[nextValue]],
+                ...(engineCellType ? { cellTypes: [[engineCellType]] } : {}),
+              },
+            }
+          }
+        }
+
+        return {
+          ok: true,
+          docId,
+          nodes: [...mountedMap.values()].map(s => ({ ...s })),
+          warnings,
+        }
+      }
+
+      case 'prepareWriteback': {
+        if (!isUniStorageEnabled()) {
+          return {
+            ok: false,
+            fallback: true,
+            reason: 'UNISTORAGE_DISABLED',
+            targetUnchanged: true,
+            message: 'UniStorage 已停用，禁止提交源表写回。',
+          }
+        }
+        const nodeId = String(req.nodeId ?? '')
+        const proposedValue = String(req.editedText ?? '')
+        const st = getDocMountedMap(docId).get(nodeId)
+        if (!st) {
+          return { ok: false, code: 'NOT_FOUND', message: `未找到已挂载节点: ${nodeId}` }
+        }
+        const dsRes = await readDatasetWithTensor(st.datasetId, serverUrl)
+        if (!dsRes.ok) {
+          return { ok: false, code: 'MISSING_SOURCE', message: dsRes.message, targetUnchanged: true }
+        }
+        const ds = dsRes.dataset
+        const row = ds.rows.find(r => r.id === st.rowId)
+        const col = ds.columns.find(c => c.id === st.columnId)
+        const bound = ds.tensorBinding?.elements.find(
+          e => e.rowId === st.rowId && e.columnId === st.columnId,
+        )
+        if (!row || !col || !bound || bound.elementId !== st.elementId) {
+          return { ok: false, code: 'MISSING_SOURCE', message: '目标单元格缺失或元素 ID 不匹配', targetUnchanged: true }
+        }
+
+        const baseRevision = ds.tensorBinding?.revision ?? 1
+        const currentValue = String(row.cells[col.id] ?? '')
+        const docKey = writebackDocKeyFor(docId, nodeId)
+        const docSnap = documents.openDocument({
+          uri: docKey,
+          scheme: 'unimap-wb',
+          viewType: 'unimap.writeback',
+          ownerModuleId: api.id,
+          content: currentValue,
+          activate: false,
+        })
+        const staged = documents.stageDocumentDraft({
+          moduleId: api.id,
+          docKey: docSnap.docKey,
+          content: proposedValue,
+        })
+        const operationId = `wb_${++writebackSeq}_${createHash('sha256').update(`${docId}:${nodeId}:${proposedValue}`).digest('hex').slice(0, 8)}`
+        const preview: WritebackPreviewState = {
+          operationId,
+          docId,
+          nodeId,
+          docKey: docSnap.docKey,
+          workspaceId: docSnap.workspaceId,
+          datasetId: st.datasetId,
+          rowId: st.rowId,
+          columnId: st.columnId,
+          elementId: st.elementId,
+          baseRevision,
+          currentValue,
+          proposedValue,
+          createdAt: Date.now(),
+        }
+        writebackPreviews.set(operationId, preview)
+        return {
+          ok: true,
+          preview,
+          draftVersion: staged.draftVersion,
+        }
+      }
+
+      case 'cancelWriteback': {
+        const operationId = String(req.operationId ?? '')
+        const preview = writebackPreviews.get(operationId)
+        if (!preview) {
+          return { ok: false, code: 'NOT_FOUND', message: `未找到待写回预览: ${operationId}` }
+        }
+        writebackPreviews.delete(operationId)
+        const recovered = documents.recoverDraft<{ content: string }>({
+          workspaceId: preview.workspaceId,
+          docKey: preview.docKey,
+          moduleId: api.id,
+          kind: 'document',
+        })
+        return {
+          ok: true,
+          cancelled: true,
+          operationId,
+          targetUnchanged: true,
+          draftPreserved: Boolean(recovered),
+          preservedContent: recovered?.payload?.content,
+        }
+      }
+
+      case 'commitWriteback': {
+        if (!isUniStorageEnabled()) {
+          return {
+            ok: false,
+            fallback: true,
+            reason: 'UNISTORAGE_DISABLED',
+            targetUnchanged: true,
+          }
+        }
+        const operationId = String(req.operationId ?? '')
+        const preview = writebackPreviews.get(operationId)
+        if (!preview) {
+          return { ok: false, code: 'NOT_FOUND', message: `未找到待写回预览: ${operationId}` }
+        }
+        const dsRes = await readDatasetWithTensor(preview.datasetId, serverUrl)
+        if (!dsRes.ok) {
+          return { ok: false, code: 'MISSING_SOURCE', message: dsRes.message, targetUnchanged: true, draftPreserved: true }
+        }
+        const ds = dsRes.dataset
+        const currentRevision = ds.tensorBinding?.revision ?? 1
+        const bound = ds.tensorBinding?.elements.find(
+          e => e.rowId === preview.rowId && e.columnId === preview.columnId,
+        )
+        if (!bound || bound.elementId !== preview.elementId) {
+          return {
+            ok: false,
+            code: 'MISSING_SOURCE',
+            message: '目标元素已不存在或变更，拒绝写回',
+            targetUnchanged: true,
+            draftPreserved: true,
+          }
+        }
+        const expectedRevision = typeof req.expectedRevision === 'number' ? req.expectedRevision : preview.baseRevision
+        if (currentRevision !== expectedRevision) {
+          return {
+            ok: false,
+            code: 'CONFLICT',
+            baseRevision: expectedRevision,
+            currentRevision,
+            message: `写回冲突（预期 @rev:${expectedRevision}，当前 @rev:${currentRevision}），已保留本地草稿`,
+            targetUnchanged: true,
+            draftPreserved: true,
+          }
+        }
+
+        const nextRows = ds.rows.map(r =>
+          r.id === preview.rowId
+            ? { ...r, cells: { ...r.cells, [preview.columnId]: preview.proposedValue } }
+            : r,
+        )
+        const client = getGatewayClient(serverUrl)
+        const saveRes = await client.call<{ tensorBinding?: TensorBindingModel }>('dataset', 'save', {
+          category: 'tables',
+          id: preview.datasetId,
+          data: {
+            ...ds,
+            id: preview.datasetId,
+            rows: nextRows,
+            updatedAt: Date.now(),
+          },
+          includeTensor: true,
+        })
+        const newRevision = saveRes?.tensorBinding?.revision ?? currentRevision + 1
+        await documents.saveDocument({
+          moduleId: api.id,
+          docKey: preview.docKey,
+          persist: async () => ({ revision: String(newRevision) }),
+        })
+        writebackPreviews.delete(operationId)
+
+        const st = getDocMountedMap(preview.docId).get(preview.nodeId)
+        if (st && st.mode === 'live') {
+          st.cachedValue = preview.proposedValue
+          st.sourceRevision = newRevision
+          st.renderedHtml = renderCellPreviewHtml(preview.proposedValue, st.cachedCellType)
+        }
+        return {
+          ok: true,
+          committed: true,
+          operationId,
+          newRevision,
+          value: preview.proposedValue,
+        }
+      }
+
+      case 'getWritebackDraft': {
+        const nodeId = String(req.nodeId ?? '')
+        const wsId = bus.getActiveWorkspace()?.workspaceId || 'empty-window'
+        const rawUri = writebackDocKeyFor(docId, nodeId)
+        const existingDoc = documents.getDocument({ uri: rawUri })
+        if (existingDoc) {
+          const rec = documents.recoverDraft<{ content: string; uri?: string }>({
+            workspaceId: wsId,
+            docKey: existingDoc.docKey,
+            moduleId: api.id,
+            kind: 'document',
+          })
+          return {
+            ok: Boolean(rec),
+            docKey: existingDoc.docKey,
+            draft: rec?.payload,
+            draftVersion: rec?.draftVersion,
+          }
+        }
+        const matches = documents.listRecoverableDrafts({ workspaceId: wsId, moduleId: api.id })
+        const hit = matches.find(d => {
+          const p = d.payload as { readonly uri?: unknown } | undefined
+          return p && p.uri === rawUri
+        })
+        return {
+          ok: Boolean(hit),
+          docKey: hit?.docKey ?? rawUri,
+          draft: hit?.payload,
+          draftVersion: hit?.draftVersion,
+        }
+      }
+
+      case 'getDocSnapshot': {
+        const doc = getOrCreateMapDoc(docId)
+        const mounted = [...getDocMountedMap(docId).values()].map(s => ({ ...s }))
+        return {
+          ok: true,
+          docId: doc.id,
+          document: doc,
+          mounted,
+          unistorageEnabled: isUniStorageEnabled(),
+          uniditEnabled: isUniditEnabled(),
+        }
+      }
+
+      case 'exportUm': {
+        const doc = getOrCreateMapDoc(docId)
+        const raw = serializeUmFile(doc, { format: 'json', modified: 0 })
+        return { ok: true, docId: doc.id, content: raw }
+      }
+
+      case 'openOfflineUm': {
+        const rawContent = String(req.content ?? '')
+        if (!rawContent.trim()) {
+          return { ok: false, code: 'READBACK_FAILED', message: '离线 .um 内容为空' }
+        }
+        try {
+          const parsed = parseUmFile(rawContent, 'offline.um')
+          if (!isMindMapDocument(parsed.document)) {
+            return { ok: false, code: 'READBACK_FAILED', message: '离线 .um 文档结构无效' }
+          }
+          const nodes = parsed.document.root.children.map(child => ({
+            id: child.id,
+            kind: inferCellKindFromNode(child),
+            text: child.text,
+            data: child.data,
+          }))
+          return {
+            ok: true,
+            offlineVerified: true,
+            docId: parsed.document.id,
+            title: parsed.document.name,
+            nodes,
+          }
+        } catch (err) {
+          return {
+            ok: false,
+            code: 'READBACK_FAILED',
+            message: err instanceof Error ? err.message : String(err),
+          }
+        }
+      }
+
+      case 'getState':
+      default:
+        return {
+          ok: true,
+          moduleId,
+          canonicalId: api.id,
+          unistorageEnabled: isUniStorageEnabled(),
+          uniditEnabled: isUniditEnabled(),
+          docCount: mapDocs.size,
+          pendingWritebacks: writebackPreviews.size,
         }
     }
   })

@@ -161,6 +161,29 @@ export async function setup(api: SubpluginApi): Promise<void> {
             const data = await controller.loadFromGateway(active.sessionId, opts.serverUrl)
             return { ok: true, moduleId, commandId: 'unidataset.reloadDatasetItem', data }
         },
+        'unidataset.deleteDatasetItem': async (arg?: unknown) => {
+            const opts = extractDatasetArg(arg)
+            if (opts.id) {
+                const client = controller.getGatewayClient(opts.serverUrl)
+                const res = await client.call<Record<string, unknown>>('dataset', 'delete', {
+                    category: opts.category ?? 'tables',
+                    id: opts.id,
+                })
+                return {
+                    ok: true,
+                    moduleId,
+                    canonicalId: api.id,
+                    commandId: 'unidataset.deleteDatasetItem',
+                    ...res,
+                }
+            }
+            return {
+                ok: true,
+                moduleId,
+                canonicalId: api.id,
+                commandId: 'unidataset.deleteDatasetItem',
+            }
+        },
         'unidataset.migrateToUniMaterials': async () => {
             if (!isUniStorageAvailable()) {
                 return {
@@ -323,6 +346,93 @@ export async function setup(api: SubpluginApi): Promise<void> {
                 return controller.renderCell(String(req.sessionId), String(req.rowId), String(req.colId))
             case 'copyCellRef':
                 return controller.copyCellRef(String(req.sessionId), String(req.rowId), String(req.colId))
+            case 'copyRevisionCellRef': {
+                const base = await controller.copyCellRef(String(req.sessionId), String(req.rowId), String(req.colId))
+                if (!base.ok || !base.uri) return base
+                const mode = req.mode === 'frozen' ? 'frozen' : 'live'
+                const rev = mode === 'frozen' ? Number(req.revision ?? base.revision ?? 1) : undefined
+                const suffix = mode === 'frozen' ? `@rev:${rev}` : '@rev:live'
+                return {
+                    ...base,
+                    mode,
+                    revision: mode === 'frozen' ? rev : base.revision,
+                    revisionUri: `${base.uri}${suffix}`,
+                }
+            }
+            case 'deleteRow': {
+                const sessionId = String(req.sessionId)
+                const rowId = String(req.rowId)
+                const serverUrl = typeof req.serverUrl === 'string' ? req.serverUrl : undefined
+                const snap = controller.getSnapshot(sessionId)
+                const nextRows = snap.rows.filter((r) => r.id !== rowId)
+                if (nextRows.length === snap.rows.length) {
+                    return { ok: false, reason: 'ROW_NOT_FOUND', snapshot: snap }
+                }
+                const client = controller.getGatewayClient(serverUrl)
+                await client.call('dataset', 'save', {
+                    category: snap.category,
+                    id: snap.id,
+                    data: {
+                        id: snap.id,
+                        name: snap.name,
+                        columns: snap.columns,
+                        rows: nextRows,
+                        updatedAt: Date.now(),
+                    },
+                    includeTensor: true,
+                })
+                await controller.loadFromGateway(sessionId, serverUrl)
+                return { ok: true, snapshot: controller.getSnapshot(sessionId) }
+            }
+            case 'deleteCell': {
+                const sessionId = String(req.sessionId)
+                const rowId = String(req.rowId)
+                const colId = String(req.colId)
+                const serverUrl = typeof req.serverUrl === 'string' ? req.serverUrl : undefined
+                const snap = controller.getSnapshot(sessionId)
+                let changed = false
+                const nextRows = snap.rows.map((r) => {
+                    if (r.id !== rowId) return r
+                    if (!Object.prototype.hasOwnProperty.call(r.cells, colId)) return r
+                    changed = true
+                    const nextCells = { ...r.cells }
+                    delete nextCells[colId]
+                    const nextCellTypes = r.cellTypes ? { ...r.cellTypes } : undefined
+                    if (nextCellTypes) delete nextCellTypes[colId]
+                    return {
+                        ...r,
+                        cells: nextCells,
+                        ...(nextCellTypes && Object.keys(nextCellTypes).length > 0 ? { cellTypes: nextCellTypes } : {}),
+                    }
+                })
+                if (!changed) {
+                    return { ok: false, reason: 'CELL_NOT_FOUND', snapshot: snap }
+                }
+                const client = controller.getGatewayClient(serverUrl)
+                await client.call('dataset', 'save', {
+                    category: snap.category,
+                    id: snap.id,
+                    data: {
+                        id: snap.id,
+                        name: snap.name,
+                        columns: snap.columns,
+                        rows: nextRows,
+                        updatedAt: Date.now(),
+                    },
+                    includeTensor: true,
+                })
+                await controller.loadFromGateway(sessionId, serverUrl)
+                return { ok: true, snapshot: controller.getSnapshot(sessionId) }
+            }
+            case 'deleteDataset': {
+                const serverUrl = typeof req.serverUrl === 'string' ? req.serverUrl : undefined
+                const client = controller.getGatewayClient(serverUrl)
+                const res = await client.call<Record<string, unknown>>('dataset', 'delete', {
+                    category: (req.category as DatasetCategory) || 'tables',
+                    id: String(req.id),
+                })
+                return { ok: true, ...res }
+            }
             case 'getSnapshot':
                 return controller.getSnapshot(String(req.sessionId))
             default:
