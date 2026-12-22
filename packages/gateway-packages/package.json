@@ -4,7 +4,10 @@
   "description": "Local UniGateway package planning, verification and offline installation",
   "type": "module",
   "engines": { "node": ">=24" },
-  "exports": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./update": "./src/update.mjs"
+  },
   "files": ["src"],
   "scripts": {
     "build": "node --check src/index.mjs",
