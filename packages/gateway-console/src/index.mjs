@@ -16,3 +16,21 @@ export {
   startDaemon,
   stopDaemon,
 } from './daemon.mjs'
+export {
+  ONBOARDING_ERROR_CATALOG,
+  OnboardingContractError,
+  detectOnboardingEnvironment,
+  onboardingPaths,
+  runInteractiveWizard,
+  runNonInteractiveOnboarding,
+  runOnboardingWizard,
+} from './onboardingWizard.mjs'
+export {
+  DEFAULT_DIST_ONBOARDING_DIR,
+  DEFAULT_WORKBENCH_DIST_DIR,
+  detectGuiAvailability,
+  launchGuiOnboarding,
+  loadOnboardingUiBundle,
+  startGuiOnboardingServer,
+  startWorkbenchStaticServer,
+} from './guiOnboarding.mjs'

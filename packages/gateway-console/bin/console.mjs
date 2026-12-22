@@ -33,13 +33,17 @@ import {
   setUiEnabled,
 } from '@uni/gateway-packages/ui'
 import {
+  DEFAULT_DIST_ONBOARDING_DIR,
   DEFAULT_DIST_UI_DIR,
+  ONBOARDING_ERROR_CATALOG,
   checkHealth,
   cleanupStaleState,
   getDaemonStatus,
+  launchGuiOnboarding,
   launchUi,
   requestConsole,
   restartDaemon,
+  runOnboardingWizard,
   startConsole,
   startDaemon,
   stopDaemon,
@@ -128,6 +132,26 @@ const CODE_TO_EXIT = Object.freeze({
   SOURCE_FAILED: EXIT_CODES.DEGRADED,
   ENOSPC: EXIT_CODES.DEGRADED,
   EADDRINUSE: EXIT_CODES.DEGRADED,
+  INVALID_ONBOARDING_INPUT: EXIT_CODES.USAGE,
+  INVALID_TRANSITION: EXIT_CODES.USAGE,
+  MISSING_CONFIRMATION: EXIT_CODES.CANCELLED,
+  PLAN_DIGEST_MISMATCH: EXIT_CODES.PLAN_ERROR,
+  VERSION_INCOMPATIBLE: EXIT_CODES.PLAN_ERROR,
+  RESUME_CONFLICT: EXIT_CODES.CONFLICT,
+  EXISTING_STATE_CONFLICT: EXIT_CODES.CONFLICT,
+  INSTALL_INTERRUPTED: EXIT_CODES.CONFLICT,
+  UNVERIFIED_ARTIFACT: EXIT_CODES.SECURITY,
+  UNSAFE_INSTALL_PATH: EXIT_CODES.SECURITY,
+  PERMISSION_DENIED: EXIT_CODES.UNAUTHORIZED,
+  INSTANCE_NOT_FOUND: EXIT_CODES.NOT_RUNNING,
+  ONBOARDING_ASSETS_MISSING: EXIT_CODES.UI_MISSING,
+  INVALID_ONBOARDING_MANIFEST: EXIT_CODES.SECURITY,
+  MISSING_TOOLCHAIN: EXIT_CODES.DEGRADED,
+  NETWORK_UNAVAILABLE: EXIT_CODES.DEGRADED,
+  PROXY_ERROR: EXIT_CODES.DEGRADED,
+  DISK_SPACE_INSUFFICIENT: EXIT_CODES.DEGRADED,
+  REMOTE_UNREACHABLE: EXIT_CODES.DEGRADED,
+  GUI_DISPLAY_UNAVAILABLE: EXIT_CODES.DEGRADED,
 })
 
 const KNOWN_COMMANDS = Object.freeze([
@@ -170,7 +194,7 @@ const COMMAND_HELP = Object.freeze({
   help: 'help [COMMAND] [--json] — Show CLI usage, commands, exit codes, and reserved names',
   version: 'version [--json] — Show UniGateway CLI version, Management API version, and runtime info',
   quickstart:
-    'quickstart [--config FILE] [--bundle FILE] [--profile knowledge|research|automation] [--with-ui] [--yes|--no|--dry-run] [--json] — Non-interactive or prompted first-run setup',
+    'quickstart [--wizard|--cli|--gui] [--config FILE] [--bundle FILE] [--profile NAME] [--combination NAME] [--engines LIST] [--with-ui] [--with-workbench] [--resume] [--attach-existing] [--no-browser] [--auto-fallback-cli] [--yes|--no|--dry-run] [--json] — Non-interactive, terminal wizard, or GUI first-run setup',
   serve:
     'serve [--daemon|-d] [--with-ui [--open]] [--ui-dir DIR] [--config FILE] [--port N] [--rpc-port N] [--json] — Run management server in foreground or detached daemon',
   start:
@@ -266,7 +290,15 @@ function recoveryHint(code) {
     case 'DIGEST_MISMATCH':
     case 'BAD_SIGNATURE':
     case 'UNKNOWN_PUBLISHER':
+    case 'UNVERIFIED_ARTIFACT':
+    case 'UNSAFE_INSTALL_PATH':
       return "Do not bypass verification. Inspect state directory permissions (0700/0600) or run 'repair' with a signed bundle."
+    case 'ONBOARDING_ASSETS_MISSING':
+      return "GUI onboarding assets (dist-onboarding/) are missing. Pass --onboarding-ui-dir DIR or run 'quickstart --wizard' / 'quickstart --cli'."
+    case 'GUI_DISPLAY_UNAVAILABLE':
+      return "Graphical display or browser is unavailable. Run './unigateway quickstart --cli' or './unigateway quickstart --wizard' for terminal onboarding."
+    case 'MISSING_CONFIRMATION':
+      return 'No changes were applied. Re-run with --yes (or --dry-run to preview) to proceed.'
     default:
       return undefined
   }
@@ -700,7 +732,117 @@ async function runProbeAll(stateDir, uiInfo, strict) {
   console.log(JSON.stringify(report))
 }
 
+function buildWizardArgv({ stateDir, configFile, withUi, values }) {
+  const argv = ['--state-dir', stateDir]
+  if (configFile) argv.push('--config', configFile)
+  if (values.bundle) argv.push('--bundle', values.bundle)
+  if (values.profile) argv.push('--profile', values.profile)
+  if (values.combination) argv.push('--combination', values.combination)
+  if (values.engines) argv.push('--engines', values.engines)
+  if (values['ui-dir']) argv.push('--ui-dir', values['ui-dir'])
+  if (values['workbench-dir']) argv.push('--workbench-dir', values['workbench-dir'])
+  if (values['remote-id']) argv.push('--remote-id', values['remote-id'])
+  if (values['remote-url']) argv.push('--remote-url', values['remote-url'])
+  if (values['plan-digest']) argv.push('--plan-digest', values['plan-digest'])
+  if (values['non-interactive']) argv.push('--non-interactive')
+  if (values.yes || values.confirm) argv.push('--yes')
+  if (values.no) argv.push('--no')
+  if (values.cancel) argv.push('--cancel')
+  if (values['dry-run']) argv.push('--dry-run')
+  if (values.resume) argv.push('--resume')
+  if (values['attach-existing']) argv.push('--attach-existing')
+  if (withUi) argv.push('--with-ui')
+  if (values['with-workbench']) argv.push('--with-workbench')
+  if (values['skip-sample']) argv.push('--skip-sample')
+  if (values.json) argv.push('--json')
+  return argv
+}
+
 async function runQuickstart({ stateDir, configFile, port, rpcPort, withUi, uiInfo, values, ttlMs }) {
+  const useWizard = values.wizard === true || values.cli === true
+  const useGui = values.gui === true
+  if (useWizard && useGui) {
+    fail('INVALID_REQUEST', 'Cannot combine --wizard/--cli with --gui')
+  }
+
+  if (useWizard) {
+    if (withUi && !uiInfo.installed) {
+      fail('UI_ASSETS_MISSING', uiInfo.installHint)
+    }
+    const wizardArgv = buildWizardArgv({ stateDir, configFile, withUi, values })
+    const result = await runOnboardingWizard(wizardArgv, {
+      overrides: { daemonEntrypoint: fileURLToPath(import.meta.url) },
+    })
+    if (result?.cancelled) {
+      fail('CANCELLED', result.message || 'Quickstart cancelled by user; no changes were made')
+    }
+    const isNonInteractive =
+      values['non-interactive'] === true ||
+      values['dry-run'] === true ||
+      values.yes === true ||
+      values.confirm === true ||
+      values.resume === true ||
+      !process.stdin.isTTY
+    if (isNonInteractive && !values.json) {
+      console.log(JSON.stringify(result))
+    }
+    return
+  }
+
+  if (useGui) {
+    if (values.no || values.cancel) {
+      fail('CANCELLED', 'Quickstart cancelled by user; no changes were made')
+    }
+    const cliArgs = buildWizardArgv({ stateDir, configFile, withUi, values }).filter(arg => arg !== '--json')
+    const result = await launchGuiOnboarding({
+      stateDir,
+      configFile,
+      bundlePath: values.bundle,
+      uiSourceDir: values['ui-dir'],
+      workbenchDir: values['workbench-dir'],
+      onboardingUiDir: values['onboarding-ui-dir'] ?? DEFAULT_DIST_ONBOARDING_DIR,
+      port,
+      openBrowser: values['no-browser'] !== true,
+      autoFallbackCli: values['auto-fallback-cli'] === true,
+      skipSample: values['skip-sample'] === true,
+      daemonEntrypoint: fileURLToPath(import.meta.url),
+      cliArgs,
+    })
+    if (result.fallbackToCli) {
+      if (values['auto-fallback-cli'] === true) {
+        if (result.cliResult?.cancelled) {
+          fail('CANCELLED', result.cliResult.message || 'Quickstart cancelled by user; no changes were made')
+        }
+        if (values.json) {
+          console.log(JSON.stringify(result))
+        }
+        return
+      }
+      fail(
+        'GUI_DISPLAY_UNAVAILABLE',
+        `${ONBOARDING_ERROR_CATALOG.GUI_DISPLAY_UNAVAILABLE.message} (${result.reason})`,
+        { exitCode: EXIT_CODES.DEGRADED },
+      )
+    }
+    const closeGui = () => {
+      void result.server.close()
+    }
+    process.once('SIGTERM', closeGui)
+    process.once('SIGINT', closeGui)
+    console.log(
+      JSON.stringify({
+        ok: true,
+        launched: true,
+        origin: result.origin,
+        launchUrl: result.launchUrl,
+        bundleDigest: result.bundleDigest,
+        browserOpened: result.browserOpened,
+        stateDir: result.server.stateDir,
+      }),
+    )
+    return
+  }
+
   if (values.no || values.cancel) {
     fail('CANCELLED', 'Quickstart cancelled by user; no changes were made')
   }
@@ -856,6 +998,20 @@ async function main() {
       ttl: { type: 'string' },
       'ttl-ms': { type: 'string' },
       'plan-digest': { type: 'string' },
+      wizard: { type: 'boolean' },
+      cli: { type: 'boolean' },
+      gui: { type: 'boolean' },
+      combination: { type: 'string' },
+      engines: { type: 'string' },
+      'with-workbench': { type: 'boolean' },
+      'workbench-dir': { type: 'string' },
+      'onboarding-ui-dir': { type: 'string' },
+      resume: { type: 'boolean' },
+      'attach-existing': { type: 'boolean' },
+      'remote-id': { type: 'string' },
+      'remote-url': { type: 'string' },
+      'skip-sample': { type: 'boolean' },
+      'auto-fallback-cli': { type: 'boolean' },
       scope: { type: 'string' },
       limit: { type: 'string' },
       id: { type: 'string' },
