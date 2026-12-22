@@ -163,6 +163,25 @@ importers:
         specifier: workspace:*
         version: link:../platform-contracts
 
+  packages/operation-entries:
+    dependencies:
+      '@uni/platform-contracts':
+        specifier: workspace:*
+        version: link:../platform-contracts
+      '@uni/uni-mcp':
+        specifier: workspace:*
+        version: link:../uni-mcp
+      '@uni/view-sdk':
+        specifier: workspace:*
+        version: link:../view-sdk
+    devDependencies:
+      '@uni/unigateway':
+        specifier: workspace:*
+        version: link:../unigateway
+      typescript:
+        specifier: ~5.6.3
+        version: 5.6.3
+
   packages/pi-agent:
     dependencies:
       partial-json:

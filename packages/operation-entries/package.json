@@ -1,0 +1,26 @@
+{
+  "name": "@uni/operation-entries",
+  "version": "0.1.0",
+  "description": "Union operation adapters for VS Code, workflow nodes and UniMCP",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./mcp": "./src/mcp.mjs",
+    "./view": "./src/view.mjs"
+  },
+  "files": ["src", "examples"],
+  "scripts": {
+    "build": "node --check src/index.mjs && node --check src/mcp.mjs && node --check src/view.mjs && tsc --module NodeNext --strict --noEmit src/*.d.mts",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@uni/platform-contracts": "workspace:*",
+    "@uni/view-sdk": "workspace:*",
+    "@uni/uni-mcp": "workspace:*"
+  },
+  "devDependencies": {
+    "@uni/unigateway": "workspace:*",
+    "typescript": "~5.6.3"
+  },
+  "license": "MIT"
+}

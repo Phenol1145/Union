@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1, "id": "example.notes", "version": "1.0.0", "host": "unidataengine",
+  "kind": "plugin", "platforms": ["*"], "dependencies": {}, "conflicts": [],
+  "operations": [
+    {
+      "id": "notes.read.v1", "ns": "vault", "method": "readNote", "provider": "example.notes",
+      "contractVersion": "1.0.0", "mode": "sync", "permissions": ["read"], "entries": ["vscode","workflow","mcp"],
+      "input": {"type":"object","properties":{"key":{"type":"string"}},"required":["key"]},
+      "output": {"type":"string"}
+    },
+    {
+      "id": "notes.write.v1", "ns": "vault", "method": "writeNote", "provider": "example.notes",
+      "contractVersion": "1.0.0", "mode": "sync", "permissions": ["write"], "entries": ["vscode","workflow","mcp"],
+      "input": {"type":"object","properties":{"key":{"type":"string"},"text":{"type":"string"}},"required":["key","text"]},
+      "output": {"type":"boolean"}
+    },
+    {
+      "id": "notes.submit.v1", "ns": "vault", "method": "submitIndex", "provider": "example.notes",
+      "contractVersion": "1.0.0", "mode": "task", "permissions": ["execute"], "entries": ["vscode","workflow","mcp"],
+      "input": {"type":"object","properties":{"key":{"type":"string"},"operationId":{"type":"string"}},"required":["key","operationId"]},
+      "output": {"type":"object","properties":{"taskId":{"type":"string"}},"required":["taskId"]}
+    }
+  ]
+}
