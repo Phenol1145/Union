@@ -271,7 +271,9 @@ jobs:
         if: needs.plan.outputs.mode == 'candidate' && runner.os == 'Linux'
         env:
           UNION_TEST_HEADED: '1'
-        run: xvfb-run -a python -I -B apps/unimap-desktop/test/workspaceBrowser.py
+        run: |
+          xvfb-run -a python -I -B apps/unimap-desktop/test/workspaceBrowser.py
+          python -I -B apps/unimap-desktop/test/coeditBrowser.py
 
       - name: Upload basic/plugins report
         if: always()

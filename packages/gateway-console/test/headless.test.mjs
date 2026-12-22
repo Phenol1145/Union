@@ -51,6 +51,32 @@ async function runCli(args, env = {}, cwd = tmpdir()) {
   return { stdout: stdout.trim(), stderr: stderr.trim(), json: stdout.trim() ? JSON.parse(stdout.trim()) : null }
 }
 
+test('detached gateway relinquishes its workers after losing the state lock', {timeout: 20000}, async t => {
+  const { stateDir, configFile } = environment(t)
+  const { pid, instanceId } = await startDaemon({stateDir, configFile})
+  try {
+    const run = async (...args) => (await runCli(['--state-dir', stateDir, ...args])).json
+    const plan = await run('plan', 'install', data + '@1.0.0')
+    await run('apply', plan.id)
+    const worker = (await run('status')).engines.find(row => row.id === data)
+    assert.ok(Number.isSafeInteger(worker?.pid) && worker.pid > 0 && isPidAlive(worker.pid))
+    const lock = join(stateDir, 'console.lock')
+    const current = JSON.parse(readFileSync(lock, 'utf8'))
+    assert.equal(current.instanceId, instanceId)
+    assert.equal(current.pid, pid)
+    // Another instance now owns this path. Never delete the replacement lock.
+    writeFileSync(lock, JSON.stringify({ ...current, instanceId: 'replacement', pid: process.pid }))
+    for (let i = 0; i < 100 && isPidAlive(pid); ++i) {
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+    assert.equal(isPidAlive(pid), false, 'unowned gateway still alive')
+    assert.equal(isPidAlive(worker.pid), false, 'unowned worker still alive')
+    assert.equal(JSON.parse(readFileSync(lock, 'utf8')).instanceId, 'replacement')
+  } finally {
+    if (isPidAlive(pid)) process.kill(pid, 'SIGTERM')
+  }
+})
+
 test('headless mode starts with zero UI files, zero engines, exposes sanitized /health, and blocks UI/session routes', async t => {
   const root = mkdtempSync(join(tmpdir(), 'union-headless-alone-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))

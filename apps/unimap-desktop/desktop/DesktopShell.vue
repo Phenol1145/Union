@@ -500,7 +500,7 @@
           </div>
           <button class="drawer-icon-btn" @click="workspaceModalOpen = false"><X :size="15" /></button>
         </div>
-        <div class="modal-body">
+        <div class="modal-body module-list-scroll">
           <div class="ws-list">
             <div
               v-for="ws in session.workspaces"
@@ -541,6 +541,24 @@
               新建并切换
             </button>
           </div>
+
+          <section v-if="activeWorkspace?.kind === 'local'" class="ws-transfer">
+            <strong>换端口或重装前备份</strong>
+            <p>在原地址导出当前工作区，在新地址选择备份文件。仅含已保存的导图、表格、文献、图数据、代码切片和类型，不含连接、授权、草稿或其他模块缓存。文件为明文，请妥善保管。</p>
+            <div class="ws-create-box">
+              <button class="secondary-btn" data-testid="workspace-export-btn" :disabled="transferBusy" @click="downloadWorkspace">导出当前工作区</button>
+              <button class="secondary-btn" :disabled="transferBusy" @click="backupInput?.click()">选择备份文件</button>
+              <input ref="backupInput" hidden type="file" accept=".json" data-testid="workspace-import-file" @change="previewWorkspace" />
+            </div>
+            <p v-if="transferError" role="alert" data-testid="workspace-backup-error">{{ transferError }}</p>
+            <div v-if="backupPreview" data-testid="workspace-import-preview">
+              <p>「{{ backupPreview.name }}」有 {{ backupPreview.records.documents.length }} 份文档、{{ backupPreview.records.literature.length }} 段摘录、{{ backupPreview.records.datasets.length + Number(!!backupPreview.table) }} 张表。仅导入可信文件，确认后创建并打开副本，原工作区保留。</p>
+              <div class="ws-create-box">
+                <button class="primary-btn" data-testid="workspace-import-confirm" :disabled="transferBusy" @click="confirmWorkspace">导入到新工作区</button>
+                <button class="secondary-btn" data-testid="workspace-import-cancel" :disabled="transferBusy" @click="backupPreview = null">取消</button>
+              </div>
+            </div>
+          </section>
         </div>
       </div>
     </div>
@@ -708,7 +726,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import {
   Activity,
   AlertCircle,
@@ -737,6 +755,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import { dismissWorkbenchDraft, waitForWorkbenchWrites, workbenchDrafts } from '@/services/workbenchWrites'
+import { backupLimit, exportWorkspace, importWorkspace, parseBackup } from './shell/workspaceBackup'
 import { bindLocalWorkspace, documentService, resetVolBackend } from '@/services/db'
 import {
   DEFAULT_GATEWAY_URL,
@@ -1463,15 +1482,76 @@ async function switchToSession(next: typeof session) {
     showSyncToast('无法保存工作区状态，切换已取消。', true)
     return
   }
+  reloadWorkspace(next.activeWorkspaceId)
+}
+
+function reloadWorkspace(id: string) {
   // Reload instead of rebinding live stores. In-flight events, credentials
   // and any pending writes belong to the page that created them.
-  sessionStorage.setItem(switchKey, next.activeWorkspaceId)
+  sessionStorage.setItem(switchKey, id)
   sessionStorage.setItem('union:workbench:expanded', allModulesExpanded.value ? '1' : '0')
   const url = new URL(location.href)
   url.searchParams.delete('module')
   url.searchParams.delete('sample')
   history.replaceState(null, '', url)
   location.reload()
+}
+
+const backupInput = ref<HTMLInputElement>()
+const backupPreview = shallowRef<ReturnType<typeof parseBackup> | null>(null)
+const transferError = ref('')
+const transferBusy = ref(false)
+watch(workspaceModalOpen, () => {
+  backupPreview.value = null
+  transferError.value = ''
+})
+
+async function downloadWorkspace() {
+  if (!activeWorkspace.value || transferBusy.value) return
+  transferBusy.value = true
+  transferError.value = ''
+  try {
+    const blob = await exportWorkspace(activeWorkspace.value)
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = 'union-workspace-' + Date.now() + '.json'
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000)
+  } catch {
+    transferError.value = '未能导出。请检查本地资料、引用和备份大小（上限 32 MiB）。'
+  } finally {
+    transferBusy.value = false
+  }
+}
+
+async function previewWorkspace() {
+  const file = backupInput.value?.files?.[0]
+  if (!file || transferBusy.value) return
+  backupInput.value!.value = ''
+  transferBusy.value = true
+  backupPreview.value = null
+  transferError.value = ''
+  try {
+    if (file.size > backupLimit) throw new Error('oversize')
+    backupPreview.value = parseBackup(await file.text())
+  } catch {
+    transferError.value = '文件过大、格式或校验有误，未导入。请选择有效的工作区备份。'
+  } finally {
+    transferBusy.value = false
+  }
+}
+
+async function confirmWorkspace() {
+  if (!backupPreview.value || transferBusy.value) return
+  transferBusy.value = true
+  transferError.value = ''
+  try {
+    const restored = await importWorkspace(backupPreview.value, session)
+    reloadWorkspace(restored.id)
+  } catch {
+    transferError.value = '导入失败。请检查存储空间并重新加载，原工作区未被替换。'
+    transferBusy.value = false
+  }
 }
 
 function handleSwitchWorkspace(id: string) {
@@ -3022,6 +3102,15 @@ onUnmounted(() => {
   color: var(--color-text-secondary, #6b7280);
 }
 
+.ws-transfer {
+  border-top: 1px solid var(--color-border, #e5e7eb);
+  padding-top: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ws-transfer p { margin: 6px 0 10px; }
+.ws-transfer [role=alert] { color: var(--color-danger, #c2410c); }
 .ws-create-box {
   display: flex;
   gap: 8px;

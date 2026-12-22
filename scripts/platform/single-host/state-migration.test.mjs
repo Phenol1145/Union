@@ -1004,3 +1004,69 @@ for (const mode of ['in-place', 'sensitive-target', 'interrupted-existing', 'int
     }
   });
 }
+
+for (const interruption of ['before-restore', 'after-restore', 'after-delete']) {
+  test('rollback resumes a per-file EIO and protects edits: ' + interruption, t => {
+    const root = makeTempDir('union-rollback-');
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const opts = {
+      legacyUserDataDir: path.join(root, 'old'), targetUserDataDir: path.join(root, 'new'),
+      targetStateRoot: path.join(root, 'state'), userId: 'u', workspaceId: 'w', planId: 'resume',
+      explicitExportBundle: { drafts: [{ moduleId: 'unimap', documentPath: path.join(root, 'a.um'), content: 'draft' }] },
+    };
+    const keys = dir => path.join(dir, 'User', 'keybindings.json');
+    for (const dir of [opts.legacyUserDataDir, opts.targetUserDataDir]) fs.mkdirSync(path.dirname(keys(dir)), { recursive: true });
+    const keyFile = keys(opts.targetUserDataDir);
+    const original = '[{"key":"ctrl+j","command":"existing"}]';
+    fs.writeFileSync(keyFile, original);
+    fs.writeFileSync(keys(opts.legacyUserDataDir), '[{"key":"alt+u","command":"unikeys.leader","_unikeys":true}]');
+    const { journalPath } = executeStateMigration(opts);
+    const journal = () => JSON.parse(fs.readFileSync(journalPath));
+    const draft = Object.values(journal().completedItems).find(item => item.scopeDigest).targetFile;
+    const backup = keyFile + '.unikeys-bak';
+    const read = file => fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+    const snapshot = () => [keyFile, draft, backup, journalPath].map(read);
+    const migrated = read(keyFile);
+    const migratedDraft = read(draft);
+
+    // Fail either a target rename or the first journal commit after a successful change.
+    const rename = fs.renameSync;
+    const mock = t.mock.method(fs, 'renameSync', (src, dest) => {
+      if ((interruption === 'before-restore' && dest === keyFile) ||
+          (interruption === 'after-restore' && dest === journalPath && read(keyFile) === original) ||
+          (interruption === 'after-delete' && dest === journalPath && !fs.existsSync(draft))) {
+        throw Object.assign(new Error('interrupted rollback'), { code: 'EIO' });
+      }
+      return rename(src, dest);
+    });
+    assert.throws(() => rollbackStateMigration(opts), { code: 'EIO' });
+    mock.mock.restore();
+    const checkpoint = journal();
+    assert.equal(checkpoint.status, 'rolling-back');
+    const deleting = interruption === 'after-delete';
+    assert.deepEqual(checkpoint.rollback[deleting ? draft : keyFile], {
+      phase: 'intent',
+      fromSha256: sha256Hex(deleting ? migratedDraft : migrated),
+      toSha256: deleting ? null : sha256Hex(original),
+    });
+    assert.throws(() => executeStateMigration(opts), { code: 'CONFLICT' });
+
+    // The draft has been removed. A newly created draft, an edit to the restored
+    // or pending binding, or removal of an untouched backup must stop all writes.
+    assert.equal(read(draft), null);
+    for (const file of [draft, keyFile, backup]) {
+      const old = read(file);
+      if (file === backup) fs.unlinkSync(file);
+      else fs.writeFileSync(file, file === draft && !deleting ? migratedDraft : 'user edit');
+      const edited = snapshot();
+      assert.throws(() => rollbackStateMigration(opts), { code: 'CONFLICT' });
+      assert.deepEqual(snapshot(), edited);
+      if (old === null) fs.unlinkSync(file);
+      else fs.writeFileSync(file, old);
+    }
+    assert.equal(read(keyFile), interruption === 'after-restore' ? original : migrated);
+    assert.equal(rollbackStateMigration(opts).status, 'rolled-back');
+    assert.deepEqual(snapshot().slice(0, 3), [original, null, null]);
+    assert.equal(executeStateMigration(opts).status, 'verified');
+  });
+}

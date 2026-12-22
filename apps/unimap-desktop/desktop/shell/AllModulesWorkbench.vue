@@ -43,10 +43,11 @@
     </header>
 
     <!-- VS Code 协同编辑修订冲突检测与草稿恢复栏 -->
-    <section v-if="coeditGuardOpen" class="coedit-guard-card" data-testid="coedit-conflict-guard">
+    <section v-show="coeditGuardOpen" class="coedit-guard-card" data-testid="coedit-conflict-guard">
+      <CoeditFile :key="workspaceId" />
       <div class="coedit-head">
         <div>
-          <strong>VS Code 协同修订保护 (CrossWindowRevisionCoordinator)</strong>
+          <strong>冲突演示（仅使用示例数据）</strong>
           <span class="coedit-meta">
             当前基线 v{{ localLoadedRevision }} · 共享修订 v{{ sharedRevision }} · 文档 {{ coeditDocId }}
           </span>
@@ -66,7 +67,7 @@
             data-testid="coedit-save-workbench-btn"
             @click="() => attemptWorkbenchSave()"
           >
-            工作台保存编辑
+            模拟工作台保存
           </button>
         </div>
       </div>
@@ -96,7 +97,7 @@
             data-testid="coedit-overwrite-btn"
             @click="resolveByExplicitOverwrite"
           >
-            显式覆盖至 v{{ coeditConflict.currentRevision + 1 }}
+            示例覆盖至 v{{ coeditConflict.currentRevision + 1 }}
           </button>
         </div>
       </div>
@@ -154,6 +155,7 @@
 </template>
 
 <script setup lang="ts">
+import CoeditFile from './CoeditFile.vue'
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import { gatewayConnected, gatewayBusinessSession, gatewayUrl, gatewaySessionState, gatewayVol } from '@/services/gatewayVol'
 import { CrossWindowRevisionCoordinator, RevisionConflictError } from '@/services/offlineMigration'
@@ -430,6 +432,8 @@ onBeforeUnmount(() => {
 .state-pill.ready { padding: 2px 8px; border-radius: 999px; font-size: 11px; background: rgba(16, 185, 129, 0.14); color: #047857; font-weight: 600; }
 .module-stage-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .coedit-guard-card {
+  max-height: 58%;
+  overflow: auto;
   margin: 8px 14px 0;
   padding: 10px 12px;
   border: 1px solid var(--color-border, #d1d5db);

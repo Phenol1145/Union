@@ -190,7 +190,7 @@ function ensurePrivateDir(dirPath, rootStopDir = null) {
   }
 }
 
-export function writeFileAtomicVerified(filePath, content, rootStopDir = null) {
+export function writeFileAtomicVerified(filePath, content, rootStopDir = null, beforeRename = null) {
   const absTarget = path.resolve(filePath);
   const dir = path.dirname(absTarget);
   ensurePrivateDir(dir, rootStopDir);
@@ -215,6 +215,7 @@ export function writeFileAtomicVerified(filePath, content, rootStopDir = null) {
     if (sha256Hex(stagedBytes) !== expectedDigest) {
       throw new StateMigrationError('UNVERIFIED_PERSIST', `Staged digest mismatch for ${absTarget}`);
     }
+    beforeRename?.();
     fs.renameSync(tmpPath, absTarget);
     renamed = true;
     if (process.platform !== 'win32') {
@@ -1536,11 +1537,17 @@ function migrationWrites(journal) {
   return writes;
 }
 
-function verifyMigrationWrite(file, digest, root) {
+function migrationTargetDigest(file, root) {
   const stop = file.startsWith(path.join(root, 'subplugins') + path.sep) ? root : null;
   assertNoSymlinkInChain(file, stop);
   const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-  if (!stat?.isFile() || sha256Hex(fs.readFileSync(file)) !== digest) {
+  if (!stat) return null;
+  if (!stat.isFile()) throw new StateMigrationError('CONFLICT', 'Migration target is not a regular file.');
+  return sha256Hex(fs.readFileSync(file));
+}
+
+function verifyMigrationWrite(file, digest, root) {
+  if (migrationTargetDigest(file, root) !== digest) {
     throw new StateMigrationError('CONFLICT',
       `Migration target changed or was removed: ${file}. Preserve the current revision and reconcile it with the migration snapshot before retrying.`);
   }
@@ -1580,6 +1587,11 @@ export function executeStateMigration(options) {
   const snapshotsDir = path.join(migrationDir, 'snapshots');
   ensurePrivateDir(snapshotsDir, absStateRoot);
 
+  const previous = fs.existsSync(journalPath) ? readJsonSafe(journalPath, absStateRoot).value : null;
+  if (previous?.status === 'rolling-back') {
+    throw new StateMigrationError('CONFLICT', 'Resume the interrupted rollback before migrating this plan again.');
+  }
+
   // Clean up any leftover .tmp-* files across all migration/target directories before resuming.
   assertTreeHasNoSymlinks(migrationDir, absStateRoot);
   sweepStaleTempFiles(migrationDir, absStateRoot);
@@ -1604,7 +1616,6 @@ export function executeStateMigration(options) {
     }
   }
 
-  const previous = fs.existsSync(journalPath) ? readJsonSafe(journalPath, absStateRoot).value : null;
   const journal = previous && previous.status !== 'rolled-back' ? previous : {
         schemaVersion: SCHEMA_VERSION,
         planId: plan.planId,
@@ -2013,31 +2024,61 @@ export function rollbackStateMigration({ targetStateRoot, planId }) {
 
   const writes = migrationWrites(journal);
   const snapshots = new Map(verifiedSnapshots.map(entry => [entry.targetFile, entry]));
-  // Preflight every target before restoring even the first one. Journals from
-  // earlier builds recorded isolated writes but did not snapshot those entries.
-  for (const [file, digest] of writes) {
-    if (!snapshots.has(file) && !path.resolve(file).startsWith(path.join(absRoot, 'subplugins') + path.sep)) {
-      throw new StateMigrationError('ROLLBACK_FAILED', `Missing pre-migration snapshot for ${file}`);
-    }
-    verifyMigrationWrite(file, digest, absRoot);
+  const progress = journal.status === 'rolling-back' ? journal.rollback : {};
+  const persist = () => writeFileAtomicVerified(journalPath, formatCanonicalJson(journal), absRoot);
+  if (!progress || typeof progress !== 'object' || Array.isArray(progress) ||
+      Object.keys(progress).some(file => !writes.has(file))) {
+    throw new StateMigrationError('ROLLBACK_FAILED', 'Invalid rollback progress.');
   }
-  let restoredFiles = 0;
-  let removedTargets = 0;
+
+  // Preflight all files before changing any. Only a durable per-file intent
+  // allows accepting a restored digest (null = previously absent) on retry.
+  const steps = [];
   for (const [file, digest] of writes) {
     const entry = snapshots.get(file);
-    verifyMigrationWrite(file, digest, absRoot);
-    if (entry?.existed) {
-      writeFileAtomicVerified(file, entry.rawBytes);
-      restoredFiles += 1;
-    } else {
-      fs.unlinkSync(file);
-      removedTargets += 1;
+    if (!entry && !path.resolve(file).startsWith(path.join(absRoot, 'subplugins') + path.sep)) {
+      throw new StateMigrationError('ROLLBACK_FAILED', `Missing pre-migration snapshot for ${file}`);
     }
+    const goal = entry?.existed ? sha256Hex(entry.rawBytes) : null;
+    const record = progress[file];
+    if (typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest) ||
+        (record !== undefined && (record?.fromSha256 !== digest || record.toSha256 !== goal ||
+          !['intent', 'complete'].includes(record.phase)))) {
+      throw new StateMigrationError('ROLLBACK_FAILED', `Invalid rollback receipt for ${file}`);
+    }
+    const restored = record?.phase === 'complete' ||
+      (record?.phase === 'intent' && migrationTargetDigest(file, absRoot) === goal);
+    verifyMigrationWrite(file, restored ? goal : digest, absRoot);
+    steps.push({ file, digest, goal, entry, restored });
   }
+  journal.status = 'rolling-back';
+  journal.rollback = progress;
+  let restoredFiles = 0;
+  let removedTargets = 0;
+  for (const { file, digest, goal, entry, restored } of steps) {
+    if (progress[file]?.phase === 'complete') continue;
+    if (!restored) {
+      progress[file] = { phase: 'intent', fromSha256: digest, toSha256: goal };
+      persist();
+      const verifyCurrent = () => verifyMigrationWrite(file, digest, absRoot);
+      verifyCurrent();
+      if (entry?.existed) {
+        writeFileAtomicVerified(file, entry.rawBytes, null, verifyCurrent);
+        restoredFiles += 1;
+      } else {
+        fs.unlinkSync(file);
+        removedTargets += 1;
+      }
+    }
+    verifyMigrationWrite(file, goal, absRoot);
+    progress[file].phase = 'complete';
+    persist();
+  }
+  for (const { file, goal } of steps) verifyMigrationWrite(file, goal, absRoot);
 
   journal.status = 'rolled-back';
   journal.rolledBackAt = new Date().toISOString();
-  writeFileAtomicVerified(journalPath, formatCanonicalJson(journal), absRoot);
+  persist();
 
   return {
     ok: true,

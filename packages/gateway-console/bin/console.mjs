@@ -10,8 +10,11 @@ import {
   renameSync,
   statSync,
   unlinkSync,
+  unwatchFile,
+  watchFile,
   writeFileSync,
 } from 'node:fs'
+import { readPrivateJson, statePaths } from '../src/daemon.mjs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
@@ -1094,7 +1097,25 @@ async function main() {
     })
     process.once('SIGTERM', app.close)
     process.once('SIGINT', app.close)
-    if (isDaemonChild) process.on('SIGHUP', () => {})
+    if (isDaemonChild) {
+      process.on('SIGHUP', () => {})
+      // A detached service has no terminal to tell it that a disposable
+      // workspace was removed. Relinquish both listeners and workers if the
+      // single-instance lock disappears or ownership passes to another process.
+      const file = statePaths(stateDir).lockFile
+      const checkOwner = () => {
+        try {
+          const owner = readPrivateJson(file)
+          if (owner?.pid === app.pid && owner.instanceId === app.instanceId) return
+        } catch {
+          // The old daemon must also stop if the lock is no longer trustworthy.
+        }
+        unwatchFile(file, checkOwner)
+        void app.close().catch(() => { process.exitCode = 1 })
+      }
+      watchFile(file, { persistent: false, interval: 1500 }, checkOwner)
+      checkOwner()
+    }
     const summary = {
       instanceId: app.instanceId,
       pid: app.pid,

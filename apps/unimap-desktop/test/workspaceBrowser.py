@@ -188,6 +188,77 @@ def documents(context, site):
     print('PASS Office/Design downloads and reopen, interactive crystal projection and geometry', flush=True)
 
 
+def transfer(context, site, site2):
+    page = start(context, site)
+    t = page.get_by_test_id
+    page.evaluate("""() => {
+        localStorage.setItem('union:workbench:data:v1:other:table', '"other-workspace-823"')
+        localStorage.setItem('gatewayToken', 'private-marker-823')
+    }""")
+    t('nav-item-home').click()
+    t('new-literature-btn').click()
+    page.locator('.lep-text').fill('Excerpt-823')
+    page.locator('.lep-text').blur()
+    doc = page.locator('.doc-side-item.active').get_attribute('data-testid')
+    t('catalog-module-unistorage').click()
+    t('data-tab-unidata').click()
+    cell = t('unidata-panel').locator('textarea').first
+    cell.fill('Cell-823')
+    cell.blur()
+    t('data-tab-unidit').click()
+    t('unidit-panel').locator('input').first.fill('Field-823')
+    t('unidit-save-btn').click()
+    expect(t('unidit-status')).to_contain_text('@rev:2')
+    t('workspace-switcher-btn').click()
+    with page.expect_download(timeout=9000) as download:
+        t('workspace-export-btn').click()
+    data = download.value.path().read_bytes()
+    assert b'private-marker-823' not in data and b'other-workspace-823' not in data
+    assert b'Excerpt-823' in data and b'Cell-823' in data and b'Field-823' in data
+    page.close()
+
+    page = start(context, site2)
+    t = page.get_by_test_id
+    t('nav-item-home').click()
+    t('new-literature-btn').click()
+    body = page.locator('.lep-text')
+    body.fill('Existing-823')
+    body.blur()
+    other = page.locator('.doc-side-item.active').get_attribute('data-testid')
+    t('workspace-switcher-btn').click()
+    def load(content):
+        t('workspace-import-file').set_input_files({'name': 'sample.json', 'mimeType': 'application/json', 'buffer': content})
+    load(data.replace(b'Cell-823', b'Cell-000'))
+    expect(t('workspace-backup-error')).to_be_visible()
+    expect(t('workspace-import-confirm')).to_have_count(0)
+    load(data)
+    expect(t('workspace-import-preview')).to_contain_text('本地默认工作区')
+    t('workspace-import-cancel').click()
+    expect(t('workspace-import-preview')).to_have_count(0)
+    expect(t('workspace-modal').locator('.ws-select-btn')).to_have_count(1)
+    load(data)
+    t('workspace-import-confirm').click()
+    expect(t('workspace-switcher-btn')).to_contain_text('副本')
+    t('nav-item-unipapers').click()
+    t(doc).click()
+    expect(body).to_have_value('Excerpt-823')
+    expect(t(other)).to_have_count(0)
+    t('catalog-module-unistorage').click()
+    t('data-tab-unidata').click()
+    expect(t('unidata-panel').locator('textarea').first).to_have_value('Cell-823')
+    t('data-tab-unidit').click()
+    expect(t('unidit-panel').locator('input').first).to_have_value('Field-823')
+    t('workspace-switcher-btn').click()
+    t('workspace-modal').locator('.ws-select-btn').first.click()
+    expect(t('workspace-switcher-btn')).to_have_text('本地默认工作区')
+    t('nav-item-unipapers').click()
+    t(other).click()
+    expect(body).to_have_value('Existing-823')
+    expect(t(doc)).to_have_count(0)
+    page.close()
+    print('PASS cross-port backup, checksum, cancel, new workspace and original retained', flush=True)
+
+
 def main():
     static = functools.partial(Static, directory=str(HERE.parent / 'dist'))
     with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(('127.0.0.1', 0), static) as server:
@@ -211,6 +282,15 @@ def main():
                         else:
                             check(ctx, site)
                         ctx.close()
+                    with http.server.ThreadingHTTPServer(('127.0.0.1', 0), static) as second:
+                        site2 = 'http://127.0.0.1:' + str(second.server_port)
+                        threading.Thread(target=second.serve_forever, daemon=True).start()
+                        ctx = browser.new_context(viewport={'width': 1440, 'height': 950}, permissions=[], service_workers='block')
+                        ctx.route('**/*', lambda r: r.continue_() if r.request.url.startswith((site+'/', site2+'/')) else r.abort())
+                        ctx.on('page', lambda p: p.on('pageerror', lambda exc: errors.append(str(exc))))
+                        transfer(ctx, site, site2)
+                        ctx.close()
+                        second.shutdown()
                     browser.close()
                     assert not errors, errors
             finally:
