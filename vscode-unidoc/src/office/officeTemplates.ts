@@ -120,7 +120,7 @@ export function createEmptyXlsx(sheetName: string = 'Sheet1', headers: string[] 
         .join('')}</sst>`
 
     const headerCells = safeHeaders
-        .map((h, idx) => `<c r="${COLUMN_LETTERS[idx]}1" t="s"><v>${idx}</v></c>`)
+        .map((_h, idx) => `<c r="${COLUMN_LETTERS[idx]}1" t="s"><v>${idx}</v></c>`)
         .join('')
     const sheet1 = `${XML_HEADER}<worksheet xmlns="${SS_NS}"><sheetData><row r="1">${headerCells}</row></sheetData></worksheet>`
 
@@ -202,7 +202,7 @@ export function createXlsxFromSheets(sheets: Array<{ name: string; rows: string[
         { partName: '/docProps/app.xml', contentType: 'application/vnd.openxmlformats-officedocument.extended-properties+xml' }
     ]
     const sheetEntries: Array<{ name: string; data: string }> = []
-    safeSheets.forEach((sheet, idx) => {
+    safeSheets.forEach((_sheet, idx) => {
         overrides.push({
             partName: `/xl/worksheets/sheet${idx + 1}.xml`,
             contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml'

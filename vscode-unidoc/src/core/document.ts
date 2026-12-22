@@ -1,4 +1,4 @@
-import { DocBlock, UnidocDocument, BlockType, OutlineItem, ReferencedResource, LiveBlockType } from './types'
+import { DocBlock, UnidocDocument, OutlineItem, ReferencedResource, LiveBlockType } from './types'
 import { parseProtocolUri, createLiveBinding } from './protocol'
 
 function generateBlockId(): string {

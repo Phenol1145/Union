@@ -828,7 +828,7 @@
   "scripts": {
     "compile": "tsc -p .",
     "watch": "tsc -p . --watch",
-    "test": "node --test \"out/vscode-unikeys/tests/**/*.test.js\"",
+    "test": "tsc -p . && node --test \"out/vscode-unikeys/tests/**/*.test.js\"",
     "package": "vsce package --no-dependencies"
   },
   "devDependencies": {

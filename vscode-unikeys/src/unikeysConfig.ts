@@ -13,8 +13,12 @@ import { mergeUnikeysConfigs, parseUnikeysConfig, starterUnikeysConfig, serializ
  * - fs.watch 目录级监听（对原子 rename 稳健）→ onChange 回调热重载
  */
 
-/** 全局配置路径（XDG 感知） */
+/** 全局配置路径（UNI_STATE_DIR / XDG 感知） */
 export function globalUnikeysPath(): string {
+    const stateDir = process.env.UNI_STATE_DIR?.trim()
+    if (stateDir && path.isAbsolute(stateDir)) {
+        return path.join(stateDir, 'unikeys', 'unikeys.json')
+    }
     const xdg = process.env.XDG_CONFIG_HOME
     const base = xdg && path.isAbsolute(xdg) ? xdg : path.join(os.homedir(), '.config')
     return path.join(base, 'unimap', 'unikeys.json')

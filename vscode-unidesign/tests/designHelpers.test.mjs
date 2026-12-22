@@ -12,11 +12,15 @@ const require = createRequire(import.meta.url)
 
 let tempDir
 let helpers
+let provenance
 
 before(async () => {
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unidesign-unit-'))
   await build({
-    entryPoints: [path.join(root, 'src', 'designHelpers.ts')],
+    entryPoints: [
+      path.join(root, 'src', 'designHelpers.ts'),
+      path.join(root, 'src', 'designProvenance.ts'),
+    ],
     bundle: true,
     platform: 'node',
     format: 'cjs',
@@ -24,6 +28,7 @@ before(async () => {
     logLevel: 'silent',
   })
   helpers = require(path.join(tempDir, 'designHelpers.js'))
+  provenance = require(path.join(tempDir, 'designProvenance.js'))
 })
 
 after(() => {
@@ -176,5 +181,78 @@ describe('Fallback SVG Builder & W3C Design Token Helpers', () => {
       helpers.normalizeBakeTargets(['svg', 'w3c', 'css', 'tailwind', 'ts', 'html']),
       ['svg', 'tokens-json', 'tokens-css', 'tailwind', 'ts', 'html'],
     )
+  })
+})
+
+describe('SVG XSS Sanitization, Constrained Edits, Provenance & Write Safety', () => {
+  it('strips dangerous XSS vectors and computes sourceSha256 provenance', () => {
+    const dirtySvg =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" onload="alert(1)">' +
+      '<script>alert("xss")</script>' +
+      '<foreignObject><body onload="x()"></body></foreignObject>' +
+      '<a xlink:href="javascript:alert(2)"><rect x="10" y="10" width="40" height="40" onclick="steal()" /></a>' +
+      '</svg>'
+    const prov = provenance.computeSvgProvenance(dirtySvg, 'diagram.svg')
+    assert.match(prov.sourceSha256, /^[0-9a-f]{64}$/)
+    assert.match(prov.sanitizedSha256, /^[0-9a-f]{64}$/)
+    assert.notEqual(prov.sourceSha256, prov.sanitizedSha256)
+    assert.ok(prov.strippedCount >= 4)
+    assert.ok(!/<script/i.test(prov.sanitizedSvg))
+    assert.ok(!/<foreignObject/i.test(prov.sanitizedSvg))
+    assert.ok(!/onload=/i.test(prov.sanitizedSvg))
+    assert.ok(!/onclick=/i.test(prov.sanitizedSvg))
+    assert.ok(!/javascript:/i.test(prov.sanitizedSvg))
+  })
+
+  it('applies constrained edits and rejects invalid colors/bounds', () => {
+    const board = {
+      id: 'b-1',
+      fileId: 'f-1',
+      pageId: 'p-1',
+      name: 'Diagram',
+      width: 400,
+      height: 300,
+      background: '#0f172a',
+      layoutMode: 'none',
+      cssLayoutProps: {},
+      nodes: [
+        { id: 'n1', name: 'Box', type: 'rect', x: 16, y: 16, width: 80, height: 40, fill: '#3b82f6' },
+      ],
+    }
+    const edited = helpers.applyConstrainedBoardEdit(board, {
+      nodeId: 'n1',
+      x: 21,
+      width: 123,
+      fill: '#EF4444',
+      snapGrid: true,
+    })
+    assert.equal(edited.board.nodes[0].x, 24)
+    assert.equal(edited.board.nodes[0].width, 120)
+    assert.equal(edited.board.nodes[0].fill, '#ef4444')
+    assert.ok(edited.svg.includes('fill="#ef4444"'))
+
+    assert.throws(
+      () => helpers.applyConstrainedBoardEdit(board, { nodeId: 'n1', width: -10 }),
+      /CONSTRAINT_VIOLATION/,
+    )
+    assert.throws(
+      () => helpers.applyConstrainedBoardEdit(board, { nodeId: 'n1', fill: 'javascript:alert(1)' }),
+      /CONSTRAINT_VIOLATION/,
+    )
+  })
+
+  it('rejects read-only files and path traversal in assertWritableDesignPath', () => {
+    const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'unidesign-ro-'))
+    try {
+      const ro = path.join(ws, 'readonly.svg')
+      fs.writeFileSync(ro, '<svg></svg>', 'utf8')
+      fs.chmodSync(ro, 0o444)
+      assert.throws(() => provenance.assertWritableDesignPath(ro, ws), /READ_ONLY_PATH/)
+      assert.throws(() => provenance.assertWritableDesignPath(path.join(ws, '..', 'escape.svg'), ws), /UNSAFE_PATH/)
+    } finally {
+      const ro = path.join(ws, 'readonly.svg')
+      if (fs.existsSync(ro)) fs.chmodSync(ro, 0o644)
+      fs.rmSync(ws, { recursive: true, force: true })
+    }
   })
 })

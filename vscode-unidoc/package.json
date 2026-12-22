@@ -401,7 +401,7 @@
   "scripts": {
     "compile": "tsc -p . --noEmit && node esbuild.mjs",
     "watch": "node esbuild.mjs --watch",
-    "test": "tsc -p . && node esbuild.mjs && node --test out/tests/protocol.test.js out/tests/vaultWatcher.test.js out/tests/document.test.js out/tests/office.test.js out/tests/templates.test.js out/tests/libreofficeBackend.test.js out/tests/libreofficeLaunch.test.js out/tests/officeEditing.test.js out/tests/formulaEngine.test.js out/tests/officeWorkspaceView.test.js out/tests/thumbnailModel.test.js out/tests/bundleActivation.test.js",
+    "test": "tsc -p . && node esbuild.mjs && node --test out/tests/protocol.test.js out/tests/vaultWatcher.test.js out/tests/document.test.js out/tests/office.test.js out/tests/templates.test.js out/tests/libreofficeBackend.test.js out/tests/libreofficeLaunch.test.js out/tests/officeEditing.test.js out/tests/officeSafety.test.js out/tests/formulaEngine.test.js out/tests/officeWorkspaceView.test.js out/tests/thumbnailModel.test.js out/tests/bundleActivation.test.js",
     "package": "npm run compile && npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository"
   },
   "devDependencies": {

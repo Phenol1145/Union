@@ -1,17 +1,85 @@
 import * as fs from 'fs'
 import * as path from 'path'
-import type { ShortcutProfile, ShortcutsStore } from './types'
-import { mergeWithUserKeybindings, removeUnikeysKeybindings } from './safetyMerger'
+import type { ShortcutItem, ShortcutProfile, ShortcutsStore } from './types'
+import { normalizeKeybinding } from './normalizer'
+import { mergeWithUserKeybindings, parseKeybindingsJsonc, removeUnikeysKeybindings } from './safetyMerger'
+
+export interface ResolveKeybindingsOptions {
+    /** When true (or when UNI_KEYBINDINGS_PATH / UNI_STATE_DIR is set), never fall back to real user HOME keybindings.json. */
+    isolatedOnly?: boolean
+}
+
+export interface KeybindingConflict {
+    key: string
+    when: string
+    existingCommand: string
+    incomingCommand: string
+    source: 'user' | 'profile'
+}
+
+function isUnsafePathInput(p: string): boolean {
+    if (!p || typeof p !== 'string') return true
+    if (/[\x00-\x1f\x7f]/.test(p)) return true
+    return false
+}
+
+function assertSafeWritableTarget(filePath: string): void {
+    if (isUnsafePathInput(filePath)) {
+        throw new Error(`UNSAFE_PATH: invalid keybindings path "${filePath}"`)
+    }
+    const resolved = path.resolve(filePath)
+    if (fs.existsSync(resolved)) {
+        const stat = fs.lstatSync(resolved)
+        if (stat.isSymbolicLink() || !stat.isFile()) {
+            throw new Error(`UNSAFE_PATH: keybindings target is not a regular file: ${resolved}`)
+        }
+        try {
+            fs.accessSync(resolved, fs.constants.W_OK)
+        } catch {
+            throw new Error(`READ_ONLY_PATH: keybindings target is read-only: ${resolved}`)
+        }
+    } else {
+        const dir = path.dirname(resolved)
+        if (fs.existsSync(dir)) {
+            const dStat = fs.lstatSync(dir)
+            if (dStat.isSymbolicLink() || !dStat.isDirectory()) {
+                throw new Error(`UNSAFE_PATH: parent directory is invalid: ${dir}`)
+            }
+            try {
+                fs.accessSync(dir, fs.constants.W_OK)
+            } catch {
+                throw new Error(`READ_ONLY_PATH: parent directory is read-only: ${dir}`)
+            }
+        }
+    }
+}
 
 /**
- * 获取跨平台的 VSCode 用户 keybindings.json 默认路径候选
+ * 获取跨平台的 VSCode 用户 keybindings.json 路径候选（支持隔离覆写，避免测试触碰真实用户配置）
  */
-export function resolveUserKeybindingsPath(globalStorageFsPath?: string): string {
+export function resolveUserKeybindingsPath(
+    globalStorageFsPath?: string,
+    options?: ResolveKeybindingsOptions,
+): string {
+    const envPath = process.env.UNI_KEYBINDINGS_PATH?.trim()
+    if (envPath) {
+        return path.resolve(envPath)
+    }
+
+    const uniStateDir = process.env.UNI_STATE_DIR?.trim()
+    if (uniStateDir) {
+        return path.join(path.resolve(uniStateDir), 'unikeys', 'keybindings.json')
+    }
+
     if (globalStorageFsPath) {
         // globalStorage = <userData>/User/globalStorage/<ext>
         const userDir = path.dirname(path.dirname(globalStorageFsPath))
         const p = path.join(userDir, 'keybindings.json')
-        if (fs.existsSync(p)) return p
+        if (options?.isolatedOnly || fs.existsSync(p)) return p
+    }
+
+    if (options?.isolatedOnly) {
+        throw new Error('ISOLATED_PATH_REQUIRED: isolated keybindings path could not be resolved without touching user HOME')
     }
 
     const home = process.env.HOME || process.env.USERPROFILE || ''
@@ -44,12 +112,18 @@ export function resolveProjectShortcutsPath(workspaceRoot: string): string {
 }
 
 /**
- * 备份当前的 keybindings.json
+ * 备份当前的 keybindings.json（若已存在纯净备份且当前文件已含 _unikeys 项，保留原始纯净备份）
  */
 export function backupUserKeybindings(keybindingsPath: string): string | null {
     if (!fs.existsSync(keybindingsPath)) return null
     const backupPath = `${keybindingsPath}.unikeys-bak`
     try {
+        const currentRaw = fs.readFileSync(keybindingsPath, 'utf8')
+        const currentParsed = parseKeybindingsJsonc(currentRaw)
+        const currentHasUnikeys = currentParsed.some(item => item && item._unikeys === true)
+        if (currentHasUnikeys && fs.existsSync(backupPath)) {
+            return backupPath
+        }
         fs.copyFileSync(keybindingsPath, backupPath)
         return backupPath
     } catch {
@@ -64,11 +138,59 @@ export function restoreBackup(keybindingsPath: string): boolean {
     const backupPath = `${keybindingsPath}.unikeys-bak`
     if (!fs.existsSync(backupPath)) return false
     try {
+        assertSafeWritableTarget(keybindingsPath)
         fs.copyFileSync(backupPath, keybindingsPath)
         return true
     } catch {
         return false
     }
+}
+
+/**
+ * 检测即将注入的快捷键与现有非 UniKeys 用户键位或同方案内部的冲突
+ */
+export function detectKeybindingConflicts(
+    existingJsonc: string,
+    items: readonly ShortcutItem[],
+): KeybindingConflict[] {
+    const existing = parseKeybindingsJsonc(existingJsonc).filter(item => item?._unikeys !== true)
+    const conflicts: KeybindingConflict[] = []
+    const userMap = new Map<string, string>()
+    for (const entry of existing) {
+        if (typeof entry.key === 'string' && typeof entry.command === 'string') {
+            const k = `${normalizeKeybinding(entry.key)}::${String(entry.when ?? '').trim()}`
+            if (!userMap.has(k)) userMap.set(k, entry.command)
+        }
+    }
+    const seenInProfile = new Map<string, string>()
+    for (const it of items) {
+        const normKey = normalizeKeybinding(it.key)
+        const whenStr = String(it.when ?? '').trim()
+        const sig = `${normKey}::${whenStr}`
+        const userCmd = userMap.get(sig)
+        if (userCmd && userCmd !== it.command) {
+            conflicts.push({
+                key: normKey,
+                when: whenStr,
+                existingCommand: userCmd,
+                incomingCommand: it.command,
+                source: 'user',
+            })
+        }
+        const prevProfileCmd = seenInProfile.get(sig)
+        if (prevProfileCmd && prevProfileCmd !== it.command) {
+            conflicts.push({
+                key: normKey,
+                when: whenStr,
+                existingCommand: prevProfileCmd,
+                incomingCommand: it.command,
+                source: 'profile',
+            })
+        } else {
+            seenInProfile.set(sig, it.command)
+        }
+    }
+    return conflicts
 }
 
 /**
@@ -184,8 +306,14 @@ export function deleteProfileFromStore(filePath: string, profileName: string): S
 export function applyProfileToVSCode(
     profile: ShortcutProfile,
     targetKeybindingsPath?: string,
-): { success: boolean; appliedCount: number; backupPath?: string; error?: string } {
-    const filePath = targetKeybindingsPath || resolveUserKeybindingsPath()
+): { success: boolean; appliedCount: number; backupPath?: string; conflicts?: KeybindingConflict[]; error?: string } {
+    let filePath: string
+    try {
+        filePath = targetKeybindingsPath || resolveUserKeybindingsPath(undefined, { isolatedOnly: Boolean(process.env.UNI_KEYBINDINGS_PATH || process.env.UNI_STATE_DIR) })
+        assertSafeWritableTarget(filePath)
+    } catch (err) {
+        return { success: false, appliedCount: 0, error: err instanceof Error ? err.message : String(err) }
+    }
     const dir = path.dirname(filePath)
     if (!fs.existsSync(dir)) {
         try {
@@ -204,15 +332,19 @@ export function applyProfileToVSCode(
         }
     }
 
-    // 自动备份
+    const conflicts = detectKeybindingConflicts(existingContent, profile.keybindings)
+
+    // 自动备份（保留首次纯净用户配置）
     const backupPath = backupUserKeybindings(filePath) || undefined
 
     // 安全合并
     const updated = mergeWithUserKeybindings(existingContent, profile.keybindings)
 
     try {
-        fs.writeFileSync(filePath, updated, 'utf8')
-        return { success: true, appliedCount: profile.keybindings.length, backupPath }
+        const tmpPath = `${filePath}.unikeys-tmp-${process.pid}-${Date.now()}`
+        fs.writeFileSync(tmpPath, updated, 'utf8')
+        fs.renameSync(tmpPath, filePath)
+        return { success: true, appliedCount: profile.keybindings.length, backupPath, conflicts }
     } catch (err) {
         return { success: false, appliedCount: 0, error: `写入 keybindings 失败: ${String(err)}` }
     }
@@ -222,12 +354,20 @@ export function applyProfileToVSCode(
  * 清除 VSCode keybindings.json 中所有的 Unikeys 快捷键
  */
 export function cleanUnikeysFromVSCode(targetKeybindingsPath?: string): boolean {
-    const filePath = targetKeybindingsPath || resolveUserKeybindingsPath()
+    let filePath: string
+    try {
+        filePath = targetKeybindingsPath || resolveUserKeybindingsPath(undefined, { isolatedOnly: Boolean(process.env.UNI_KEYBINDINGS_PATH || process.env.UNI_STATE_DIR) })
+    } catch {
+        return false
+    }
     if (!fs.existsSync(filePath)) return true
     try {
+        assertSafeWritableTarget(filePath)
         const existing = fs.readFileSync(filePath, 'utf8')
         const cleaned = removeUnikeysKeybindings(existing)
-        fs.writeFileSync(filePath, cleaned, 'utf8')
+        const tmpPath = `${filePath}.unikeys-tmp-${process.pid}-${Date.now()}`
+        fs.writeFileSync(tmpPath, cleaned, 'utf8')
+        fs.renameSync(tmpPath, filePath)
         return true
     } catch {
         return false

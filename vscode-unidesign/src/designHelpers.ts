@@ -567,3 +567,169 @@ export function normalizeBakeTargets(raw: readonly string[] | undefined | null):
     }
     return mapped.length > 0 ? mapped : ['svg', 'tokens-json', 'tokens-css', 'tailwind', 'ts', 'html']
 }
+
+export interface SanitizedSvgResult {
+    readonly svg: string
+    readonly strippedCount: number
+    readonly warnings: readonly string[]
+}
+
+const DANGEROUS_SVG_TAGS_PAIRED_RE = /<\s*(script|foreignObject|iframe|object|embed|applet|meta|link|base)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi
+const DANGEROUS_SVG_TAGS_SINGLE_RE = /<\s*(script|foreignObject|iframe|object|embed|applet|meta|link|base)\b[^>]*\/?>/gi
+const INLINE_EVENT_ATTR_RE = /\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi
+const DANGEROUS_URI_ATTR_RE = /\s+(href|xlink:href|src|action|formaction)\s*=\s*(?:"\s*(?:javascript:|vbscript:|data:(?:text\/html|image\/svg\+xml))[^"]*"|'\s*(?:javascript:|vbscript:|data:(?:text\/html|image\/svg\+xml))[^']*'|javascript:[^\s>]+|vbscript:[^\s>]+)/gi
+const DANGEROUS_STYLE_EXPR_RE = /(?:expression\s*\(|javascript:|vbscript:|@import\b)/gi
+
+/**
+ * Sanitize raw SVG markup against XSS vectors:
+ * - Removes <script>, <foreignObject>, <iframe>, <object>, <embed>, <applet>, <meta>, <link>, <base>
+ * - Removes inline on* event handler attributes
+ * - Removes javascript:/vbscript:/dangerous data: URI attributes and CSS expression()
+ */
+export function sanitizeSvgMarkup(rawSvg: string): SanitizedSvgResult {
+    if (typeof rawSvg !== 'string' || !/<svg\b/i.test(rawSvg)) {
+        throw new Error('INVALID_SVG: input must contain a valid <svg> root element')
+    }
+    let svg = rawSvg.trim()
+    let strippedCount = 0
+    const warnings: string[] = []
+
+    svg = svg.replace(DANGEROUS_SVG_TAGS_PAIRED_RE, (_m, tag) => {
+        strippedCount++
+        warnings.push(`Stripped dangerous <${String(tag).toLowerCase()}> block`)
+        return ''
+    })
+    svg = svg.replace(DANGEROUS_SVG_TAGS_SINGLE_RE, (_m, tag) => {
+        strippedCount++
+        warnings.push(`Stripped dangerous <${String(tag).toLowerCase()}> tag`)
+        return ''
+    })
+    svg = svg.replace(INLINE_EVENT_ATTR_RE, () => {
+        strippedCount++
+        warnings.push('Stripped inline event handler attribute')
+        return ''
+    })
+    svg = svg.replace(DANGEROUS_URI_ATTR_RE, (_m, attr) => {
+        strippedCount++
+        warnings.push(`Stripped unsafe URI in ${String(attr)}`)
+        return ''
+    })
+    if (DANGEROUS_STYLE_EXPR_RE.test(svg)) {
+        svg = svg.replace(DANGEROUS_STYLE_EXPR_RE, () => {
+            strippedCount++
+            warnings.push('Neutralized unsafe CSS expression/protocol')
+            return 'blocked:'
+        })
+    }
+
+    return {
+        svg,
+        strippedCount,
+        warnings,
+    }
+}
+
+export interface ConstrainedNodeEdit {
+    readonly nodeId: string
+    readonly x?: number
+    readonly y?: number
+    readonly width?: number
+    readonly height?: number
+    readonly rx?: number
+    readonly opacity?: number
+    readonly rotation?: number
+    readonly fill?: string
+    readonly stroke?: string
+    readonly text?: string
+    readonly snapGrid?: boolean
+    readonly gridSize?: number
+}
+
+function validateSafePaint(raw: unknown, fieldName: string): string {
+    if (typeof raw !== 'string') {
+        throw new Error(`CONSTRAINT_VIOLATION: ${fieldName} must be a string`)
+    }
+    const trimmed = raw.trim()
+    if (trimmed === 'none' || trimmed === 'transparent' || trimmed === 'currentColor') {
+        return trimmed
+    }
+    const hex = normalizeHexColor(trimmed)
+    if (!hex) {
+        throw new Error(`CONSTRAINT_VIOLATION: ${fieldName} must be a hex color, none, transparent, or currentColor`)
+    }
+    return hex
+}
+
+/**
+ * Apply constrained, bounds-checked edits to a DesignBoardRecord and render sanitized SVG.
+ */
+export function applyConstrainedBoardEdit(
+    board: DesignBoardRecord,
+    edit: ConstrainedNodeEdit,
+    flatValues: Record<string, unknown> = {},
+): { board: DesignBoardRecord; svg: string } {
+    const existing = findShapeNodeById(board.nodes, edit.nodeId)
+    if (!existing) {
+        throw new Error(`NOT_FOUND: node "${edit.nodeId}" not found on board "${board.id}"`)
+    }
+
+    const patch: Partial<DesignShapeNode> = {}
+    const useSnap = edit.snapGrid === true
+    const grid = edit.gridSize ?? 8
+
+    if (edit.x !== undefined) {
+        if (!Number.isFinite(edit.x)) throw new Error('CONSTRAINT_VIOLATION: x must be finite')
+        patch.x = clamp(useSnap ? snapValue(edit.x, grid, true) : edit.x, -10000, 10000)
+    }
+    if (edit.y !== undefined) {
+        if (!Number.isFinite(edit.y)) throw new Error('CONSTRAINT_VIOLATION: y must be finite')
+        patch.y = clamp(useSnap ? snapValue(edit.y, grid, true) : edit.y, -10000, 10000)
+    }
+    if (edit.width !== undefined) {
+        if (!Number.isFinite(edit.width) || edit.width <= 0) {
+            throw new Error('CONSTRAINT_VIOLATION: width must be a positive finite number')
+        }
+        patch.width = clamp(useSnap ? Math.max(1, snapValue(edit.width, grid, true)) : edit.width, 1, 10000)
+    }
+    if (edit.height !== undefined) {
+        if (!Number.isFinite(edit.height) || edit.height <= 0) {
+            throw new Error('CONSTRAINT_VIOLATION: height must be a positive finite number')
+        }
+        patch.height = clamp(useSnap ? Math.max(1, snapValue(edit.height, grid, true)) : edit.height, 1, 10000)
+    }
+    if (edit.rx !== undefined) {
+        if (!Number.isFinite(edit.rx) || edit.rx < 0) {
+            throw new Error('CONSTRAINT_VIOLATION: rx must be non-negative')
+        }
+        patch.rx = clamp(edit.rx, 0, 500)
+    }
+    if (edit.opacity !== undefined) {
+        if (!Number.isFinite(edit.opacity)) throw new Error('CONSTRAINT_VIOLATION: opacity must be finite')
+        patch.opacity = clamp(edit.opacity, 0, 1)
+    }
+    if (edit.rotation !== undefined) {
+        if (!Number.isFinite(edit.rotation)) throw new Error('CONSTRAINT_VIOLATION: rotation must be finite')
+        patch.rotation = clamp(edit.rotation, -360, 360)
+    }
+    if (edit.fill !== undefined) {
+        patch.fill = validateSafePaint(edit.fill, 'fill')
+    }
+    if (edit.stroke !== undefined) {
+        patch.stroke = validateSafePaint(edit.stroke, 'stroke')
+    }
+    if (edit.text !== undefined) {
+        if (typeof edit.text !== 'string') {
+            throw new Error('CONSTRAINT_VIOLATION: text must be a string')
+        }
+        patch.text = edit.text.slice(0, 2000)
+    }
+
+    const updatedNodes = updateShapeNodeById(board.nodes, edit.nodeId, patch)
+    const nextBoard: DesignBoardRecord = {
+        ...board,
+        nodes: updatedNodes,
+    }
+    const rawSvg = buildFallbackBoardSvg(nextBoard, flatValues)
+    const sanitized = sanitizeSvgMarkup(rawSvg)
+    return { board: nextBoard, svg: sanitized.svg }
+}
