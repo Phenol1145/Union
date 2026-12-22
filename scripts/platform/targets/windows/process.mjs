@@ -1,9 +1,10 @@
 import { execFile, spawn } from 'node:child_process'
-import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs'
+import { closeSync, existsSync, openSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { promisify } from 'node:util'
 import {
   cleanupStaleState,
+  ensurePrivateDir,
   getDaemonStatus,
   readPrivateDiscovery,
   readPrivateJson,
@@ -70,8 +71,8 @@ export async function spawnDetachedWindowsDaemon({
 }) {
   validateWindowsPath(stateDir, { kind: 'user-path' })
   const paths = statePaths(stateDir)
-  mkdirSync(paths.root, { recursive: true })
-  mkdirSync(paths.logDir, { recursive: true })
+  ensurePrivateDir(paths.root)
+  ensurePrivateDir(paths.logDir)
 
   const preflight = await cleanupStaleState(paths.root)
   if (preflight.running) {
@@ -87,7 +88,7 @@ export async function spawnDetachedWindowsDaemon({
     ...(env.UNI_GATEWAY_CONFIG ? { UNI_GATEWAY_CONFIG: env.UNI_GATEWAY_CONFIG } : {}),
   })
 
-  const logFd = openSync(paths.logFile, 'a')
+  const logFd = openSync(paths.logFile, 'a', 0o600)
   let child
   let exited = false
   let exitCode = null
