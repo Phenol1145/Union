@@ -1,0 +1,24 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022"],
+    "types": ["node"],
+    "baseUrl": ".",
+    "paths": {
+      "vscode": ["../node_modules/.pnpm/@types+vscode@1.145.0/node_modules/@types/vscode/index.d.ts"],
+      "@uni/subplugin-sdk": ["../packages/subplugin-sdk/dist/index.d.ts"],
+      "@uni/gateway-client": ["../packages/gateway-client/dist/index.d.ts"]
+    },
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "forceConsistentCasingInFileNames": true
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/services/**", "dist/**"]
+}
