@@ -1,5 +1,471 @@
-import { createBuiltinSkeletonSetup } from './_skeleton.js'
+import * as crypto from 'node:crypto'
+import type { SubpluginApi } from '@uni/subplugin-sdk'
+import {
+    DatasetRuntimeController,
+    getStorageDatasetCoordinator,
+    SHARED_DATASET_COMMAND_MAP,
+    type DatasetCategory,
+    type HostCapabilitiesFacade,
+    type HostCommandsFacade,
+    type HostUiFacade,
+    type HostWebviewPanelLike,
+    type HostWebviewViewLike,
+} from '../../../vscode-unimaterials/src/datasets/singleHostEngine'
+import { UNISTORAGE_EXCLUSIVE_DATASET_ALIAS } from '../../../vscode-unimaterials/src/datasetAliases'
+import { buildInspectorHtml } from '../../../vscode-unimaterials/src/inspectorHtml'
+import { BUILTIN_SYSTEM_TABLES } from '../../../vscode-unimaterials/src/systemTablesHelpers'
+import { buildWorkbenchHtml } from '../../../vscode-unimaterials/src/workbenchHtml'
 
 export const moduleId = 'unistorage'
 export const canonicalId = 'union.unistorage'
-export const setup = createBuiltinSkeletonSetup('unistorage')
+
+export async function setup(api: SubpluginApi): Promise<void> {
+    const ui = api.hostService<HostUiFacade>('union.vscodeUi')
+    const capabilities = api.hostService<HostCapabilitiesFacade>('union.capabilities')
+    const commands = api.hostService<HostCommandsFacade>('union.commands')
+    const coordinator = getStorageDatasetCoordinator(capabilities)
+    const { registry, viewTypes } = ui.getModuleMetadata(moduleId)
+
+    const controller = new DatasetRuntimeController({
+        api: api as unknown as Parameters<typeof DatasetRuntimeController.prototype.resolveServerUrl> extends never ? never : ConstructorParameters<typeof DatasetRuntimeController>[0]['api'],
+        shortId: 'unistorage',
+    })
+
+    const openPanels = new Set<HostWebviewPanelLike>()
+    const ownedCommandHandles: Array<{ dispose(): void }> = []
+    const sharedAliasHandles = new Map<string, { dispose(): void }>()
+    let disposed = false
+    let ownedRegistered = false
+
+    const commandHandlers = new Map<string, (...args: unknown[]) => unknown>()
+
+    const ensureOwnedCommandsRegistered = (): boolean => {
+        if (disposed) return false
+        const mod = capabilities.getModule(api.id)
+        if (!mod || mod.state !== 'active') return false
+        if (!ownedRegistered) {
+            for (const [cmdId, handler] of commandHandlers.entries()) {
+                ownedCommandHandles.push(
+                    commands.registerCommand({
+                        id: cmdId,
+                        ownerModuleId: api.id,
+                        requiredCapability: 'command.register',
+                        handler,
+                        fallbackHandler: (reason) => ({
+                            ok: false,
+                            moduleId,
+                            commandId: cmdId,
+                            reason,
+                            fallback: true,
+                        }),
+                    }),
+                )
+            }
+            ownedRegistered = true
+        }
+        controller.ensureKeybindingsRegistered()
+        return true
+    }
+
+    const registerOwnedCommand = (cmdId: string, handler: (...args: unknown[]) => unknown): void => {
+        commandHandlers.set(cmdId, handler)
+        api.registerContribution('command', cmdId, handler)
+    }
+
+    const extractDatasetArg = (arg: unknown): {
+        category?: DatasetCategory
+        id?: string
+        name?: string
+        serverUrl?: string
+        autoLoad?: boolean
+    } => {
+        if (arg && typeof arg === 'object') {
+            const rec = arg as Record<string, unknown>
+            return {
+                category: typeof rec.category === 'string' ? (rec.category as DatasetCategory) : undefined,
+                id: typeof rec.id === 'string' ? rec.id : undefined,
+                name: typeof rec.name === 'string' ? rec.name : undefined,
+                serverUrl: typeof rec.serverUrl === 'string' ? rec.serverUrl : undefined,
+                autoLoad: typeof rec.autoLoad === 'boolean' ? rec.autoLoad : undefined,
+            }
+        }
+        return {}
+    }
+
+    // Specific handlers for core UniStorage / UniMaterials / consolidated Dataset commands
+    const specificHandlers: Record<string, (...args: unknown[]) => unknown> = {
+        'unistorage.openWorkbench': async () => {
+            const nonce = crypto.randomBytes(16).toString('hex')
+            const panel = ui.openSkeletonPanel({
+                moduleId,
+                viewType: 'unistorage.workbench',
+                title: 'UniStorage 三域统一存储工作台',
+                html: '',
+            })
+            panel.webview.options = { enableScripts: true }
+            panel.webview.onDidReceiveMessage?.(() => undefined)
+            panel.webview.html = buildWorkbenchHtml(nonce)
+            openPanels.add(panel)
+            panel.onDidDispose(() => openPanels.delete(panel))
+            return { ok: true, moduleId, canonicalId: api.id, commandId: 'unistorage.openWorkbench' }
+        },
+        'unimaterials.openWorkbench': async (...args: unknown[]) => {
+            return commandHandlers.get('unistorage.openWorkbench')!(...args)
+        },
+        'unistorage.openDataset': async (arg?: unknown) => {
+            const opts = extractDatasetArg(arg)
+            if (opts.id) {
+                const session = await controller.openSession({
+                    category: opts.category ?? 'tables',
+                    id: opts.id,
+                    name: opts.name ?? opts.id,
+                    serverUrl: opts.serverUrl,
+                    autoLoad: opts.autoLoad ?? true,
+                })
+                return {
+                    ok: true,
+                    moduleId,
+                    canonicalId: api.id,
+                    commandId: 'unistorage.openDataset',
+                    sessionId: session.sessionId,
+                    snapshot: controller.getSnapshot(session.sessionId),
+                }
+            }
+            return { ok: true, moduleId, canonicalId: api.id, commandId: 'unistorage.openDataset', opened: false }
+        },
+        'unistorage.newDataset': async (arg?: unknown) => {
+            const opts = extractDatasetArg(arg)
+            if (opts.id) {
+                const session = await controller.openSession({
+                    category: opts.category ?? 'tables',
+                    id: opts.id,
+                    name: opts.name ?? opts.id,
+                    serverUrl: opts.serverUrl,
+                    autoLoad: opts.autoLoad ?? false,
+                })
+                return {
+                    ok: true,
+                    moduleId,
+                    canonicalId: api.id,
+                    commandId: 'unistorage.newDataset',
+                    sessionId: session.sessionId,
+                }
+            }
+            return { ok: true, moduleId, canonicalId: api.id, commandId: 'unistorage.newDataset' }
+        },
+        'unistorage.openQueryConsole': async () => {
+            const panel = controller.openAuxPanel('queryConsole')
+            openPanels.add(panel)
+            panel.onDidDispose(() => openPanels.delete(panel))
+            return { ok: true, moduleId, canonicalId: api.id, commandId: 'unistorage.openQueryConsole' }
+        },
+        'unistorage.openDynamics': async (arg?: unknown) => {
+            const opts = extractDatasetArg(arg)
+            const panel = controller.openAuxPanel('dynamics', opts.id, opts.name)
+            openPanels.add(panel)
+            panel.onDidDispose(() => openPanels.delete(panel))
+            return { ok: true, moduleId, canonicalId: api.id, commandId: 'unistorage.openDynamics' }
+        },
+        'unistorage.saveDatasetItem': async (arg?: unknown) => {
+            const opts = extractDatasetArg(arg)
+            const active = controller.getActiveSession()
+            if (!active) {
+                return { ok: false, moduleId, commandId: 'unistorage.saveDatasetItem', reason: 'NO_ACTIVE_SESSION' }
+            }
+            const saved = await controller.saveToGateway(active.sessionId, opts.serverUrl)
+            return { ok: true, moduleId, commandId: 'unistorage.saveDatasetItem', binding: saved.binding }
+        },
+        'unistorage.reloadDatasetItem': async (arg?: unknown) => {
+            const opts = extractDatasetArg(arg)
+            const active = controller.getActiveSession()
+            if (!active) {
+                return { ok: false, moduleId, commandId: 'unistorage.reloadDatasetItem', reason: 'NO_ACTIVE_SESSION' }
+            }
+            const data = await controller.loadFromGateway(active.sessionId, opts.serverUrl)
+            return { ok: true, moduleId, commandId: 'unistorage.reloadDatasetItem', data }
+        },
+        'unistorage.refreshDatasets': async () => ({
+            ok: true,
+            moduleId,
+            canonicalId: api.id,
+            commandId: 'unistorage.refreshDatasets',
+        }),
+        'unistorage.renameDatasetItem': async () => ({
+            ok: true,
+            moduleId,
+            canonicalId: api.id,
+            commandId: 'unistorage.renameDatasetItem',
+        }),
+        'unistorage.deleteDatasetItem': async () => ({
+            ok: true,
+            moduleId,
+            canonicalId: api.id,
+            commandId: 'unistorage.deleteDatasetItem',
+        }),
+        'unistorage.exportTableToUniOffice': async () => ({
+            ok: true,
+            moduleId,
+            canonicalId: api.id,
+            commandId: 'unistorage.exportTableToUniOffice',
+        }),
+    }
+
+    for (const cmdId of registry.commands) {
+        const handler = specificHandlers[cmdId] ?? (async (...args: unknown[]) => ({
+            ok: true,
+            moduleId,
+            canonicalId: api.id,
+            commandId: cmdId,
+            argsCount: args.length,
+        }))
+        registerOwnedCommand(cmdId, handler)
+    }
+
+    // Exclusive runtime alias owned by UniStorage regardless of UniData state
+    registerOwnedCommand(UNISTORAGE_EXCLUSIVE_DATASET_ALIAS.aliasCommand, async (...args: unknown[]) => {
+        const target = commandHandlers.get(UNISTORAGE_EXCLUSIVE_DATASET_ALIAS.targetCommand)
+        if (!target) {
+            return { ok: false, moduleId, commandId: UNISTORAGE_EXCLUSIVE_DATASET_ALIAS.aliasCommand, reason: 'TARGET_MISSING' }
+        }
+        return target(...args)
+    })
+
+    // Coordinate the 10 shared `unidataset.*` commands via host capability table (NOT legacy extensions.getExtension)
+    const syncSharedAliases = (): void => {
+        if (disposed) return
+        const unidataOwned = coordinator.isUniDataOwned(capabilities)
+        if (unidataOwned) {
+            for (const [aliasCmd, handle] of sharedAliasHandles.entries()) {
+                try {
+                    handle.dispose()
+                } catch {
+                    // ignore
+                }
+                sharedAliasHandles.delete(aliasCmd)
+            }
+            return
+        }
+        if (!ensureOwnedCommandsRegistered()) return
+        for (const [aliasCmd, targetCmd] of Object.entries(SHARED_DATASET_COMMAND_MAP)) {
+            if (sharedAliasHandles.has(aliasCmd)) continue
+            const handle = commands.registerCommand({
+                id: aliasCmd,
+                ownerModuleId: api.id,
+                requiredCapability: 'command.register',
+                handler: async (...args: unknown[]) => {
+                    const target = commandHandlers.get(targetCmd)
+                    if (!target) {
+                        return { ok: false, moduleId, commandId: aliasCmd, reason: 'TARGET_MISSING' }
+                    }
+                    return target(...args)
+                },
+                fallbackHandler: (reason) => ({
+                    ok: false,
+                    moduleId,
+                    commandId: aliasCmd,
+                    reason,
+                    fallback: true,
+                }),
+            })
+            sharedAliasHandles.set(aliasCmd, handle)
+        }
+    }
+
+    coordinator.syncListeners.add(syncSharedAliases)
+    const schedulePostActivateSync = (attemptsLeft = 64): void => {
+        queueMicrotask(() => {
+            if (disposed) return
+            if (ensureOwnedCommandsRegistered()) {
+                syncSharedAliases()
+                return
+            }
+            if (attemptsLeft > 0) schedulePostActivateSync(attemptsLeft - 1)
+        })
+    }
+    schedulePostActivateSync()
+
+    // If UniData is disabled when UniStorage sets up, also register ContributionRegistry routers
+    // that delegate to UniData if UniData is later re-enabled and activated.
+    if (!coordinator.isUniDataOwned(capabilities)) {
+        for (const [aliasCmd, targetCmd] of Object.entries(SHARED_DATASET_COMMAND_MAP)) {
+            api.registerContribution('command', aliasCmd, async (...args: unknown[]) => {
+                const unidataHandler = coordinator.unidataHandlers.get(aliasCmd)
+                if (unidataHandler && coordinator.isUniDataOwned(capabilities)) {
+                    return unidataHandler(...args)
+                }
+                const target = commandHandlers.get(targetCmd)
+                return target ? target(...args) : { ok: false, moduleId, commandId: aliasCmd }
+            })
+        }
+    }
+
+    // Views
+    for (const viewId of registry.views) {
+        const vType = viewTypes[viewId] || 'tree'
+        if (vType === 'webview' || viewId === 'unistorage.bottomInspector') {
+            api.registerContribution('view', viewId, (rawView: unknown) => {
+                const webviewView = rawView as HostWebviewViewLike
+                webviewView.webview.options = { enableScripts: true }
+                webviewView.webview.onDidReceiveMessage?.(() => undefined)
+                webviewView.webview.html = buildInspectorHtml(crypto.randomBytes(16).toString('hex'))
+                return { ok: true, viewId, type: 'webview' }
+            })
+        } else if (viewId === 'unistorage.datasets') {
+            api.registerContribution('view', viewId, () => [
+                {
+                    id: 'unistorage.datasets:systemTables',
+                    label: '系统表 (Read-Only + Append)',
+                    description: `${BUILTIN_SYSTEM_TABLES.length} tables`,
+                },
+                { id: 'unistorage.datasets:tables', label: 'TableDB (多维结构化数据表)', description: '.ustd' },
+                { id: 'unistorage.datasets:graphs', label: 'GraphDB (有向箭图与动力学网络)', description: '.usgd' },
+            ])
+        } else {
+            api.registerContribution('view', viewId, () => [
+                { id: 'unistorage.nav:bases', label: '逻辑视图 (UniMaterials)', description: '*.usv' },
+                { id: 'unistorage.nav:materials', label: 'Materials', description: 'M_dir' },
+                { id: 'unistorage.nav:workspace', label: 'Workspace', description: 'W' },
+                { id: 'unistorage.nav:product', label: 'Product', description: 'P' },
+            ])
+        }
+    }
+
+    // CustomEditor: unistorage.dataset-editor
+    for (const viewType of registry.customEditors) {
+        api.registerContribution('customEditor', viewType, async (rawPayload: unknown) => {
+            const payload = rawPayload as {
+                readonly uri: string
+                readonly fsPath?: string
+                readonly webviewPanel: HostWebviewPanelLike
+                readonly serverUrl?: string
+                readonly autoLoad?: boolean
+            }
+            const session = await controller.openCustomEditor({
+                uri: payload.uri,
+                fsPath: payload.fsPath,
+                webviewPanel: payload.webviewPanel,
+                serverUrl: payload.serverUrl,
+                autoLoad: payload.autoLoad ?? false,
+            })
+            return {
+                ok: true,
+                moduleId,
+                viewType,
+                uri: payload.uri,
+                sessionId: session.sessionId,
+            }
+        })
+    }
+
+    // Languages
+    for (const langId of registry.languages) {
+        api.registerContribution('language', langId, (docUri?: unknown) => ({
+            ok: true,
+            moduleId,
+            languageId: langId,
+            uri: typeof docUri === 'string' ? docUri : null,
+        }))
+    }
+
+    // Session & ownership inspection event bridge
+    api.registerContribution('event', 'unistorage.session', async (rawReq?: unknown) => {
+        ensureOwnedCommandsRegistered()
+        syncSharedAliases()
+        const req = (rawReq && typeof rawReq === 'object' ? rawReq : { action: 'ownershipSnapshot' }) as Record<string, unknown>
+        switch (req.action) {
+            case 'syncOwnership':
+                syncSharedAliases()
+                // fallthrough
+            case 'ownershipSnapshot':
+                return {
+                    moduleId,
+                    mode: coordinator.isUniDataOwned(capabilities) ? 'co-enabled' : 'unistorage-only',
+                    unidataOwned: coordinator.isUniDataOwned(capabilities),
+                    unidataState: capabilities.getModule('union.unidata')?.state ?? 'missing',
+                    ownedSharedAliases: [...sharedAliasHandles.keys()],
+                    exclusiveAliases: [UNISTORAGE_EXCLUSIVE_DATASET_ALIAS.aliasCommand],
+                    declaredCommandsCount: registry.commands.length,
+                }
+            case 'openTableSession': {
+                const session = await controller.openSession({
+                    category: (req.category as DatasetCategory) || 'tables',
+                    id: String(req.id || 'tab-1'),
+                    name: typeof req.name === 'string' ? req.name : undefined,
+                    serverUrl: typeof req.serverUrl === 'string' ? req.serverUrl : undefined,
+                    autoLoad: req.autoLoad === true,
+                })
+                return controller.getSnapshot(session.sessionId)
+            }
+            case 'loadFromGateway':
+                return controller.loadFromGateway(
+                    String(req.sessionId),
+                    typeof req.serverUrl === 'string' ? req.serverUrl : undefined,
+                )
+            case 'saveToGateway':
+                return controller.saveToGateway(
+                    String(req.sessionId),
+                    typeof req.serverUrl === 'string' ? req.serverUrl : undefined,
+                )
+            case 'reopenSession': {
+                const next = await controller.reopenSession(String(req.sessionId), {
+                    serverUrl: typeof req.serverUrl === 'string' ? req.serverUrl : undefined,
+                })
+                return controller.getSnapshot(next.sessionId)
+            }
+            case 'dispatchKey':
+                return controller.dispatchKey(String(req.sessionId), req.press as Parameters<DatasetRuntimeController['dispatchKey']>[1])
+            case 'setCursor':
+                controller.setCursor(String(req.sessionId), Number(req.rowIndex ?? 0), Number(req.colIndex ?? 0))
+                return controller.getSnapshot(String(req.sessionId))
+            case 'setCellValue':
+                controller.setCellValue(String(req.sessionId), String(req.rowId), String(req.colId), req.value)
+                return controller.getSnapshot(String(req.sessionId))
+            case 'setCellType':
+                controller.setCellType(
+                    String(req.sessionId),
+                    String(req.rowId),
+                    String(req.colId),
+                    req.kind as 'text' | 'formula' | 'code',
+                    typeof req.language === 'string' ? req.language : undefined,
+                )
+                return controller.getSnapshot(String(req.sessionId))
+            case 'renderCell':
+                return controller.renderCell(String(req.sessionId), String(req.rowId), String(req.colId))
+            case 'copyCellRef':
+                return controller.copyCellRef(String(req.sessionId), String(req.rowId), String(req.colId))
+            case 'getSnapshot':
+                return controller.getSnapshot(String(req.sessionId))
+            default:
+                return { ok: false, error: `Unknown action: ${String(req.action)}` }
+        }
+    })
+
+    api.onDispose(() => {
+        disposed = true
+        coordinator.syncListeners.delete(syncSharedAliases)
+        for (const handle of sharedAliasHandles.values()) {
+            try {
+                handle.dispose()
+            } catch {
+                // ignore
+            }
+        }
+        sharedAliasHandles.clear()
+        for (const handle of ownedCommandHandles.splice(0).reverse()) {
+            try {
+                handle.dispose()
+            } catch {
+                // ignore
+            }
+        }
+        for (const panel of openPanels) {
+            try {
+                panel.dispose()
+            } catch {
+                // ignore
+            }
+        }
+        openPanels.clear()
+        controller.dispose()
+    })
+}
