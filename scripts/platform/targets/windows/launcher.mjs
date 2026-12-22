@@ -58,7 +58,7 @@ export function generateWindowsPs1Launcher({ withUi = false, open = false } = {}
     throw Object.assign(new Error('--open requires --with-ui'), { code: 'UI_NOT_ATTACHED' })
   }
   const fixedArgs = withUi
-    ? (open ? "'serve', '--with-ui', '--open'" : "'serve', '--with-ui'")
+    ? (open ? "'serve' '--with-ui' '--open'" : "'serve' '--with-ui'")
     : ''
   const invokeLine = fixedArgs
     ? `& $NodeBin $ConsoleEntry ${fixedArgs} @args`
@@ -117,8 +117,8 @@ export function writeWindowsLaunchers(baseDir) {
   const files = [
     { name: 'unigateway.cmd', kind: 'cmd', content: generateWindowsCmdLauncher() },
     { name: 'unigateway.ps1', kind: 'ps1', content: generateWindowsPs1Launcher() },
-    { name: 'UniGateway.cmd', kind: 'cmd', content: generateWindowsCmdLauncher({ withUi: true, open: true }) },
-    { name: 'UniGateway.ps1', kind: 'ps1', content: generateWindowsPs1Launcher({ withUi: true, open: true }) },
+    { name: 'UniGateway-UI.cmd', kind: 'cmd', content: generateWindowsCmdLauncher({ withUi: true, open: true }) },
+    { name: 'UniGateway-UI.ps1', kind: 'ps1', content: generateWindowsPs1Launcher({ withUi: true, open: true }) },
   ]
   const written = []
   for (const file of files) {

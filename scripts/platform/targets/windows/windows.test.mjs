@@ -140,6 +140,11 @@ test('non-POSIX .cmd/.ps1 launchers contain zero POSIX shell dependencies and au
 
   const written = writeWindowsLaunchers(base)
   assert.equal(written.length, 4)
+  assert.equal(new Set(written.map(file => file.toLowerCase())).size, 4, 'launcher names collide on NTFS')
+  for (const ext of ['cmd', 'ps1']) {
+    assert.doesNotMatch(readFileSync(join(base, 'unigateway.' + ext), 'utf8'), /--with-ui/)
+    assert.match(readFileSync(join(base, 'UniGateway-UI.' + ext), 'utf8'), /--with-ui/)
+  }
   for (const file of written) {
     assert.equal(existsSync(file), true)
     const content = readFileSync(file, 'utf8')
@@ -342,6 +347,20 @@ test('Windows ACL protection model: mocked icacls lockdown, isolated account den
   assert.equal(protectedRes.executionMode, 'mocked-non-windows')
   assert.equal(protectedRes.inheritanceDisabled, true)
   assert.equal(protectedRes.foreignPrincipalsCount, 0)
+
+  // Never publish the replacement or write its bytes before ACL verification.
+  const before = readFileSync(secretPath)
+  let checkedEmpty = false
+  await assert.rejects(protectCredentialFileWindows(secretPath, 'replacement', {
+    platform: 'win32-mock',
+    identity: currentUser,
+    execFileImpl: async (_, args) => {
+      checkedEmpty = readFileSync(args[0]).length === 0
+      throw new Error('mock lockdown failure')
+    },
+  }), /mock lockdown failure/)
+  assert.equal(checkedEmpty, true)
+  assert.deepEqual(readFileSync(secretPath), before)
 
   // Isolated foreign user & BUILTIN\Users MUST be denied
   const bobCheck = checkIsolatedAccountAccess({
@@ -685,6 +704,14 @@ test('native win32: cmd.exe executes non-POSIX unigateway.cmd without /bin/sh', 
     const parsed = JSON.parse(res.stdout.trim())
     assert.equal(parsed.ok, true)
     assert.deepEqual(parsed.argv, ['--probe-win'])
+    for (const file of ['unigateway.ps1', 'UniGateway-UI.ps1']) {
+      const ps = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', join(dir, file), 'hello world'], {
+        cwd: dir, encoding: 'utf8', windowsHide: true,
+      })
+      assert.equal(ps.status, 0, ps.stderr)
+      const args = file.startsWith('UniGateway-UI') ? ['serve', '--with-ui', '--open', 'hello world'] : ['hello world']
+      assert.deepEqual(JSON.parse(ps.stdout.trim()).argv, args)
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

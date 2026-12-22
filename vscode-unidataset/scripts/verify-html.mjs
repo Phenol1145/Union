@@ -1,6 +1,7 @@
 import { build, transformSync } from 'esbuild'
 import { createRequire } from 'module'
-import { readFileSync } from 'fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'url'
 import path from 'path'
 import vm from 'node:vm'
@@ -8,6 +9,9 @@ import { tableRendererDefines } from './tableRenderer.mjs'
 
 const require = createRequire(import.meta.url)
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+const outdir = mkdtempSync(path.join(tmpdir(), 'unidataset-verify-'))
+process.once('exit', () => rmSync(outdir, { recursive: true, force: true }))
 
 await build({
   define: await tableRendererDefines(),
@@ -19,13 +23,13 @@ await build({
   bundle: true,
   platform: 'node',
   format: 'cjs',
-  outdir: '/tmp/unidataset-verify',
+  outdir,
   logLevel: 'silent',
 })
 
-const { buildEditorHtml } = require('/tmp/unidataset-verify/editorHtml.js')
-const { buildDynamicsHtml } = require('/tmp/unidataset-verify/dynamicsHtml.js')
-const { buildQueryConsoleHtml, QUERY_CONSOLE_PRESETS } = require('/tmp/unidataset-verify/queryConsoleHtml.js')
+const { buildEditorHtml } = require(path.join(outdir, 'editorHtml.js'))
+const { buildDynamicsHtml } = require(path.join(outdir, 'dynamicsHtml.js'))
+const { buildQueryConsoleHtml, QUERY_CONSOLE_PRESETS } = require(path.join(outdir, 'queryConsoleHtml.js'))
 const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
 
 let failures = 0

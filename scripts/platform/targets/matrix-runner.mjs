@@ -245,7 +245,7 @@ export function probe() {
   return { bundlePath, configPath }
 }
 
-export async function runOnboardingChecks(workDir) {
+export async function runOnboardingChecks(workDir, verifiedRelease) {
   const fixtureDir = join(workDir, 'onboarding-fixture')
   const { bundlePath, configPath } = makeSignedOnboardingFixture(fixtureDir)
   const cliStateDir = join(workDir, 'onboarding-cli-state')
@@ -281,10 +281,18 @@ export async function runOnboardingChecks(workDir) {
     probeOverrides: { forceHeadless: true },
   })
 
+  // The GUI must plan against the signed artifacts extracted for this candidate.
+  // A CLI-only fixture cannot authorize installing an optional workbench.
+  if (!verifiedRelease?.verified) throw new Error('Verified split release required for GUI onboarding')
+  const payload = id => join(verifiedRelease.results[id].archiveResult.dir, 'payload')
+  const cliRoot = payload('unigateway-cli')
   const guiServer = await startGuiOnboardingServer({
     stateDir: guiStateDir,
-    configFile: configPath,
-    bundlePath,
+    configFile: join(cliRoot, 'config.json'),
+    bundlePath: join(cliRoot, 'offline.json'),
+    onboardingUiDir: join(cliRoot, 'dist-onboarding'),
+    uiSourceDir: payload('unigateway-ui'),
+    workbenchDir: payload('union-workbench'),
     env: process.env,
   })
   let guiResult
@@ -322,13 +330,16 @@ export async function runOnboardingChecks(workDir) {
     guiResult = {
       passed: Boolean(
         sessionJson.ok &&
-          detectJson.ok &&
-          planJson.ok &&
+          detectJson.ok && detectJson.uiAvailable && detectJson.workbenchAvailable &&
+          planJson.ok && planJson.plan?.combination === 'cli-plus-ui-workbench' &&
           typeof planJson.plan?.planDigest === 'string' &&
           fallbackRes.fallbackToCli === true &&
           fallbackRes.code === 'GUI_DISPLAY_UNAVAILABLE',
       ),
       planDigest: planJson.plan?.planDigest ?? null,
+      combination: planJson.plan?.combination ?? null,
+      workbenchAvailable: detectJson.workbenchAvailable === true,
+      failureCode: planJson.code ?? null,
       bundleDigest: guiServer.bundleDigest,
       headlessFallbackCode: fallbackRes.code,
     }
@@ -1217,7 +1228,7 @@ export async function runPlatformCandidateMatrix({
         withPlaywright,
         hostCompat,
       })
-      const onboardingReport = await runOnboardingChecks(workDir)
+      const onboardingReport = await runOnboardingChecks(workDir, verifiedRelease)
 
       const arm64AllPassed = Boolean(
         armProbe.status === 'real-tested' &&
@@ -1556,6 +1567,7 @@ if (import.meta.main) {
     skipMacosFullRehearsal: values['skip-macos-rehearsal'],
   })
 
+  if (Object.values(report.targets).some(target => target.status === 'failed')) process.exitCode = 1
   if (values.json) {
     console.log(JSON.stringify({ ...report, ...(reportSha256 ? { reportPath: outPath, reportSha256 } : {}) }, null, 2))
   } else {

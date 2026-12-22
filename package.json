@@ -13,7 +13,7 @@
     "docs:build": "vitepress build docs",
     "docs:preview": "vitepress preview docs",
     "build:vercel": "pnpm run build",
-    "build:vscode": "UNIMAP_SIDEBAR=1 vite build --base=./ --outDir vscode-unimap/media/webview --emptyOutDir",
+    "build:vscode": "vite build --mode vscode",
     "verify:file-watcher": "tsx scripts/test-file-watcher.ts",
     "verify:cli-discovery": "node scripts/test-cli-discovery.mjs"
   },

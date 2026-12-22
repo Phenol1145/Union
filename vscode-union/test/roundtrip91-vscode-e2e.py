@@ -15,12 +15,13 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 
 DEFAULT_CODE = '/Applications/Visual Studio Code.app/Contents/MacOS/Code'
-DEFAULT_CLI = '/Users/anzhize/.local/bin/code'
+DEFAULT_CLI = shutil.which('code') or '/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code'
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_VSIX = REPO_ROOT / 'vscode-union' / 'dist' / 'union.union-2.1.0.vsix'
 

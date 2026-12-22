@@ -2,7 +2,7 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { resolve } from 'path'
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [vue()],
   resolve: {
     alias: {
@@ -24,12 +24,12 @@ export default defineConfig({
     port: 3000,
     open: true,
   },
-  // build:vscode（UNIMAP_SIDEBAR=1）时附加侧边栏入口并输出到 vscode/media/webview；普通 web 构建不受影响
-  ...(process.env.UNIMAP_SIDEBAR === '1'
+  // build:vscode 和离线打包时附加侧边栏入口并输出到 vscode-unimap/media/webview；普通 web 构建不受影响
+  ...(mode === 'vscode' || process.env.UNIMAP_SIDEBAR === '1'
     ? {
         base: './',
         build: {
-          outDir: 'vscode/media/webview',
+          outDir: 'vscode-unimap/media/webview',
           emptyOutDir: true,
           rollupOptions: {
             input: {
@@ -40,4 +40,4 @@ export default defineConfig({
         },
       }
     : {}),
-})
+}))

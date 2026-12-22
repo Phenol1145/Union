@@ -1,6 +1,7 @@
 import { build } from 'esbuild'
 import { createRequire } from 'module'
-import { readFileSync } from 'fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'url'
 import path from 'path'
 import vm from 'node:vm'
@@ -16,6 +17,9 @@ import vm from 'node:vm'
 const require = createRequire(import.meta.url)
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
+const outdir = mkdtempSync(path.join(tmpdir(), 'unicards-verify-'))
+process.once('exit', () => rmSync(outdir, { recursive: true, force: true }))
+
 await build({
   entryPoints: [
     path.join(root, 'src/reviewHtml.ts'),
@@ -28,16 +32,16 @@ await build({
   bundle: true,
   platform: 'node',
   format: 'cjs',
-  outdir: '/tmp/unicards-verify',
+  outdir,
   logLevel: 'silent',
 })
 
-const { renderReviewHtml } = require('/tmp/unicards-verify/reviewHtml.js')
-const { renderBrowserHtml } = require('/tmp/unicards-verify/browserHtml.js')
-const { renderStatsHtml, buildHeatmapSvg, buildBreakdownSvg } = require('/tmp/unicards-verify/statsHtml.js')
-const { buildDeckTree, buildLectureTree } = require('/tmp/unicards-verify/deckTree.js')
-const { renderCardStripHtml } = require('/tmp/unicards-verify/cardStripHtml.js')
-const { renderTemplateStudioHtml } = require('/tmp/unicards-verify/templateStudioHtml.js')
+const { renderReviewHtml } = require(path.join(outdir, 'reviewHtml.js'))
+const { renderBrowserHtml } = require(path.join(outdir, 'browserHtml.js'))
+const { renderStatsHtml, buildHeatmapSvg, buildBreakdownSvg } = require(path.join(outdir, 'statsHtml.js'))
+const { buildDeckTree, buildLectureTree } = require(path.join(outdir, 'deckTree.js'))
+const { renderCardStripHtml } = require(path.join(outdir, 'cardStripHtml.js'))
+const { renderTemplateStudioHtml } = require(path.join(outdir, 'templateStudioHtml.js'))
 const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
 
 let failures = 0

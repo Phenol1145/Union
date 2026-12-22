@@ -454,6 +454,7 @@ export async function buildSingleHostVsix(options = {}) {
 
     await esbuild.build({
       entryPoints: [path.join(unionDir, 'src', 'extension.ts')],
+      inject: [path.join(unionDir, 'scripts', 'host-compat.mjs')],
       bundle: true,
       platform: 'node',
       target: 'node18',

@@ -1677,7 +1677,7 @@ describe('8. Track 4：UniMap .umt 配置文件驱动节点类型、热重载与
         expect(vscodeMod.workspace.openTextDocument).toHaveBeenCalledTimes(1)
         expect(vscodeMod.window.showTextDocument).toHaveBeenCalledTimes(1)
         const openedUri = vscodeMod.workspace.openTextDocument.mock.calls[0][0]
-        expect(String(openedUri.fsPath)).toContain('UniMap/node-types.umt')
+        expect(path.normalize(openedUri.fsPath)).toBe(path.resolve('/tmp/test-vault', 'UniMap', 'node-types.umt'))
 
         // 2) projectFromUnidit -> QuickPick -> unidit.types.project -> 广播刷新 typeCatalog
         vscodeMod.window.showQuickPick.mockResolvedValueOnce({ label: '定理', description: 'theorem', typeId: 'theorem' })

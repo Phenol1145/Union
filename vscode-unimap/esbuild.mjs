@@ -1,5 +1,5 @@
 import { build } from 'esbuild'
-import { copyFile, mkdir } from 'node:fs/promises'
+import { copyFile, mkdir, rm } from 'node:fs/promises'
 
 // Offline webview assets come from the workspace's locked Mermaid dependency.
 // Source and license details are in ../THIRD_PARTY_NOTICES.md.
@@ -10,6 +10,7 @@ await copyFile(new URL('dist/mermaid.min.js', mermaid), new URL('mermaid.min.js'
 await copyFile(new URL('LICENSE', mermaid), new URL('LICENSE', media))
 
 /** 薄客户端单文件打包：@uni/gateway-client SDK 内联进 out/extension.js（零运行时依赖） */
+await rm(new URL('./out/', import.meta.url), { recursive: true, force: true })
 await build({
   entryPoints: ['src/extension.ts'],
   bundle: true,

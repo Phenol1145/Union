@@ -1,0 +1,8 @@
+# These manifests cover exact asset bytes. Check out the committed bundles unchanged.
+/packages/gateway-console/dist-ui/** -text
+/packages/gateway-console/dist-onboarding/** -text
+
+# Both UI builders copy LICENSE and source text into their hashed outputs.
+/LICENSE text eol=lf
+/packages/gateway-console/ui-src/src/** text=auto eol=lf
+/packages/gateway-console/ui-onboarding/src/** text=auto eol=lf

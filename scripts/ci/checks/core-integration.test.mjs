@@ -4,6 +4,7 @@ import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { once } from 'node:events';
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -30,6 +31,8 @@ import { createEngineHost } from '../../../packages/engine-host/dist/index.js';
 import { createGateway, serveGateway } from '../../../packages/unigateway/src/index.mjs';
 import {
   getDaemonStatus,
+  loadOnboardingUiBundle,
+  loadUiBundle,
   startConsole,
   startDaemon,
   stopDaemon,
@@ -221,10 +224,9 @@ export function buildExternalOutcome({ tier, available, shouldRun = available, r
   };
 }
 
-function createSyntheticCatalogEnvironment(t) {
+function createSyntheticCatalogEnvironment() {
   const dir = mkdtempSync(join(tmpdir(), 'union-core-console-'));
   const stateDir = join(dir, 'state');
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
 
   const dataId = 'unidataengine';
   const flowId = 'uniflowengine';
@@ -314,6 +316,7 @@ const evidenceState = {
   nodeVersion: process.version,
   requireExternal,
   components: {
+    gatewayCheckout: { status: 'pending', passed: false, details: null },
     unigateway: { status: 'pending', passed: false, details: null },
     unidataengine: { status: 'pending', passed: false, details: null },
     uniflowengine: { status: 'pending', passed: false, details: null },
@@ -325,6 +328,46 @@ const evidenceState = {
     externalActivepiecesCe: null,
   },
 };
+
+test('Tier 1 (UniGateway): Windows autocrlf checkout preserves both verified UI bundles and builds', async (t) => {
+  const startedAt = Date.now();
+  const dir = mkdtempSync(join(tmpdir(), 'union-core-checkout-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  const pkg = 'packages/gateway-console';
+  const bundles = [
+    ['dist-ui', 'ui-src', loadUiBundle],
+    ['dist-onboarding', 'ui-onboarding', loadOnboardingUiBundle],
+  ];
+  // Use a private index, including when invoked from a Git hook or a source archive.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+  const git = (...args) => execFileAsync('git', args, { cwd: dir, env });
+  await git('init', '--quiet');
+  const files = ['LICENSE', pkg + '/package.json'];
+  if (existsSync(join(repoRoot, '.gitattributes'))) files.push('.gitattributes');
+  for (const [dist, src] of bundles) files.push(pkg + '/' + dist, pkg + '/' + src + '/src', pkg + '/' + src + '/build.mjs');
+  for (const file of files) cpSync(join(repoRoot, file), join(dir, file), { recursive: true });
+  const binary = Buffer.from([0, 10, 13, 10, 255]);
+  const probe = pkg + '/ui-src/src/probe.bin';
+  writeFileSync(join(dir, probe), binary);
+  writeFileSync(join(dir, 'control.txt'), 'LF\n');
+  await git('-c', 'core.autocrlf=false', 'add', '-f', '.');
+  await git('-c', 'core.autocrlf=true', 'checkout-index', '--all', '--prefix=checkout/');
+  const checkout = join(dir, 'checkout');
+  assert.equal(readFileSync(join(checkout, 'control.txt'), 'utf8'), 'LF\r\n');
+  assert.deepEqual(readFileSync(join(checkout, probe)), binary);
+  for (const [dist, src, load] of bundles) {
+    const checked = join(checkout, pkg, dist);
+    const rebuilt = join(dir, 'rebuilt', dist);
+    const { manifest } = load(checked);
+    await execFileAsync(process.execPath, [join(checkout, pkg, src, 'build.mjs'), '--out-dir', rebuilt], { cwd: checkout });
+    assert.deepEqual(load(rebuilt).manifest, manifest);
+    assert.deepEqual(readFileSync(join(checked, 'manifest.json')), readFileSync(join(rebuilt, 'manifest.json')));
+    const asset = join(checked, manifest.entrypoint);
+    writeFileSync(asset, readFileSync(asset, 'utf8').replaceAll('\n', '\r\n'));
+    assert.throws(() => load(checked), { code: 'DIGEST_MISMATCH' });
+  }
+  evidenceState.components.gatewayCheckout = { status: 'passed', passed: true, durationMs: Date.now() - startedAt };
+});
 
 test('Tier 1 (UniGateway): CLI, headless & --with-ui management, first install, health, grants & tampered repair', { timeout: 45000 }, async (t) => {
   const startedAt = Date.now();
@@ -348,7 +391,7 @@ test('Tier 1 (UniGateway): CLI, headless & --with-ui management, first install, 
   );
 
   // 2. Headless CLI daemon lifecycle: install, probe, client, grant, rpc, revoke, logs, restart, stop
-  const envData = createSyntheticCatalogEnvironment(t);
+  const envData = createSyntheticCatalogEnvironment();
   const { dir, stateDir, configFile, dataId } = envData;
   const runCli = async (...args) => {
     const { stdout } = await execFileAsync(process.execPath, [consoleBin, '--state-dir', stateDir, ...args], {
@@ -357,11 +400,16 @@ test('Tier 1 (UniGateway): CLI, headless & --with-ui management, first install, 
     });
     return stdout.trim() ? JSON.parse(stdout.trim()) : null;
   };
+  let recoveredConsole;
   t.after(async () => {
+    // Close SQLite handles before removing state on Windows. Never signal the in-process server.
     try {
-      await stopDaemon(stateDir);
-    } catch {
-      /* already stopped */
+      if (recoveredConsole) await recoveredConsole.close();
+      else await stopDaemon(stateDir);
+    } catch (error) {
+      if (error.code !== 'NOT_RUNNING') throw error;
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
     }
   });
 
@@ -515,12 +563,14 @@ test('Tier 1 (UniGateway): CLI, headless & --with-ui management, first install, 
   assert.equal(slotDirs.length >= 1, true)
   const installedEntry = join(objectsDir, slotDirs[0], 'bin', 'entry.mjs')
   assert.equal(existsSync(installedEntry), true)
-  uiChild.kill('SIGTERM')
-  await uiExit
+  // A Windows SIGTERM would bypass the service shutdown and orphan the engine.
+  const stopped = await runCli('stop');
+  assert.equal(stopped.stopped, true);
+  assert.equal(stopped.forced, false);
+  assert.deepEqual(await uiExit, [0, null]);
   writeFileSync(installedEntry, 'throw Error("tampered")')
 
-  const recoveredConsole = await startConsole({ stateDir, config: envData.config, withUi: true })
-  t.after(() => recoveredConsole.close())
+  recoveredConsole = await startConsole({ stateDir, config: envData.config, withUi: true })
   const badHealth = recoveredConsole.health()
   assert.equal(badHealth.status, 'degraded')
   assert.equal(badHealth.engines[0].status, 'failed')
@@ -1128,18 +1178,27 @@ test('Tier 1 (UniFlowEngine): job submit, idempotency, cancel, controlled exec/r
       activepiecesTicketContract: 'verified',
     },
   };
-  evidenceState.tiers.deterministicCore = {
-    tier: 'deterministic-core',
-    status: 'passed',
-    passed: true,
-    durationMs:
-      (evidenceState.components.unigateway.durationMs ?? 0) +
-      (evidenceState.components.unidataengine.durationMs ?? 0) +
-      (evidenceState.components.uniflowengine.durationMs ?? 0),
-  };
 });
 
+function summarizeCore(components) {
+  const results = Object.values(components);
+  const passed = results.length > 0 && results.every(c => c.passed === true && c.status === 'passed');
+  return {
+    tier: 'deterministic-core',
+    status: passed ? 'passed' : 'failed',
+    passed,
+    durationMs: results.reduce((ms, c) => ms + (c.durationMs ?? 0), 0),
+  };
+}
+
 test('Tier 1 (Negative Controls): missing external probes never report passed and strict mode throws', () => {
+  // A later passing flow test must never hide a failed or interrupted gateway test.
+  const incomplete = summarizeCore({
+    unigateway: { status: 'pending', passed: false },
+    uniflowengine: { status: 'passed', passed: true },
+  });
+  assert.equal(incomplete.passed, false);
+  assert.equal(incomplete.status, 'failed');
   const skippedLeanProbe = probeLeanRuntime({ ...process.env, UNION_SKIP_LEAN: '1' });
   assert.equal(skippedLeanProbe.available, false);
   const leanSkippedOutcome = buildExternalOutcome({
@@ -1336,6 +1395,7 @@ test('Tier 3 (External Activepieces CE 0.95.0): isolated Docker compose transfer
 });
 
 test.after((t) => {
+  evidenceState.tiers.deterministicCore = summarizeCore(evidenceState.components);
   const canonical = JSON.stringify(evidenceState, null, 2);
   const evidenceSha256 = createHash('sha256').update(canonical, 'utf8').digest('hex');
   const payload = { ...evidenceState, evidenceSha256 };

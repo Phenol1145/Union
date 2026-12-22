@@ -782,6 +782,7 @@ test('Tier 1 (Pure Logic): per-module unit tests & compile across all selected v
       status: r.status,
       durationMs: r.durationMs,
       commandsRun: r.commandsRun,
+      ...(r.status === 'failed' ? { outputExcerpt: stripAnsi(r.outputExcerpt) } : {}),
     })),
   };
 
@@ -858,6 +859,13 @@ test('Tier 1 (Pure Logic): root tests/ Vitest suite & scripts/platform/vsix/test
     timeout: 90000,
     shell: process.platform === 'win32',
   });
+  if (!vitest.ok) {
+    evidenceState.tiers.pureLogic.checks.rootVitest = {
+      status: 'failed',
+      durationMs: vitest.durationMs,
+      outputExcerpt: stripAnsi(sanitizeOutput(vitest.stdout + '\n' + vitest.stderr)).slice(-5000),
+    };
+  }
   assert.equal(
     vitest.ok,
     true,
@@ -895,8 +903,10 @@ test('Tier 1 (Pure Logic): root tests/ Vitest suite & scripts/platform/vsix/test
     status: 'passed',
     durationMs: testPack.durationMs,
   };
-  evidenceState.tiers.pureLogic.status = 'passed';
-  evidenceState.tiers.pureLogic.passed = true;
+  const passed = ['moduleMatrix', 'vscodeModules', 'unimapDesktop', 'rootVitest', 'vsixTestPack']
+    .every(name => evidenceState.tiers.pureLogic.checks[name]?.status === 'passed');
+  evidenceState.tiers.pureLogic.status = passed ? 'passed' : 'failed';
+  evidenceState.tiers.pureLogic.passed = passed;
 });
 
 test('Tier 1 (Negative Controls): reject unknown module filter and never mark skipped browser/host tiers as passed', () => {

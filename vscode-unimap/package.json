@@ -1021,10 +1021,10 @@
     }
   },
   "scripts": {
-    "compile": "tsc -p . --noEmit && rm -rf out && node esbuild.mjs",
+    "compile": "tsc -p . --noEmit && node esbuild.mjs",
     "test": "vitest run --config vitest.config.ts",
     "watch": "node esbuild.mjs",
-    "check:webview": "node -e 'if (!require(\"fs\").existsSync(\"media/webview/index.html\")) throw new Error(\"Missing media/webview/index.html! Run pnpm build:vscode first.\")'",
+    "check:webview": "node -e \"require('node:fs').accessSync('media/webview/index.html')\"",
     "package": "npm run check:webview && npm run compile && npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository"
   },
   "devDependencies": {

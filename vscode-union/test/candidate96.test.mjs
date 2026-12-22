@@ -168,6 +168,38 @@ function createMockAdapter(options = {}) {
   }
 }
 
+test('Node 18 extension host activates Cordis without SQLite or a global Promise shim', () => {
+  execFileSync(process.execPath, ['--no-experimental-sqlite', '-e', `
+    delete Promise.withResolvers
+    const assert = require('node:assert/strict')
+    const Module = require('node:module')
+    const original = Module._load
+    const handlers = new Map()
+    const noop = () => ({ dispose() {} })
+    const state = { get: (_, fallback) => fallback, update: async () => {} }
+    const vscode = {
+      extensions: { all: [] }, ViewColumn: { Active: -1 },
+      commands: { registerCommand: (name, cb) => { handlers.set(name, cb); return noop() }, executeCommand: async () => {} },
+      workspace: { textDocuments: [], onDidOpenTextDocument: noop, onDidChangeWorkspaceFolders: noop,
+        getConfiguration: () => ({ get: state.get }) },
+      window: { showErrorMessage: async () => {}, registerCustomEditorProvider: noop, registerWebviewViewProvider: noop, registerTreeDataProvider: noop,
+        onDidChangeActiveTextEditor: noop, createTreeView: () => ({ ...noop(), onDidChangeVisibility: noop }),
+        createWebviewPanel: () => ({ webview: {}, onDidDispose: noop, ...noop() }) },
+    }
+    Module._load = function(id, ...args) { return id === 'vscode' ? vscode : original.call(this, id, ...args) }
+    const root = process.argv[1]
+    const extension = require(root + '/dist/extension.js')
+    ;(async () => {
+      await extension.activate({ extensionPath: root, extension: { id: 'union.union', packageJSON: { version: '2.1.0' } },
+        globalState: state, workspaceState: state, subscriptions: [] })
+      const result = await handlers.get('uniagents.openDashboard')()
+      assert.equal(result.ok, true, JSON.stringify(result))
+      assert.equal(Promise.withResolvers, undefined)
+      await extension.deactivate()
+    })().catch(error => { console.error(error); process.exitCode = 1 })
+  `, compileDirA], { stdio: 'pipe', timeout: 15000 })
+})
+
 test('1. reproducible single-host compile + offline VSIX build with notices, provenance & inventory parity', async () => {
   // Two independent compile-only runs produce byte-identical JS, manifest, and report outputs
   for (const rel of [

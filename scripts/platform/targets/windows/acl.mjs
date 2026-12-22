@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { lstatSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import {
   PlatformContractError,
@@ -176,9 +176,14 @@ export async function inspectWindowsAcl(targetPath, {
       { platform },
     )
   }
-  const { stdout } = await execFileImpl('icacls.exe', [targetPath], { windowsHide: true })
+  // Avoid parsing an absolute directory printed in the system's OEM code page.
+  const native = platform === 'win32' && execFileImpl === execFileAsync
+  const displayPath = native ? basename(targetPath) : targetPath
+  const { stdout } = await execFileImpl('icacls.exe', [displayPath], {
+    windowsHide: true, ...(native ? { cwd: dirname(targetPath) } : {}),
+  })
   const parsed = parseIcaclsOutput(stdout, {
-    targetPath,
+    targetPath: displayPath,
     currentUserSid: resolvedIdentity.sid,
     currentAccount: resolvedIdentity.account,
   })
@@ -286,9 +291,12 @@ export async function protectCredentialFileWindows(targetPath, content, options 
   }
 
   const tempPath = join(dir, `.tmp-${process.pid}-${randomUUID()}`)
+  writeFileSync(tempPath, '', { flag: 'wx', mode: 0o600 })
   try {
-    writeFileSync(tempPath, content, { flag: 'wx', encoding: 'utf8' })
+    const aclResult = await lockDownWindowsPath(tempPath, { ...options, isDirectory: false })
+    writeFileSync(tempPath, content, { flag: 'r+', encoding: 'utf8' })
     renameSync(tempPath, absPath)
+    return { ...aclResult, path: absPath, targetPath: absPath }
   } catch (error) {
     try {
       unlinkSync(tempPath)
@@ -298,14 +306,6 @@ export async function protectCredentialFileWindows(targetPath, content, options 
     throw error
   }
 
-  const aclResult = await lockDownWindowsPath(absPath, {
-    isDirectory: false,
-    ...options,
-  })
-  return {
-    path: absPath,
-    ...aclResult,
-  }
 }
 
 /**

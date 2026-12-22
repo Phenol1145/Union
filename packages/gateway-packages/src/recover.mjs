@@ -31,7 +31,8 @@ function digest(path) {
 
 function durableCopy(from, to) {
   copyFileSync(from, to, constants.COPYFILE_EXCL)
-  const fd = openSync(to, 'r')
+  // FlushFileBuffers requires a writable handle on Windows. Never truncate the copy.
+  const fd = openSync(to, 'r+')
   try { fsyncSync(fd) } finally { closeSync(fd) }
 }
 

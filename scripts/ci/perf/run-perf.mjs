@@ -753,29 +753,33 @@ async function runBrowserRenderBenchmark(distDir) {
     };
   }
 
-  const pyRes = spawnSync(
-    'python3',
+  // On Windows the Python 3 executable is normally python.exe. Reuse the
+  // interpreter that actually passed the browser probe for the timed run.
+  const probeArgs = [
+    '-I',
+    '-B',
+    '-c',
     [
-      '-I',
-      '-B',
-      '-c',
-      [
-        'import json, os',
-        'from playwright.sync_api import sync_playwright',
-        'with sync_playwright() as pw:',
-        '    exe = pw.chromium.executable_path',
-        '    if not exe or not os.path.exists(exe): raise FileNotFoundError(exe)',
-        '    b = pw.chromium.launch(headless=True)',
-        '    b.close()',
-      ].join('\n'),
-    ],
-    { encoding: 'utf8', timeout: 20000 },
-  );
+      'import json, os',
+      'from playwright.sync_api import sync_playwright',
+      'with sync_playwright() as pw:',
+      '    exe = pw.chromium.executable_path',
+      '    if not exe or not os.path.exists(exe): raise FileNotFoundError(exe)',
+      '    b = pw.chromium.launch(headless=True)',
+      '    b.close()',
+    ].join('\n'),
+  ];
+  let python;
+  let pyRes;
+  for (python of process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python']) {
+    pyRes = spawnSync(python, probeArgs, { encoding: 'utf8', timeout: 20000 });
+    if (pyRes.error?.code !== 'ENOENT') break;
+  }
   if (pyRes.status !== 0) {
     return {
       status: 'skipped',
       available: false,
-      reason: `Playwright Chromium unavailable: ${sanitizePerfText((pyRes.stderr || pyRes.stdout).trim()).slice(-200)}`,
+      reason: `Playwright Chromium unavailable: ${sanitizePerfText((pyRes.stderr || pyRes.stdout || pyRes.error?.message || 'Python probe failed').trim()).slice(-200)}`,
     };
   }
 
@@ -838,7 +842,7 @@ async function runBrowserRenderBenchmark(distDir) {
     ].join('\n');
 
     const run = await new Promise((resolveRun) => {
-      const child = spawn('python3', ['-I', '-B', '-c', pyScript, baseUrl], {
+      const child = spawn(python, ['-I', '-B', '-c', pyScript, baseUrl], {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       let stdout = '';

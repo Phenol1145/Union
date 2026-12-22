@@ -466,6 +466,8 @@ test('workflow .github/workflows/ci-groups.yml satisfies security, matrix, concu
 
   // Concurrency, fail-fast: false, max-parallel, timeout-minutes, frozen lockfile
   assert.match(yml, /concurrency:/);
+  assert.match(yml, /group: >-\s*ci-groups-[^\n]*github\.run_id/);
+  assert.ok(yml.includes('node --test packages/gateway-packages/test/update.test.mjs'));
   assert.match(yml, /cancel-in-progress:\s*>-\s*\$\{\{\s*github\.event_name\s*!=\s*'schedule'\s*&&\s*inputs\.mode\s*!=\s*'candidate'\s*&&\s*!contains\(github\.event\.head_commit\.message, 'Union-Candidate: 2\.1'\)\s*\}\}/);
   assert.ok(yml.includes("git log -1 --format=%B | grep -Fxq 'Union-Candidate: 2.1'"));
   assert.match(yml, /ARGS\+=\(--mode candidate --group all --platform all\)/);

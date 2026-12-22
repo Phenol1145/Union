@@ -46,7 +46,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-groups-${{ github.ref }}-${{ github.event_name }}-${{ inputs.group || 'auto' }}-${{ inputs.platform || 'auto' }}-${{ inputs.mode || 'auto' }}
+  group: >-
+    ci-groups-${{ github.ref }}-${{ github.event_name }}-${{ inputs.group || 'auto' }}-${{ inputs.platform || 'auto' }}-${{ inputs.mode || 'auto' }}-${{ (inputs.mode == 'candidate' || contains(github.event.head_commit.message, 'Union-Candidate: 2.1')) && github.run_id || 'ordinary' }}
   cancel-in-progress: >-
     ${{ github.event_name != 'schedule' && inputs.mode != 'candidate' && !contains(github.event.head_commit.message, 'Union-Candidate: 2.1') }}
 
@@ -180,13 +181,17 @@ jobs:
           node scripts/ci/run-group.mjs --group basic/core --platform "$TARGET_PLATFORM" --sha "$COMMIT_SHA" --log-url "$CI_LOG_URL" --out ci-reports
 
       - name: Verify native Windows launcher, account ACL and process cleanup
-        if: needs.plan.outputs.mode == 'candidate' && runner.os == 'Windows'
+        if: "!cancelled() && needs.plan.outputs.mode == 'candidate' && runner.os == 'Windows'"
         run: |
           node -e "if (process.platform !== 'win32' || process.arch !== 'x64') process.exit(1)"
           node --test --test-name-pattern='^native win32:' scripts/platform/targets/windows/windows.test.mjs
 
+      - name: Exercise native Windows snapshot and rollback
+        if: "!cancelled() && needs.plan.outputs.mode == 'candidate' && runner.os == 'Windows'"
+        run: node --test packages/gateway-packages/test/update.test.mjs
+
       - name: Verify Linux XDG, desktop launcher and headless lifecycle
-        if: needs.plan.outputs.mode == 'candidate' && runner.os == 'Linux'
+        if: "!cancelled() && needs.plan.outputs.mode == 'candidate' && runner.os == 'Linux'"
         run: node --test scripts/platform/targets/linux/linux.test.mjs
 
       - name: Upload basic/core report

@@ -129,7 +129,7 @@
           "kind": "node-test",
           "platforms": ["linux-x64", "macos-arm64"],
           "notApplicableReasons": {
-            "windows-x64": "recover.mjs calls fsyncSync on a read-only fd which raises EPERM under Windows FlushFileBuffers"
+            "windows-x64": "Windows snapshot and rollback coverage is tracked separately in the candidate workflow until native parity is verified"
           },
           "files": [
             "packages/gateway-packages/test/update.test.mjs"

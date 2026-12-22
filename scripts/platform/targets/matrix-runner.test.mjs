@@ -357,6 +357,8 @@ test('real cross-platform candidate matrix verifies macos-arm64, Docker linux-x6
   assert.equal(macArm.coverageClassification, 'tested')
   assert.equal(macArm.checks.combosMatrix.cellsPassed, 8)
   assert.equal(macArm.checks.onboarding.passed, true)
+  assert.equal(macArm.checks.onboarding.gui.workbenchAvailable, true)
+  assert.equal(macArm.checks.onboarding.gui.combination, 'cli-plus-ui-workbench')
   assert.equal(macArm.checks.splitPackagesHostTest.exitCode, 0)
   assert.equal(macArm.passed, true, `macos-arm64:desktop failed: ${macArm.reason}`)
 })

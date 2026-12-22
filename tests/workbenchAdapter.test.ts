@@ -317,7 +317,8 @@ describe('Standalone Workbench Adapter Layer (#127)', () => {
           return {
             hasOptionalNotify: api.grantedOptionalCapabilities.includes('ui.notify'),
             observedSelection: lastObserved ?? bus.getActiveSelection(),
-            resource: api.resolveResource('templates/view.json').endsWith('templates/view.json'),
+            resource: api.resolveResource('templates/view.json').replaceAll('\\', '/') ===
+              `${api.resourceRoot.replaceAll('\\', '/')}/templates/view.json`,
             greeting: name,
           }
         })

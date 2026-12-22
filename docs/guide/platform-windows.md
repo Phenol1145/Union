@@ -19,7 +19,7 @@
 
 | 基线限制 | Windows x64 解决方案（`scripts/platform/targets/windows/`） |
 | --- | --- |
-| `package-release.mjs` 生成 `#!/bin/sh` 包装脚本 | `launcher.mjs` 生成原生 CRLF `.cmd` / `.ps1` 入口（`unigateway.cmd`、`unigateway.ps1`、`UniGateway.cmd`、`UniGateway.ps1`），通过 `%~dp0` / `$MyInvocation.MyCommand.Path` 定位 `runtime\node.exe` 与 `bin\console.mjs`，`auditNonPosixScript` 静态禁止 `/bin/sh`、`chmod`、`kill -9`、`/usr/bin/open`、`CDPATH=`、`exec "$@"`。 |
+| `package-release.mjs` 生成 `#!/bin/sh` 包装脚本 | `launcher.mjs` 生成原生 CRLF `.cmd` / `.ps1` 入口（`unigateway.cmd`、`unigateway.ps1`、`UniGateway-UI.cmd`、`UniGateway-UI.ps1`），通过 `%~dp0` / `$MyInvocation.MyCommand.Path` 定位 `runtime\node.exe` 与 `bin\console.mjs`，`auditNonPosixScript` 静态禁止 `/bin/sh`、`chmod`、`kill -9`、`/usr/bin/open`、`CDPATH=`、`exec "$@"`。 |
 | `gateway-supervisor/src/process.mjs` 仅透传 `{ PATH }` | `buildWindowsWorkerEnv` 显式保留 `PATH`、`SystemRoot`、`COMSPEC`、`WINDIR`、`TEMP`、`TMP`，防止 Windows Winsock 与 `cmd.exe` 初始化失败，同时剥离 `GH_TOKEN`、`NODE_OPTIONS` 等敏感或调试变量。 |
 | `gateway-console/src/daemon.mjs` 使用 `SIGTERM`/`SIGKILL` | `process.mjs` 优先通过管理回环端点发送优雅 `daemon.stop`，超时后调用 `taskkill.exe /PID <pid> /T` 与 `/F` 清理整棵进程树（禁止 `kill -9`），后台派生使用 `detached: true` + `windowsHide: true`。 |
 | POSIX `chmod 0o600` 在 NTFS 不生效 | `acl.mjs` 使用 `icacls.exe /inheritance:r /grant:r *<SID>:F /remove <foreign>` 将凭据文件与私有目录锁定为当前用户 SID 独占；调用 `validatePermissionAssertion('windows-x64', { kind: 'posix-mode', ... })` 必抛 `NOT_APPLICABLE_ASSERTION`。 |

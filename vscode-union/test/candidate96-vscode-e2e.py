@@ -34,9 +34,11 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
+import io
 
 DEFAULT_CODE = '/Applications/Visual Studio Code.app/Contents/MacOS/Code'
-DEFAULT_CLI = '/Users/anzhize/.local/bin/code'
+DEFAULT_CLI = shutil.which('code') or '/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code'
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_VSIX = REPO_ROOT / 'vscode-union' / 'dist' / 'union.union-2.1.0.vsix'
 
@@ -712,7 +714,27 @@ def run_bench_iteration(
     return json.loads(out_path.read_text(encoding='utf-8'))
 
 
-def run_benchmark(vsix_path: Path, cli: Path, code: Path, samples: int) -> dict:
+# Phenol1145/Union v2.0.0 release asset Union-VSIX-2.0.0.zip.
+V2_SHA256 = '8f721986b47b18d0a254deeea7b62c5a5bf45585ccc6c3697de10173e35a5526'
+
+
+def extract_v2_release(archive: Path, dest: Path) -> dict:
+    data = archive.read_bytes()
+    if hashlib.sha256(data).hexdigest() != V2_SHA256:
+        raise ValueError('Expected the original Union-VSIX-2.0.0.zip release digest')
+    dest.mkdir()
+    with zipfile.ZipFile(io.BytesIO(data)) as release:
+        records = json.loads(release.read('extensions.json'))
+        for record in records.values():
+            name = record['file']
+            content = release.read(name)
+            if Path(name).name != name or not name.endswith('.vsix') or hashlib.sha256(content).hexdigest() != record['sha256']:
+                raise ValueError('Invalid VSIX in the v2.0.0 baseline')
+            (dest / name).write_bytes(content)
+    return records
+
+
+def run_benchmark(vsix_path: Path, cli: Path, code: Path, samples: int, v2_zip: Path | None = None) -> dict:
     sys.path.insert(0, str(REPO_ROOT / 'scripts' / 'platform' / 'vsix'))
     import pack
 
@@ -737,7 +759,8 @@ def run_benchmark(vsix_path: Path, cli: Path, code: Path, samples: int) -> dict:
         v2_pack_tmp.mkdir()
         v2_pack_out.mkdir()
         v2_pack_env = pack.environment(v2_pack_tmp)
-        v2_records = pack.package(REPO_ROOT, v2_pack_out, False, v2_pack_env, v2_pack_tmp)
+        v2_records = (extract_v2_release(v2_zip, v2_pack_out / 'release') if v2_zip
+                      else pack.package(REPO_ROOT, v2_pack_out, False, v2_pack_env, v2_pack_tmp))
         assert len(v2_records) == 19
 
         v2_vsix_dir = v2_pack_out / 'release'
@@ -796,6 +819,7 @@ def run_benchmark(vsix_path: Path, cli: Path, code: Path, samples: int) -> dict:
         return {
             'platform': f'{sys.platform}-{os.uname().machine}',
             'vscodeVersion': sh_runs[0]['vscode'],
+            'baseline': {'source': 'v2.0.0-release', 'sha256': V2_SHA256} if v2_zip else {'source': 'workspace-rebuild'},
             'warmupRuns': 1,
             'measuredSamples': samples,
             'packaging': {
@@ -828,6 +852,7 @@ def main():
     parser.add_argument('--cli', type=Path, default=Path(os.getenv('VSCODE_CLI', DEFAULT_CLI)))
     parser.add_argument('--code', type=Path, default=Path(os.getenv('VSCODE_EXECUTABLE', DEFAULT_CODE)))
     parser.add_argument('--samples', type=int, default=3)
+    parser.add_argument('--v2-zip', type=Path, help='Use the original, digest-pinned Union-VSIX-2.0.0.zip')
     parser.add_argument('--skip-benchmark', action='store_true')
     parser.add_argument('--out', type=Path, default=None)
     opts = parser.parse_args()
@@ -842,7 +867,7 @@ def main():
 
     vsix_sha256 = hashlib.sha256(vsix_path.read_bytes()).hexdigest()
     e2e_report = run_single_host_e2e(vsix_path, opts.cli, opts.code)
-    bench_report = None if opts.skip_benchmark else run_benchmark(vsix_path, opts.cli, opts.code, max(1, opts.samples))
+    bench_report = None if opts.skip_benchmark else run_benchmark(vsix_path, opts.cli, opts.code, max(1, opts.samples), opts.v2_zip)
 
     output = {
         'ok': True,
