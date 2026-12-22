@@ -1,7 +1,5 @@
 /**
- * 标识符在线抓取：DOI → UniEngine Gateway (`quote.resolveDoi`) 优先，离线回退 CrossRef；
- * arXiv ID → UniEngine Gateway (`quote.resolveArxiv`) 优先，离线回退 arXiv API。
- * fetch 与 parse 分离，parse 是纯函数便于离线测试。
+ * 在线引文仅通过网关委托。已保存的 Crossref 和 arXiv 内容仍可离线解析。
  */
 import type { SourceAuthor, SourceEntry, SourceType } from './types'
 import { gatewayVol } from '@/services/gatewayVol'
@@ -153,21 +151,10 @@ export function parseCrossRefWork(json: unknown, doi: string, makeId: () => stri
 export async function fetchDoiMetadata(doi: string, makeId: () => string): Promise<Omit<SourceEntry, 'createdAt' | 'updatedAt'>> {
   const normalized = normalizeDoi(doi)
   if (!normalized) throw new Error('DOI 为空')
-  if (gatewayVol.active) {
-    try {
-      const resolved = await gatewayVol.rpc<GatewayQuotePaper>('quote', 'resolveDoi', { doi: normalized })
-      if (resolved && typeof resolved.title === 'string' && resolved.title.trim()) {
-        return parseGatewayQuotePaper(resolved, { doi: normalized, origin: 'gateway-quote' }, makeId)
-      }
-    } catch {
-      // Gateway 解析失败时回退直连 CrossRef
-    }
-  }
-  const response = await fetch(`https://api.crossref.org/works/${encodeURIComponent(normalized)}`, {
-    headers: { Accept: 'application/json' },
-  })
-  if (!response.ok) throw new Error(`CrossRef ${response.status}：DOI 未找到或网络异常`)
-  return parseCrossRefWork(await response.json(), normalized, makeId)
+  if (!gatewayVol.active) throw new Error('UniFlowEngine 联网服务不可用')
+  const resolved = await gatewayVol.rpc<GatewayQuotePaper>('quote', 'resolveDoi', { doi: normalized })
+  if (!resolved?.title?.trim()) throw new Error('未取得有效的引文信息')
+  return parseGatewayQuotePaper(resolved, { doi: normalized, origin: 'gateway-quote' }, makeId)
 }
 
 // ---------- arXiv ----------
@@ -224,18 +211,8 @@ export function parseArxivFeed(xml: string, makeId: () => string): Omit<SourceEn
 export async function fetchArxivMetadata(arxivId: string, makeId: () => string): Promise<Omit<SourceEntry, 'createdAt' | 'updatedAt'>> {
   const normalized = normalizeArxivId(arxivId)
   if (!normalized) throw new Error('arXiv ID 为空')
-  if (gatewayVol.active) {
-    try {
-      const resolved = await gatewayVol.rpc<GatewayQuotePaper>('quote', 'resolveArxiv', { arxivId: normalized })
-      if (resolved && typeof resolved.title === 'string' && resolved.title.trim()) {
-        return parseGatewayQuotePaper(resolved, { arxivId: normalized, origin: 'gateway-quote' }, makeId)
-      }
-    } catch {
-      // Gateway 解析失败时回退直连 arXiv
-    }
-  }
-  const url = `https://export.arxiv.org/api/query?id_list=${encodeURIComponent(normalized)}`
-  const response = await fetch(url)
-  if (!response.ok) throw new Error(`arXiv API ${response.status}`)
-  return parseArxivFeed(await response.text(), makeId)
+  if (!gatewayVol.active) throw new Error('UniFlowEngine 联网服务不可用')
+  const resolved = await gatewayVol.rpc<GatewayQuotePaper>('quote', 'resolveArxiv', { arxivId: normalized })
+  if (!resolved?.title?.trim()) throw new Error('未取得有效的引文信息')
+  return parseGatewayQuotePaper(resolved, { arxivId: normalized, origin: 'gateway-quote' }, makeId)
 }

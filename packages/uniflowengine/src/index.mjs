@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 import { validateManifest } from '@uni/platform-contracts'
 import { fail, openJobs, snapshot } from './jobs.mjs'
+import { createNetworkPlugin } from './network.mjs'
+export { createNetworkPlugin, createFlowTransport, networkManifest } from './network.mjs'
 
 const provider = 'union.flow.jobs'
 const string = {type:'string'}
@@ -127,5 +129,9 @@ export function createFlowPlugin({dbPath,flows,timeoutMs=30_000}) {
 
 // Entry for the supervised engine worker. Only the trusted deployment supplies options.
 export function createPlugins({options}) {
-  return [createFlowPlugin(options)]
+  const plugins = []
+  if (options.flows) plugins.push(createFlowPlugin(options))
+  if (options.network) plugins.push(createNetworkPlugin(options.network))
+  if (!plugins.length) fail('INVALID_PARAMS','options')
+  return plugins
 }

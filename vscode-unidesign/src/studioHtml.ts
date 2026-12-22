@@ -947,7 +947,6 @@ export function buildStudioHtml(
           </div>
           <div class="prop-grid">
             <div class="field full"><label>Base URL</label><input id="penpotBaseUrl" type="text" placeholder="https://design.penpot.app" /></div>
-            <div class="field full"><label>Access token</label><input id="penpotAccessToken" type="password" placeholder="Optional" /></div>
             <details class="adv">
               <summary>Advanced</summary>
               <div class="prop-grid">
@@ -3380,7 +3379,6 @@ export function buildStudioHtml(
     document.getElementById('btnSavePenpotConfig').addEventListener('click', function () {
       post('penpotConfigure', {
         baseUrl: document.getElementById('penpotBaseUrl').value,
-        accessToken: document.getElementById('penpotAccessToken').value,
         mcpUrl: document.getElementById('penpotMcpUrl').value,
         pluginWsUrl: document.getElementById('penpotPluginWsUrl').value,
         teamId: document.getElementById('penpotTeamId').value,

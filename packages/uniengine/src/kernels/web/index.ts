@@ -131,9 +131,9 @@ export class WebKernel {
 
   constructor(options: WebKernelOptions = {}) {
     this.browser = options.browser ?? new CdpBrowserManager(options.cdpOptions);
-    this.transport =
-      options.transport ??
-      ((input, init) => globalThis.fetch(input, init));
+    this.transport = options.transport ?? (async () => {
+      throw new WebKernelError('POLICY_BLOCKED', 'UniFlowEngine 网络服务未配置');
+    });
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? 15_000;
     this.defaultRetries = options.defaultRetries ?? 0;
     this.retryDelayMs = options.retryDelayMs ?? 100;
@@ -249,7 +249,7 @@ export class WebKernel {
     }
 
     const timeoutMs = options.timeoutMs ?? this.defaultTimeoutMs;
-    const retries = Math.max(0, options.retries ?? this.defaultRetries);
+    const retries = method === 'GET' ? Math.max(0, options.retries ?? this.defaultRetries) : 0;
     const retryDelayMs = options.retryDelayMs ?? this.retryDelayMs;
 
     let lastError: unknown;
@@ -284,7 +284,7 @@ export class WebKernel {
         });
 
         const rawResp: WebRawResponse = {
-          url,
+          url: res.url || url,
           status: res.status,
           ok: res.ok,
           headers: resHeaders,
@@ -307,7 +307,7 @@ export class WebKernel {
         }
         return rawResp;
       } catch (err) {
-        if (err instanceof WebKernelError && err.code === 'POLICY_BLOCKED') {
+        if (options.signal?.aborted || err instanceof WebKernelError && err.code === 'POLICY_BLOCKED') {
           throw err;
         }
         lastError = timedOut

@@ -14,7 +14,7 @@ import {
 } from '@/services/gatewayVol'
 import { _resetVsCodeStateForTest, isVsCodeEnv, setDesktopStandalone } from '@/services/vscodeVol'
 import { activeDatasetVol, documentService, getActiveVol, resetVolBackend } from '@/services/db'
-import { fetchDoiMetadata } from '@/services/citation/fetch'
+import { fetchDoiMetadata, fetchArxivMetadata } from '@/services/citation/fetch'
 import type { MindMapDocument } from '@/types'
 
 type RunningServer = Awaited<ReturnType<typeof startUniEngineServer>>
@@ -333,7 +333,7 @@ describe('gatewayVol & UniEngine Gateway integration', () => {
         }
     })
 
-    it('routes fetchDoiMetadata via Gateway quote.resolveDoi when online and falls back to fetch when offline', async () => {
+    it('routes fetchDoiMetadata via Gateway quote.resolveDoi when online and blocks direct fetch when offline', async () => {
         configureGateway({ url: baseUrl, persist: false })
         await gatewayVol.probe()
 
@@ -355,26 +355,11 @@ describe('gatewayVol & UniEngine Gateway integration', () => {
         expect(entry.origin).toBe('gateway-quote')
         expect(entry.authors).toHaveLength(2)
 
-        // 离线后自动回退原 fetch（CrossRef）
         gatewayVol.disconnect()
-        globalFetchSpy.mockResolvedValueOnce(
-            new Response(
-                JSON.stringify({
-                    message: {
-                        type: 'journal-article',
-                        title: ['Offline Crossref Fallback'],
-                        author: [{ family: 'Shannon', given: 'Claude' }],
-                        issued: { 'date-parts': [[1948]] },
-                        DOI: '10.1000/fallback',
-                    },
-                }),
-                { status: 200, headers: { 'Content-Type': 'application/json' } },
-            ),
-        )
-        const fallback = await fetchDoiMetadata('10.1000/fallback', () => 'src-2')
-        expect(globalFetchSpy).toHaveBeenCalledTimes(1)
-        expect(fallback.title).toBe('Offline Crossref Fallback')
-        expect(fallback.origin).toBe('crossref')
+        globalFetchSpy.mockRejectedValue(new Error('Unexpected outbound call'))
+        await expect(fetchDoiMetadata('10.1000/fallback', () => 'src-2')).rejects.toThrow(/UniFlowEngine/)
+        await expect(fetchArxivMetadata('2401.12345', () => 'src-3')).rejects.toThrow(/UniFlowEngine/)
+        expect(globalFetchSpy).not.toHaveBeenCalled()
     })
 
     it('gracefully degrades to offline mode when unconfigured or Gateway is unreachable', async () => {

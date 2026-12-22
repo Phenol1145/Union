@@ -740,7 +740,6 @@ export async function openUniDesignStudio(options?: OpenStudioOptions): Promise<
                 case 'penpotConfigure': {
                     const cfg: PenpotBridgeConfig = {
                         baseUrl: typeof msg.baseUrl === 'string' ? msg.baseUrl.trim() || undefined : undefined,
-                        accessToken: typeof msg.accessToken === 'string' ? msg.accessToken.trim() || undefined : undefined,
                         mcpUrl: typeof msg.mcpUrl === 'string' ? msg.mcpUrl.trim() || undefined : undefined,
                         pluginWsUrl: typeof msg.pluginWsUrl === 'string' ? msg.pluginWsUrl.trim() || undefined : undefined,
                         teamId: typeof msg.teamId === 'string' ? msg.teamId.trim() || undefined : undefined,

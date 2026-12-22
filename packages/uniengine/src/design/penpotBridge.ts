@@ -113,6 +113,7 @@ export class PenpotBridge {
       ...(persisted ?? {}),
       ...initialConfig,
     };
+    delete this.config.accessToken;
     if (Object.keys(initialConfig).length > 0) {
       this.kernels.db.setMeta(PENPOT_CONFIG_META_KEY, this.config);
     }
@@ -125,7 +126,6 @@ export class PenpotBridge {
       ...(this.config.pluginWsUrl ? { pluginWsUrl: this.config.pluginWsUrl } : {}),
       ...(this.config.teamId ? { teamId: this.config.teamId } : {}),
       ...(this.config.timeoutMs ? { timeoutMs: this.config.timeoutMs } : {}),
-      ...(this.config.accessToken ? { accessToken: '***' } : {}),
     };
   }
 
@@ -135,6 +135,7 @@ export class PenpotBridge {
       ...next,
       ...(next.baseUrl !== undefined ? { baseUrl: normalizeBaseUrl(next.baseUrl) } : {}),
     };
+    delete this.config.accessToken;
     this.kernels.db.setMeta(PENPOT_CONFIG_META_KEY, this.config);
     return this.getConfig();
   }
@@ -143,9 +144,6 @@ export class PenpotBridge {
     const headers: Record<string, string> = {
       accept: 'application/json',
     };
-    if (this.config.accessToken) {
-      headers.authorization = `Token ${this.config.accessToken}`;
-    }
     return headers;
   }
 

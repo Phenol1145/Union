@@ -628,7 +628,7 @@ export class UniDatabase {
    *    并经 DatasetHub 广播 `dataset:updated` 变更事件（彻底消除旧双路径 JSON 裂脑写入）
    */
   public async syncZoteroToPapers(options: SyncZoteroOptions = {}): Promise<SyncZoteroResult> {
-    const adapter = options.adapter ?? this.zoteroAdapter ?? new ZoteroLocalAdapter();
+    const adapter = options.adapter ?? this.zoteroAdapter ?? new ZoteroLocalAdapter({web:this.datasetStore?.kernels.web});
     const { papers, mode, collection } = await adapter.readPapers({
       collection: options.collection,
       limit: options.limit,

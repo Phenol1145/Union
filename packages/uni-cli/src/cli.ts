@@ -5394,11 +5394,9 @@ async function cmdDesign(
 
         if (penSub === 'configure') {
           const baseUrl = flagString(flags, 'url') ?? penRest[0];
-          const accessToken = flagString(flags, 'token');
           const teamId = flagString(flags, 'team');
           const params: Record<string, unknown> = {};
           if (baseUrl) params.baseUrl = baseUrl;
-          if (accessToken) params.accessToken = accessToken;
           if (teamId) params.teamId = teamId;
           const { result } = await callGatewayRpc<Record<string, unknown>>(
             conn.serverUrl,
@@ -6357,11 +6355,10 @@ async function cmdManager(
         if (plSub === 'configure') {
           const baseUrl = flagString(flags, 'url');
           const workspaceSlug = flagString(flags, 'workspace');
-          const apiToken = flagString(flags, 'api-token', 'token');
           const webhookSecret = flagString(flags, 'webhook-secret');
-          if (!baseUrl || !workspaceSlug || !apiToken) {
+          if (!baseUrl || !workspaceSlug) {
             ctx.io.stderr(
-              `错误: 用法 ${ctx.prog} manager plane configure --url <baseUrl> --workspace <slug> --api-token <tok> [--webhook-secret <s>]`
+              `错误: 用法 ${ctx.prog} manager plane configure --url <baseUrl> --workspace <slug> [--webhook-secret <s>]`
             );
             return 1;
           }
@@ -6372,7 +6369,6 @@ async function cmdManager(
             {
               baseUrl,
               workspaceSlug,
-              apiToken,
               ...(webhookSecret ? { webhookSecret } : {}),
             },
             conn.token

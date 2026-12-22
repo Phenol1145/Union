@@ -566,11 +566,12 @@ describe('UniDesign Engine — 完整核心能力与副作用边界自证', () =
     assert.equal(unconfPull.reachability, 'unconfigured');
 
     // 2. Configured + reachable
-    design.penpot.configure({
+    const settings = design.penpot.configure({
       baseUrl: 'http://localhost:9001',
       accessToken: 'secret-token',
       teamId: 'team-alpha',
     });
+    assert(!('accessToken' in settings));
     const statusOk = await design.penpot.status();
     assert.equal(statusOk.configured, true);
     assert.equal(statusOk.reachability, 'reachable');

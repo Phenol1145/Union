@@ -94,8 +94,9 @@ export interface ZoteroAdapterOptions {
   sqlitePath?: string;
   /** 附件 storage 目录（默认 ~/Zotero/storage） */
   storageDir?: string;
-  /** fetch 实现（默认 globalThis.fetch；测试可注入） */
+  /** UniFlowEngine 传输或测试替身。未配置时仅可使用本地 SQLite */
   fetchFn?: typeof fetch;
+  web?: import('../kernels/web/index.js').WebKernel;
   /** 单请求超时毫秒（默认 5000；健康探活取其一半） */
   timeoutMs?: number;
   /** 文件存在性探针（测试可注入） */
@@ -253,7 +254,11 @@ export class ZoteroLocalAdapter implements ZoteroPaperSource {
     this.apiBase = (options.apiBaseUrl ?? DEFAULT_ZOTERO_API_BASE).replace(/\/+$/, '');
     this.sqlitePath = options.sqlitePath ?? defaults.sqlitePath;
     this.storageDir = options.storageDir ?? defaults.storageDir;
-    this.fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
+    this.fetchFn = options.fetchFn ?? (async (url, init) => {
+      if (!options.web) throw new Error('UniFlowEngine 网络服务未配置');
+      const reply = await options.web.fetchRaw(String(url),{signal:init?.signal ?? undefined});
+      return new Response(reply.bodyText,{status:reply.status});
+    });
     this.timeoutMs = options.timeoutMs ?? 5000;
     this.fileExists = options.fileExists ?? (async (p) => {
       try {

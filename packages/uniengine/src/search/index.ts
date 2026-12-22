@@ -7,6 +7,7 @@
  * - Clipped pages are anchored via `kernels.pointer` (`PointerKernel`)
  * - Material ingestion uses injected `clipToMaterials` (wrapping `MaterialsSubengine.ingest`)
  */
+import { createHash } from 'node:crypto';
 import type { EngineKernels } from '../kernels/index.js';
 import {
   assertHttpUrl,
@@ -86,6 +87,10 @@ export class SearchSubengine {
 
   constructor(options: SearchSubengineOptions) {
     this.kernels = options.kernels;
+    this.kernels.db.sqlExec(`CREATE TABLE IF NOT EXISTS search_captures (
+      url TEXT PRIMARY KEY, filePath TEXT UNIQUE NOT NULL, finalUrl TEXT NOT NULL,
+      title TEXT NOT NULL, contentType TEXT NOT NULL, raw TEXT NOT NULL, body TEXT NOT NULL
+    )`);
     this.store = new SearchStore(options.kernels.db);
     this.artifacts = new SearchArtifactsStore(options.kernels.vault);
     this.defaultProviderOverride = options.defaultProvider;
@@ -362,6 +367,41 @@ export class SearchSubengine {
       this.emit(failedEvent);
       throw err;
     }
+  }
+
+  /** Only a selected result from a completed query can create a capture. */
+  public async capture({eventId, url}: {eventId: string; url: string}): Promise<SearchSnapshotSaveResult> {
+    const event = this.store.getEvent(eventId);
+    const results = event?.payload?.results;
+    if (event?.kind !== 'query' || event.status !== 'ok' || !Array.isArray(results) ||
+        !results.some(item => item?.url === url)) throw new Error('Invalid search selection');
+    const page = await this.fetch({url,mode:'raw',actor:event.actor});
+    const {title,text,markdown} = extractReadablePage(page.text,{url:page.finalUrl,contentType:page.contentType});
+    if (!text.trim()) throw new Error('Empty document');
+    // Stable by URL even when the title changes. A retry never replaces a saved page.
+    const filePath = 'UniSearch/snapshots/' + createHash('sha256').update(url).digest('hex') + '.snap.md';
+    const {db,vault} = this.kernels;
+    return db.transaction(() => {
+      const found = db.sqlQuery<{filePath:string}>('SELECT filePath FROM search_captures WHERE url=?',[url])[0];
+      if (found) return {filePath:found.filePath};
+      db.sqlExec('INSERT INTO search_captures (url,filePath,finalUrl,title,contentType,raw,body) VALUES (?,?,?,?,?,?,?)',
+        [url,filePath,page.finalUrl,title,page.contentType,page.text,text]);
+      vault.writeTextAtomic(filePath, markdown);
+      return {filePath};
+    });
+  }
+
+  public readStored(url: string) {
+    const row = this.kernels.db.sqlQuery<{raw:string;finalUrl:string;contentType:string}>(
+      'SELECT raw,finalUrl,contentType FROM search_captures WHERE url=?',[url])[0];
+    if (!row) throw new Error('Stored page not found');
+    return extractReadablePage(row.raw,{url:row.finalUrl,contentType:row.contentType});
+  }
+
+  public searchStored(query: string) {
+    return this.kernels.db.sqlQuery<{url:string;filePath:string;title:string}>(
+      `SELECT url,filePath,title FROM search_captures
+       WHERE instr(title, ?) OR instr(body, ?) ORDER BY rowid DESC LIMIT 100`,[query,query]);
   }
 
   public tabsList(): SearchTabRecord[] {

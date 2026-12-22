@@ -1802,7 +1802,7 @@ export class MaterialsPipeline {
   public async syncZotero(
     input: MaterialSyncZoteroInput = {}
   ): Promise<MaterialSyncZoteroResult> {
-    const adapter = this.zoteroAdapter ?? new ZoteroLocalAdapter();
+    const adapter = this.zoteroAdapter ?? new ZoteroLocalAdapter({web:this.kernels.web});
     const result = await adapter.readPapers({
       collection: input.collection,
       limit: input.limit,

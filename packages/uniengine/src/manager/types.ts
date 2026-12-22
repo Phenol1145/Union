@@ -218,7 +218,8 @@ export interface ManagerModuleSummary {
 export interface ManagerPlaneSyncConfig {
   baseUrl: string;
   workspaceSlug: string;
-  apiToken: string;
+  /** @deprecated Outbound credentials are configured in UniFlowEngine. */
+  apiToken?: string;
   webhookSecret?: string;
   defaultProjectId?: string;
 }

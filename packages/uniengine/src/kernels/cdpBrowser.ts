@@ -5,13 +5,13 @@
  * keeping higher-level subengines (`SearchSubengine`, etc.) free of bare `child_process`,
  * `node:fs`, or `WebSocket` calls.
  *
- * - Uses Node 24 built-in global `WebSocket` (zero external npm dependencies)
+ * - Launch and transport require explicit host bindings. No automatic browser launch.
  * - Auto-discovers local Chromium/Chrome/Edge/Brave binaries
  * - Connects directly to the Browser-level DevTools WebSocket (`ws://127.0.0.1:<port>/devtools/browser/...`)
  *   and multiplexes a flattened Page target session (`Target.attachToTarget({ flatten: true })`)
  * - Streams JPEG frames via `Page.startScreencast` with immediate `Page.screencastFrameAck`
  */
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -456,19 +456,10 @@ export class CdpBrowserManager {
     this.recordNavigation = options.recordNavigation;
     this.findBinaryImpl = options.findBinaryImpl ?? (() => findChromiumBinary());
     this.checkProfileDirImpl = options.checkProfileDirImpl ?? defaultCheckProfileDir;
-    this.spawnImpl =
-      options.spawnImpl ??
-      ((binary, args, opts) => spawn(binary, args, opts) as unknown as CdpChildProcessLike);
-    this.hasCustomWsFactory = typeof options.wsFactory === 'function';
-    this.wsFactory =
-      options.wsFactory ??
-      ((wsUrl) => {
-        const WsCtor = globalThis.WebSocket as unknown as new (url: string) => CdpWebSocketLike;
-        if (typeof WsCtor !== 'function') {
-          throw new Error('Global WebSocket is unavailable in this Node runtime');
-        }
-        return new WsCtor(wsUrl);
-      });
+    const offline = (): never => { throw new Error('UniFlowEngine CDP 服务未配置'); };
+    this.spawnImpl = options.spawnImpl ?? offline;
+    this.hasCustomWsFactory = Boolean(options.spawnImpl && options.wsFactory);
+    this.wsFactory = options.wsFactory ?? offline;
 
     if (options.onFrame) this.frameListeners.add(options.onFrame);
     if (options.onState) this.stateListeners.add(options.onState);
@@ -528,7 +519,7 @@ export class CdpBrowserManager {
     const binaryPath = this.resolveBinaryPath();
     return {
       running: this.running,
-      available: Boolean(binaryPath),
+      available: this.hasCustomWsFactory && Boolean(binaryPath),
       ...(binaryPath ? { binaryPath } : {}),
       ...(this.running ? { url: this.currentUrl, title: this.currentTitle } : {}),
       viewport: { ...this.viewport },
@@ -551,13 +542,13 @@ export class CdpBrowserManager {
         : 'No Chromium/Chrome/Edge/Brave binary found (set UNI_SEARCH_CHROME_BIN)',
     });
 
-    const wsAvailable = this.hasCustomWsFactory || typeof globalThis.WebSocket === 'function';
+    const wsAvailable = this.hasCustomWsFactory;
     checks.push({
       name: 'websocket_runtime',
       pass: wsAvailable,
       detail: wsAvailable
         ? `Native WebSocket available (Node ${process.version})`
-        : 'Global WebSocket is unavailable (requires Node 22+)',
+        : 'UniFlowEngine CDP 服务未配置',
     });
 
     const profileCheck = this.checkProfileDirImpl(this.profileDir);
@@ -585,6 +576,7 @@ export class CdpBrowserManager {
   }
 
   public async start(input: CdpStartInput = {}): Promise<CdpStatus> {
+    if (!this.hasCustomWsFactory) throw new Error('UniFlowEngine CDP 服务未配置');
     const targetWidth = clampDimension(input.width, this.viewport.width, MIN_WIDTH, MAX_WIDTH);
     const targetHeight = clampDimension(input.height, this.viewport.height, MIN_HEIGHT, MAX_HEIGHT);
     const targetDpr = clampDeviceScaleFactor(input.deviceScaleFactor, this.deviceScaleFactor);

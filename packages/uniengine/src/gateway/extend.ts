@@ -1623,7 +1623,7 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
     },
 
     /** Zotero 双通道健康探活（Local API / sqlite 可用性报告） */
-    zoteroHealth: async () => new ZoteroLocalAdapter().checkHealth(),
+    zoteroHealth: async () => new ZoteroLocalAdapter({web:kernelsFor().web}).checkHealth(),
 
     // ---------- 虚拟文件夹（.sort 系统索引 + 用户自建分组，DB + Pointer Kernel 权威存储） ----------
 
@@ -2918,6 +2918,7 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
       }
       const modelId = typeof p.modelId === 'string' && p.modelId.trim() ? p.modelId.trim() : undefined;
       const res = await probeDshProvider({
+        web: kernelsFor().web,
         providerId,
         modelId,
         dshHome: dshSlots().resolveDshHome(),

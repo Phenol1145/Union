@@ -2928,6 +2928,11 @@ export interface SearchApi {
   health(): Promise<SearchHealthResult>;
   query(params: SearchQueryParams): Promise<SearchQueryResult>;
   fetch(params: SearchFetchParams): Promise<SearchFetchResult>;
+  capture(params: {eventId: string; url: string}): Promise<{filePath: string}>;
+  readStored(params: {url: string}): Promise<{
+    title: string; text: string; markdown: string; links: SearchPageLink[]; excerpt: string;
+  }>;
+  searchStored(params: {query: string}): Promise<Array<{url: string; filePath: string; title: string}>>;
   clip(params: SearchClipParams): Promise<SearchClipResult>;
   events: {
     list(params?: SearchEventsListParams): Promise<SearchEventRecord[]>;
@@ -5121,7 +5126,8 @@ export interface ManagerModuleSummary {
 export interface ManagerPlaneSyncConfig {
   baseUrl: string;
   workspaceSlug: string;
-  apiToken: string;
+  /** @deprecated Outbound credentials are configured in UniFlowEngine. */
+  apiToken?: string;
   webhookSecret?: string;
   defaultProjectId?: string;
 }

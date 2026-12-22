@@ -344,6 +344,12 @@ export function mountSearchNamespace(gateway: UniGateway): void {
       }
     },
 
+    capture: async p => {
+      try { return await requireSearch().capture({eventId:reqStr(p,'eventId'),url:reqStr(p,'url')}); }
+      catch (e) { throw mapSearchError(e); }
+    },
+    readStored: p => requireSearch().readStored(reqStr(p,'url')),
+    searchStored: p => requireSearch().searchStored(optStr(p,'query') ?? ''),
     fetch: async (p) => {
       const url = reqStr(p, 'url');
       const mode = parseFetchMode(p.mode);

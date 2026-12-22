@@ -624,12 +624,10 @@ export async function openUniManagerWorkbench(options?: OpenWorkbenchOptions): P
                 case 'planeConfigure': {
                     const baseUrl = typeof msg.baseUrl === 'string' ? msg.baseUrl.trim() : ''
                     const workspaceSlug = typeof msg.workspaceSlug === 'string' ? msg.workspaceSlug.trim() : ''
-                    const apiToken = typeof msg.apiToken === 'string' ? msg.apiToken.trim() : ''
-                    if (!baseUrl || !workspaceSlug || !apiToken) return
+                    if (!baseUrl || !workspaceSlug) return
                     const status = await client.manager.planeConfigure({
                         baseUrl,
                         workspaceSlug,
-                        apiToken,
                         webhookSecret: typeof msg.webhookSecret === 'string' && msg.webhookSecret.trim() ? msg.webhookSecret.trim() : undefined,
                         defaultProjectId: typeof msg.defaultProjectId === 'string' && msg.defaultProjectId.trim() ? msg.defaultProjectId.trim() : undefined,
                     })

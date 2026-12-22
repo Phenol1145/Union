@@ -686,7 +686,6 @@ export function mountDesignNamespace(gateway: UniGateway): void {
     penpotConfigure: async (p) => {
       const cfg: PenpotBridgeConfig = {
         baseUrl: optStr(p, 'baseUrl'),
-        accessToken: optStr(p, 'accessToken'),
         mcpUrl: optStr(p, 'mcpUrl'),
         pluginWsUrl: optStr(p, 'pluginWsUrl'),
         teamId: optStr(p, 'teamId'),
@@ -1368,7 +1367,6 @@ export function mountManagerNamespace(gateway: UniGateway): void {
       const cfg: ManagerPlaneSyncConfig = {
         baseUrl: reqStr(p, 'baseUrl'),
         workspaceSlug: reqStr(p, 'workspaceSlug'),
-        apiToken: reqStr(p, 'apiToken'),
         webhookSecret: optStr(p, 'webhookSecret'),
         defaultProjectId: optStr(p, 'defaultProjectId'),
       };

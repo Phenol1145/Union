@@ -1009,16 +1009,12 @@ export function listDshProvidersSummary(options: DshProvidersOptions = {}): {
   return { providers, defaultProvider, defaultModel };
 }
 
-function redactSecret(text: string, secret: string | null): string {
-  if (!secret || secret.length < 4) return text;
-  return text.split(secret).join('[REDACTED]');
-}
-
 export async function probeDshProvider(
   input: {
     providerId: string;
     modelId?: string;
     timeoutMs?: number;
+    web?: import('../kernels/web/index.js').WebKernel;
   } & DshProvidersOptions
 ): Promise<DshProbeProviderResult> {
   const canonical = normalizeProviderId(input.providerId);
@@ -1033,8 +1029,6 @@ export async function probeDshProvider(
   }
 
   const baseUrl = resolveProviderBaseUrl(canonical, input);
-  const cred = resolveProviderCredential(canonical, input);
-
   if (!baseUrl) {
     return {
       ok: false,
@@ -1047,82 +1041,20 @@ export async function probeDshProvider(
     };
   }
 
-  if (!cred.apiKey) {
-    return {
-      ok: false,
-      status: 0,
-      latencyMs: 0,
-      message: `No API key configured for provider ${canonical} (expected ${cred.envVar ?? 'API_KEY'})`,
-      providerId: canonical,
-      modelId: input.modelId,
-      baseUrl,
-    };
+  if (!input.web) {
+    const envVar = EXTRA_PROVIDER_ENV_VARS[canonical]?.[0];
+    return { ok: false, status: 0, latencyMs: 0, providerId: canonical, baseUrl,
+      message: `UniFlowEngine provider binding required (${envVar ?? 'API_KEY'})` };
   }
-
   const trimmedBase = baseUrl.replace(/\/+$/, '');
-  const headers: Record<string, string> = { Accept: 'application/json' };
-  let probeUrl = `${trimmedBase}/models`;
-
-  if (canonical === 'anthropic' || trimmedBase.endsWith('/anthropic')) {
-    probeUrl = `${trimmedBase}/v1/models`;
-    headers['x-api-key'] = cred.apiKey;
-    headers['anthropic-version'] = '2023-06-01';
-  } else if (canonical === 'google') {
-    headers['x-goog-api-key'] = cred.apiKey;
-  } else {
-    headers['Authorization'] = `Bearer ${cred.apiKey}`;
-  }
-
-  const timeoutMs =
-    typeof input.timeoutMs === 'number' && input.timeoutMs > 0 ? input.timeoutMs : 8000;
-  const startMs = Date.now();
+  const suffix = canonical === 'anthropic' || trimmedBase.endsWith('/anthropic') ? '/v1/models' : '/models';
+  const start = Date.now();
   try {
-    const response = await fetch(probeUrl, {
-      method: 'GET',
-      headers,
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    const latencyMs = Math.max(0, Date.now() - startMs);
-    if (response.ok) {
-      return {
-        ok: true,
-        status: response.status,
-        latencyMs,
-        message: `Connected to ${canonical} (${response.status} OK)`,
-        providerId: canonical,
-        modelId: input.modelId,
-        baseUrl,
-      };
-    }
-    let detail = response.statusText || `HTTP ${response.status}`;
-    try {
-      const bodyText = (await response.text()).slice(0, 200);
-      if (bodyText.trim()) {
-        detail = `${response.status}: ${bodyText.trim()}`;
-      }
-    } catch {
-      // ignore
-    }
-    return {
-      ok: false,
-      status: response.status,
-      latencyMs,
-      message: redactSecret(detail, cred.apiKey),
-      providerId: canonical,
-      modelId: input.modelId,
-      baseUrl,
-    };
-  } catch (err) {
-    const latencyMs = Math.max(0, Date.now() - startMs);
-    const rawMsg = err instanceof Error ? err.message : String(err);
-    return {
-      ok: false,
-      status: 0,
-      latencyMs,
-      message: redactSecret(rawMsg, cred.apiKey),
-      providerId: canonical,
-      modelId: input.modelId,
-      baseUrl,
-    };
+    const {ok,status} = await input.web.fetchRaw(trimmedBase + suffix, {timeoutMs: input.timeoutMs ?? 8000});
+    return {ok,status,latencyMs:Date.now()-start,providerId:canonical,modelId:input.modelId,baseUrl,
+      message:`HTTP ${status}`};
+  } catch {
+    return {ok:false,status:0,latencyMs:Date.now()-start,providerId:canonical,baseUrl,
+      message:'UniFlowEngine provider unavailable'};
   }
 }

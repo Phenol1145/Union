@@ -469,6 +469,9 @@ export class GatewayRemoteClient {
       health: call('search', 'health'),
       query: call('search', 'query'),
       fetch: call('search', 'fetch'),
+      capture: call('search', 'capture'),
+      readStored: call('search', 'readStored'),
+      searchStored: call('search', 'searchStored'),
       clip: call('search', 'clip'),
       events: {
         list: call('search', 'events.list'),

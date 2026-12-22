@@ -504,6 +504,7 @@ describe('UniManager Engine (ManagerSubengine)', () => {
       webhookSecret: 'wh-secret-123',
       defaultProjectId: project.id,
     });
+    assert(!JSON.stringify(manager.plane.getConfig()).includes('secret-api-token'));
 
     const statusOnline = await manager.plane.status({ checkRemote: true });
     assert.equal(statusOnline.configured, true);

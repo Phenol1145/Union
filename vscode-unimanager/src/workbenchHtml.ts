@@ -1084,8 +1084,7 @@ export function buildWorkbenchHtml(
               <input id="planeWorkspaceInput" type="text" placeholder="my-workspace" />
             </div>
             <div class="um-field">
-              <label for="planeTokenInput">API Token</label>
-              <input id="planeTokenInput" type="password" placeholder="plane_api_..." />
+              <span>API credentials are managed by UniFlowEngine.</span>
             </div>
             <div class="um-field">
               <label for="planeWebhookSecretInput">Webhook Secret</label>
@@ -2921,10 +2920,9 @@ export function buildWorkbenchHtml(
   document.getElementById('btnPlaneConfigure').addEventListener('click', function () {
     const baseUrl = document.getElementById('planeBaseUrlInput').value.trim();
     const workspaceSlug = document.getElementById('planeWorkspaceInput').value.trim();
-    const apiToken = document.getElementById('planeTokenInput').value.trim();
     const webhookSecret = document.getElementById('planeWebhookSecretInput').value.trim();
-    if (!baseUrl || !workspaceSlug || !apiToken) return;
-    post('planeConfigure', { baseUrl: baseUrl, workspaceSlug: workspaceSlug, apiToken: apiToken, webhookSecret: webhookSecret || undefined });
+    if (!baseUrl || !workspaceSlug) return;
+    post('planeConfigure', { baseUrl: baseUrl, workspaceSlug: workspaceSlug, webhookSecret: webhookSecret || undefined });
   });
   document.getElementById('btnPlaneCheckStatus').addEventListener('click', function () { post('planeStatus'); });
   document.getElementById('btnPlaneSync').addEventListener('click', function () {

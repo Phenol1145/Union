@@ -24,6 +24,18 @@ async function createTempDir(prefix: string): Promise<string> {
   return fs.mkdtemp(path.join(os.tmpdir(), prefix));
 }
 
+// Exercise dynamic model discovery independently of a developer's installed slots.
+async function trialCatalog(root: string): Promise<string> {
+  const directory = path.join(root,'slots','slot-a','node_modules','@earendil-works',
+    'pi-ai','dist','providers','data');
+  await fs.mkdir(directory,{recursive:true});
+  for (let i=0; i<20; i++) {
+    await fs.writeFile(path.join(directory, 'trial-' + i + '.json'),
+      JSON.stringify({trial:{chat:{id:'example-' + i, type:'chat'}}}));
+  }
+  return root;
+}
+
 async function withEnv<T>(
   patch: Record<string, string | undefined>,
   fn: () => Promise<T>
@@ -62,6 +74,7 @@ describe('DSH Native Provider Catalog, Credentials & Slot-First Execution', () =
       );
 
       const providers = listDshProviders({
+        dshHome: await trialCatalog(tmpDir),
         credentialsPaths: [credPath],
         env: {},
       });
@@ -263,6 +276,7 @@ describe('DSH Native Provider Catalog, Credentials & Slot-First Execution', () =
         await withEnv(
           {
             UNI_DSH_BACKEND: 'builtin',
+            UNI_DSH_HOME: await trialCatalog(tmpDir),
             ZAI_CODING_CN_API_KEY: 'zai-env-test-key-4747',
           },
           async () => {

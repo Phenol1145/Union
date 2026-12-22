@@ -139,13 +139,9 @@ export class PlaneConnector {
     if (!config.workspaceSlug?.trim()) {
       throw new Error('Plane config requires non-empty workspaceSlug');
     }
-    if (!config.apiToken?.trim()) {
-      throw new Error('Plane config requires non-empty apiToken');
-    }
     const normalized: ManagerPlaneSyncConfig = {
       baseUrl: normalizeBaseUrl(config.baseUrl),
       workspaceSlug: config.workspaceSlug.trim(),
-      apiToken: config.apiToken.trim(),
       ...(config.webhookSecret?.trim() ? { webhookSecret: config.webhookSecret.trim() } : {}),
       ...(config.defaultProjectId?.trim() ? { defaultProjectId: config.defaultProjectId.trim() } : {}),
     };
@@ -155,8 +151,9 @@ export class PlaneConnector {
 
   public getConfig(): ManagerPlaneSyncConfig | null {
     const cfg = this.store.kernels.db.getMeta<ManagerPlaneSyncConfig>(MANAGER_PLANE_CONFIG_META_KEY);
-    if (!cfg || !cfg.baseUrl || !cfg.workspaceSlug || !cfg.apiToken) return null;
-    return cfg;
+    if (!cfg || !cfg.baseUrl || !cfg.workspaceSlug) return null;
+    const {apiToken: _legacyToken, ...safe} = cfg;
+    return safe;
   }
 
   private getLocalStatus(): ManagerPlaneStatusResult {
@@ -175,7 +172,7 @@ export class PlaneConnector {
       configured: true,
       baseUrl: cfg.baseUrl,
       workspaceSlug: cfg.workspaceSlug,
-      hasToken: Boolean(cfg.apiToken),
+      hasToken: false,
       hasWebhookSecret: Boolean(cfg.webhookSecret),
       lastSyncAt,
     };
@@ -193,7 +190,6 @@ export class PlaneConnector {
         method: 'GET',
         headers: {
           accept: 'application/json',
-          'x-api-key': cfg.apiToken,
         },
         cacheTtlMs: false,
       });
@@ -287,7 +283,6 @@ export class PlaneConnector {
     const headers: Record<string, string> = {
       accept: 'application/json',
       'content-type': 'application/json',
-      'x-api-key': cfg.apiToken,
     };
 
     let pulledCount = 0;
