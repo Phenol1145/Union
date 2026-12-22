@@ -4,11 +4,13 @@ import { readFileSync } from 'fs'
 import { fileURLToPath } from 'url'
 import path from 'path'
 import vm from 'node:vm'
+import { tableRendererDefines } from './tableRenderer.mjs'
 
 const require = createRequire(import.meta.url)
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 await build({
+  define: await tableRendererDefines(),
   entryPoints: [
     path.join(root, 'src/editorHtml.ts'),
     path.join(root, 'src/dynamicsHtml.ts'),
@@ -62,8 +64,8 @@ check('行列首焦点环 + 对齐徽标样式', tableHtml.includes('.ds-col-hea
 check('底栏提示行列首 Space 轮换对齐', tableHtml.includes('行列首：Space 轮换对齐'))
 check('保留 Markdown/$公式$ 支持', tableHtml.includes('$公式$'))
 check('全高表格容器 (ds-grid-wrap)', tableHtml.includes('ds-grid-wrap'))
-check('只读格光标样式 (cursor:default / caret-color:transparent)', tableHtml.includes('input.cell[readonly] { cursor: default; caret-color: transparent; }'))
-check('编辑格光标样式 (cursor:text / caret-color:auto)', /input\.cell\.editing\s*{[^}]*cursor: text; caret-color: auto;/s.test(tableHtml))
+check('只读格光标样式 (cursor:default / caret-color:transparent)', tableHtml.includes('.ds-grid .cell[readonly] { cursor: default; caret-color: transparent; }'))
+check('编辑格光标样式 (cursor:text / caret-color:auto)', /\.ds-grid \.cell\.editing\s*{[^}]*cursor: text; caret-color: auto;/s.test(tableHtml))
 
 // ============================================================
 // [2] Table DOM 行为（Node vm + 最小 DOM shim 实测）
@@ -180,6 +182,7 @@ function makeDom() {
       fire(this, new FakeEvent('blur'), false, true)
     }
     select() {}
+    scrollIntoView() {}
     setSelectionRange(a, b) { this._selRange = [a, b] }
   }
 
@@ -305,8 +308,8 @@ const initTableData = {
 
 const body = h.byId.body
 const bodyChildren = () => body.children.map(c => c.className).filter(Boolean)
-check('Table DOM 三段结构 bar/grid/footer（无页签容器）',
-  JSON.stringify(bodyChildren()) === JSON.stringify(['ds-editor-bar', 'ds-grid-wrap', 'ds-editor-footer']))
+check('Table DOM 四段结构 bar/cell-controls/grid/footer（无页签容器）',
+  JSON.stringify(bodyChildren()) === JSON.stringify(['ds-editor-bar', 'ds-cell-controls', 'ds-grid-wrap', 'ds-editor-footer']))
 check('DOM 无 ds-tab 页签', body.querySelectorAll('.ds-tab').length === 0)
 check('无动力学按钮元素', body.querySelectorAll('button').every(b => !b.textContent.includes('动力学')))
 check('列头 A/B 列标渲染', body.querySelectorAll('.ds-col-no').length === 2)
@@ -322,7 +325,7 @@ const inputEv = () => new h.FakeEvent('input', { bubbles: true })
 h.dispatch(cell, spaceEv())
 check('Space 进入编辑态（readOnly=false + editing 类）', cell.readOnly === false && cell.classList.contains('editing'))
 
-// --- 捕获层 Shift+Enter：提交 + 退出 + 阻断传播 + 恢复焦点 + 清选区 ---
+// --- 捕获层 Shift+Enter：提交编辑 + 上插行 + 阻断传播 + 清选区 ---
 cell.value = 'shift-enter-commit'
 h.dispatch(cell, inputEv())
 let markerRan = false
@@ -331,33 +334,57 @@ const shiftEnter = new h.FakeEvent('keydown', { key: 'Enter', code: 'Enter', key
 h.dispatch(cell, shiftEnter)
 check('Shift+Enter 捕获层 preventDefault', shiftEnter.defaultPrevented === true)
 check('Shift+Enter 捕获层 stopPropagation（target 处理器未运行）', markerRan === false && shiftEnter._stopped === true)
-check('Shift+Enter 提交草稿并退出编辑态', cell.readOnly === true && !cell.classList.contains('editing') && cell.value === 'shift-enter-commit')
-check('Shift+Enter 恢复布局焦点', h.dom.activeElement === cell)
-check('Shift+Enter 清空文本选区', h.selection.removeAllCalls >= 1 && String(cell._selRange) === '0,0')
+const origCellAfterShiftEnter = body.querySelector('input.cell[data-r="r1"][data-c="c1"]')
+check('Shift+Enter 提交草稿并退出编辑态', origCellAfterShiftEnter.readOnly === true && !origCellAfterShiftEnter.classList.contains('editing') && origCellAfterShiftEnter.value === 'shift-enter-commit')
+check('Shift+Enter 上插行并聚焦新行', !!h.dom.activeElement && h.dom.activeElement !== origCellAfterShiftEnter && h.dom.activeElement.getAttribute('data-c') === 'c1')
+check('Shift+Enter 清空文本选区', h.selection.removeAllCalls >= 1)
 
-// --- 保存：draft 真正落库 ---
+// --- 保存：draft 与上插行真正落库 ---
 h.dispatch(h.byId.saveBtn, new h.FakeEvent('click', { bubbles: true }))
 const saveMsg = h.posted.find(m => m.type === 'save')
-check('保存载荷包含已提交草稿', !!saveMsg && saveMsg.data.rows[0].cells.c1 === 'shift-enter-commit')
+check('保存载荷包含已提交草稿与上插新行', !!saveMsg && saveMsg.data.rows.length === 2 && saveMsg.data.rows[1].id === 'r1' && saveMsg.data.rows[1].cells.c1 === 'shift-enter-commit')
 // 模拟宿主保存成功回执（复位 saving 标志，允许再次保存）
 h.dispatch(h.win, new h.FakeEvent('message', { data: { type: 'save-result', ok: true } }))
 
-// --- 布局态 Enter：下插行（编辑态已被清空的旁证；insertRow 会重建表格 DOM） ---
+// --- 布局态 Enter：下插行 ---
+cell = origCellAfterShiftEnter
+cell.focus()
 h.dispatch(cell, new h.FakeEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true }))
 cell = body.querySelector('input.cell[data-r="r1"][data-c="c1"]')
 h.dispatch(h.byId.saveBtn, new h.FakeEvent('click', { bubbles: true }))
 const saveMsg2 = [...h.posted].reverse().find(m => m.type === 'save')
-check('退出编辑态后 Enter 回归布局语义（下插行）', saveMsg2.data.rows.length === 2)
+check('退出编辑态后 Enter 回归布局语义（下插行）', saveMsg2.data.rows.length === 3)
 h.dispatch(h.win, new h.FakeEvent('message', { data: { type: 'save-result', ok: true } }))
 
-// --- handleCellKeydown 直呼路径：编辑态 Enter stopPropagation ---
+// --- Tab / Shift+Tab 左右插列 ---
+cell.focus()
+h.dispatch(cell, new h.FakeEvent('keydown', { key: 'Tab', code: 'Tab', keyCode: 9, shiftKey: true, bubbles: true }))
+const insertedLeftColId = h.dom.activeElement.getAttribute('data-c')
+h.dispatch(h.byId.saveBtn, new h.FakeEvent('click', { bubbles: true }))
+const saveMsgTabLeft = [...h.posted].reverse().find(m => m.type === 'save')
+check('Shift+Tab 左插列并聚焦新列', saveMsgTabLeft.data.columns.length === 3 && saveMsgTabLeft.data.columns[0].id === insertedLeftColId)
+h.dispatch(h.win, new h.FakeEvent('message', { data: { type: 'save-result', ok: true } }))
+
+// --- Shift+Arrow 交换整列/整行并保留 ID ---
+cell = body.querySelector('input.cell[data-r="r1"][data-c="c1"]')
+cell.focus()
+h.dispatch(cell, new h.FakeEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true }))
+h.dispatch(h.byId.saveBtn, new h.FakeEvent('click', { bubbles: true }))
+const saveMsgSwap = [...h.posted].reverse().find(m => m.type === 'save')
+check('Shift+ArrowRight 交换整列且保留列 ID', saveMsgSwap.data.columns[2].id === 'c1' && saveMsgSwap.data.columns[1].id === 'c2')
+h.dispatch(h.win, new h.FakeEvent('message', { data: { type: 'save-result', ok: true } }))
+
+// --- 编辑态提交（Tab 提交编辑并右插列） ---
+cell = body.querySelector('input.cell[data-r="r1"][data-c="c1"]')
+cell.focus()
 h.dispatch(cell, spaceEv())
 cell.value = 'direct-commit'
 h.dispatch(cell, inputEv())
-const directEnter = new h.FakeEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true })
-for (const l of cell._listeners.keydown) l.fn(directEnter)
-check('handleCellKeydown 编辑态 Enter preventDefault + stopPropagation', directEnter.defaultPrevented === true && directEnter._stopped === true)
-check('handleCellKeydown 编辑态 Enter 提交退出', cell.readOnly === true && cell.value === 'direct-commit')
+const directEnter = new h.FakeEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true })
+h.dispatch(cell, directEnter)
+cell = body.querySelector('input.cell[data-r="r1"][data-c="c1"]')
+check('编辑态 Enter preventDefault + stopPropagation', directEnter.defaultPrevented === true && directEnter._stopped === true)
+check('编辑态 Enter 提交退出', cell.readOnly === true && cell.value === 'direct-commit')
 
 // --- blur 兜底：焦点离开自动提交 ---
 h.dispatch(cell, spaceEv())
@@ -378,7 +405,7 @@ check('Esc 捕获层放弃草稿回布局态', cell.readOnly === true && cell.va
 check('列头零 <input>（.ds-col-head 内无输入框）', body.querySelectorAll('input').filter(i => i.closest('.ds-col-head')).length === 0)
 check('thead 零 <input>', body.querySelector('thead').querySelectorAll('input').length === 0)
 check('.ds-col-head input 数为 0（只读列标）', body.querySelectorAll('.ds-col-head input').length === 0)
-check('只读列标渲染 A / B', JSON.stringify(body.querySelectorAll('.ds-col-no').map(x => x.textContent)) === JSON.stringify(['A', 'B']))
+check('只读列标渲染 A / B / C', JSON.stringify(body.querySelectorAll('.ds-col-no').map(x => x.textContent)) === JSON.stringify(['A', 'B', 'C']))
 
 // --- 数据集标题 Enter：失焦不困住 ---
 h.byId.name.focus()
@@ -699,7 +726,7 @@ check('无旧 Dataset 命名残留（TableDataset/GraphDataset/CodeDataset/Paper
 check('状态栏与提示统一 UniData 文案', extensionSrc5.includes('UniData · ') && extensionSrc5.includes('UniData Server 离线') && extensionSrc5.includes("'$(database) UniData'"))
 check('.sort 虚拟文件夹渲染（sortFolder contextValue + Vault 索引库描述）', datasetsViewSrc5.includes("'unidataset.sortFolder'") && datasetsViewSrc5.includes('Vault 索引库') && datasetsViewSrc5.includes("'unidataset.virtualFolder'"))
 check('O(1) 单项读取优先使用 dataset.read，且清理过时 .unimap/datasets 物理路径注释',
-  datasetsViewSrc5.includes('api.read({ category, id })') &&
+  datasetsViewSrc5.includes('api.read({ category, id') &&
   !datasetsViewSrc5.includes('.unimap/datasets/<category>') &&
   !extensionSrc5.includes('.unimap/datasets/literature/papers.json'))
 

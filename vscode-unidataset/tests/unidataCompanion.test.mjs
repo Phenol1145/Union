@@ -46,7 +46,7 @@ moduleApi._resolveFilename = function (req, ...rest) {
 
 const req = createRequire(path.join(tempDir, 'anchor.js'))
 const { buildQueryConsoleHtml, QUERY_CONSOLE_PRESETS } = req('./queryConsoleHtml.js')
-const { collectSidebarRootNodes, PRIMARY_DB_CATEGORIES, LEGACY_BUCKET_CATEGORIES, DatasetsView } = req('./datasetsView.js')
+const { collectSidebarRootNodes, PRIMARY_DB_CATEGORIES, LEGACY_BUCKET_CATEGORIES, DatasetsView, loadDatasetFromApi } = req('./datasetsView.js')
 const { createXlsxFromTable, queryResultToTableDataset, formatLiveTableDirective } = req('./xlsxExport.js')
 
 test.after(() => {
@@ -141,4 +141,25 @@ test('no colored Unicode emojis exist in vscode-unidataset source, manifest, REA
         const txt = fs.readFileSync(path.join(root, f), 'utf8')
         assert.equal(emojiRe.test(txt), false, `Colored emoji found in ${f}`)
     }
+})
+
+test('loadDatasetFromApi forwards includeTensor when requested', async () => {
+    let seenParams = null
+    const loaded = await loadDatasetFromApi(
+        {
+            read: async (params) => {
+                seenParams = params
+                return {
+                    id: params.id,
+                    tensorBinding: { revision: 1, elements: [{ rowId: 'r1', columnId: 'c1', elementId: 'el-1' }] },
+                }
+            },
+            list: async () => [],
+        },
+        'tables',
+        'tab-1',
+        true,
+    )
+    assert.deepEqual(seenParams, { category: 'tables', id: 'tab-1', includeTensor: true })
+    assert.equal(loaded?.tensorBinding?.elements?.[0]?.elementId, 'el-1')
 })

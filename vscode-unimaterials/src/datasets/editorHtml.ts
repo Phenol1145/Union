@@ -18,9 +18,11 @@
  * - 其余分类：JSON 结构化编辑回退
  */
 
+import { TABLE_RENDERER_CSS, TABLE_RENDERER_JS } from './tableRendererBundle'
+
 // esbuild embeds the UniMap renderer and fonts only in the TableDB Webview.
-declare const __TABLE_RENDERER_JS__: string
-declare const __TABLE_RENDERER_CSS__: string
+declare const __TABLE_RENDERER_JS__: string | undefined
+declare const __TABLE_RENDERER_CSS__: string | undefined
 
 export type EditorKind = 'table' | 'literature' | 'graph' | 'json'
 
@@ -45,13 +47,20 @@ export function buildEditorHtml(kind: EditorKind, category: string, categoryLabe
         ...(kind === 'table' ? ['font-src data:'] : []),
     ].join('; ')
 
+    const rendererCss = kind === 'table'
+        ? (typeof __TABLE_RENDERER_CSS__ === 'string' ? __TABLE_RENDERER_CSS__ : TABLE_RENDERER_CSS)
+        : ''
+    const rendererJs = kind === 'table'
+        ? (typeof __TABLE_RENDERER_JS__ === 'string' ? __TABLE_RENDERER_JS__ : TABLE_RENDERER_JS)
+        : ''
+
     return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <style>
-  ${kind === 'table' ? __TABLE_RENDERER_CSS__ : ''}
+  ${rendererCss}
   :root { color-scheme: light dark; --accent: #3b82f6; }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
@@ -791,7 +800,7 @@ export function buildEditorHtml(kind: EditorKind, category: string, categoryLabe
   }
 
   // ================= UniMap KaTeX / code rendering =================
-${kind === 'table' ? __TABLE_RENDERER_JS__ : ''}
+${rendererJs}
 
   function setCellType(row, colId, kind, language) {
     if (kind === 'text') {

@@ -47,6 +47,11 @@ import {
     setWorkbenchMutationListener,
 } from './workbenchPanel'
 import {
+    SHARED_DATASET_COMMAND_MAP,
+    UNISTORAGE_EXCLUSIVE_DATASET_ALIAS,
+    isUniDataAvailableInHostOrRegistry,
+} from './datasetAliases'
+import {
     BUILTIN_SYSTEM_TABLES,
     isSystemTableId,
     resolveDatasetDbFileRelPath,
@@ -1304,26 +1309,40 @@ async function openDbSourceFileCommand(
 // ---------- 激活入口 ----------
 
 // An enabled UniData owns its original commands before its activate() runs.
-// Checking the extension registry makes the result independent of startup order.
+// Prefer the single-host capability table when running inside `union.union`,
+// falling back to the extension registry only in standalone multi-extension hosts.
 function registerDatasetAliases(context: vscode.ExtensionContext): void {
-    const alias = (legacy: string, target: string) =>
-        vscode.commands.registerCommand('unidataset.' + legacy, (...args: unknown[]) =>
-            vscode.commands.executeCommand('unistorage.' + target, ...args))
+    const alias = (aliasCommand: string, targetCommand: string) =>
+        vscode.commands.registerCommand(aliasCommand, (...args: unknown[]) =>
+            vscode.commands.executeCommand(targetCommand, ...args))
 
-    context.subscriptions.push(alias('newDataset', 'newDataset'))
+    context.subscriptions.push(
+        alias(
+            UNISTORAGE_EXCLUSIVE_DATASET_ALIAS.aliasCommand,
+            UNISTORAGE_EXCLUSIVE_DATASET_ALIAS.targetCommand,
+        ),
+    )
     const aliases: vscode.Disposable[] = []
     const clear = () => aliases.splice(0).forEach(registration => registration.dispose())
     const sync = () => {
-        if (vscode.extensions.getExtension('union.unidata')) return clear()
+        const unidataOwned = isUniDataAvailableInHostOrRegistry({
+            getExtension: (id) =>
+                typeof vscode.extensions?.getExtension === 'function'
+                    ? vscode.extensions.getExtension(id)
+                    : undefined,
+        })
+        if (unidataOwned) return clear()
         if (aliases.length) return
-        for (const name of [
-            'openDataset', 'openQueryConsole', 'openDynamics', 'renameDatasetItem', 'deleteDatasetItem',
-            'saveDatasetItem', 'reloadDatasetItem', 'exportTableToUniOffice',
-        ]) aliases.push(alias(name, name))
-        aliases.push(alias('createDatasetItem', 'newDataset'), alias('refresh', 'refreshDatasets'))
+        for (const [aliasCommand, targetCommand] of Object.entries(SHARED_DATASET_COMMAND_MAP)) {
+            aliases.push(alias(aliasCommand, targetCommand))
+        }
     }
     sync()
-    context.subscriptions.push(vscode.extensions.onDidChange(sync), new vscode.Disposable(clear))
+    const onExtChange =
+        typeof vscode.extensions?.onDidChange === 'function'
+            ? vscode.extensions.onDidChange(sync)
+            : new vscode.Disposable(() => undefined)
+    context.subscriptions.push(onExtChange, new vscode.Disposable(clear))
 }
 
 export function activate(context: vscode.ExtensionContext): void {

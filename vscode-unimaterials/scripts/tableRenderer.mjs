@@ -31,7 +31,7 @@ const codeStyles = `
 .hljs-deletion { color: var(--vscode-errorForeground); }
 `
 
-export async function tableRendererDefines() {
+export async function tableRendererAssets() {
   // Embed the notices in the distributed extension, next to the code they cover.
   const notices = ['katex', 'highlight.js'].map(name =>
     '/*! ' + name + '\n' + readFileSync(path.join(packageRoot(name), 'LICENSE'), 'utf8') + ' */',
@@ -48,7 +48,15 @@ export async function tableRendererDefines() {
     '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'),
   )
   return {
-    __TABLE_RENDERER_JS__: JSON.stringify(script),
-    __TABLE_RENDERER_CSS__: JSON.stringify(katexStyles() + codeStyles),
+    js: script,
+    css: katexStyles() + codeStyles,
+  }
+}
+
+export async function tableRendererDefines() {
+  const { js, css } = await tableRendererAssets()
+  return {
+    __TABLE_RENDERER_JS__: JSON.stringify(js),
+    __TABLE_RENDERER_CSS__: JSON.stringify(css),
   }
 }
