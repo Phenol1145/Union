@@ -169,13 +169,15 @@ describe('Union Workbench Shell — Session, Workspaces, Tabs & Modules', () => 
     expect(getActiveWorkspaceState(session).activeNavId).toBe('home')
   })
 
-  it('lists all 18 Union modules and produces clear missing/disabled module prompts', () => {
+  it('lists all 18 Union modules as ready and produces clear missing/disabled module prompts', () => {
     expect(UNION_MODULES_CATALOG).toHaveLength(18)
+    expect(UNION_MODULES_CATALOG.every(m => m.availability === 'ready')).toBe(true)
     expect(WORKBENCH_PRIMARY_NAV.some(i => i.id === 'unidata')).toBe(true)
     expect(WORKBENCH_PRIMARY_NAV.some(i => i.id === 'unipapers')).toBe(true)
 
-    expect(resolveMissingModulePrompt('unidata', [])).toBeNull()
-    expect(resolveMissingModulePrompt('unipapers', [])).toBeNull()
+    for (const mod of UNION_MODULES_CATALOG) {
+      expect(resolveMissingModulePrompt(mod.id, [])).toBeNull()
+    }
 
     const session = createDefaultSessionState()
     expect(toggleModuleDisabledState(session, 'unidata')).toBe(true)
@@ -184,11 +186,16 @@ describe('Union Workbench Shell — Session, Workspaces, Tabs & Modules', () => 
     expect(disabledPrompt?.reasonCode).toBe('disabled')
     expect(disabledPrompt?.canReenable).toBe(true)
 
-    const pendingPrompt = resolveMissingModulePrompt('unichem', [])
-    expect(pendingPrompt).not.toBeNull()
-    expect(pendingPrompt?.reasonCode).toBe('adapter-pending')
-    expect(pendingPrompt?.extensionId).toBe('union.unichem')
-    expect(pendingPrompt?.canReenable).toBe(false)
+    const syntheticPendingPrompt = resolveMissingModulePrompt('synthetic-pending', [], [
+      {
+        ...UNION_MODULES_CATALOG[0],
+        id: 'synthetic-pending',
+        extensionId: 'union.synthetic-pending',
+        availability: 'adapter-pending',
+      },
+    ])
+    expect(syntheticPendingPrompt?.reasonCode).toBe('adapter-pending')
+    expect(syntheticPendingPrompt?.canReenable).toBe(false)
 
     const unknownPrompt = resolveMissingModulePrompt('nonexistent-mod', [])
     expect(unknownPrompt).not.toBeNull()

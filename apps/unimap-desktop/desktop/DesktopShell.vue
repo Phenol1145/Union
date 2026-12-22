@@ -208,7 +208,7 @@
             :key="mod.id"
             class="catalog-item"
             :class="{
-              active: selectedInspectModuleId === mod.id,
+              active: selectedInspectModuleId === mod.id || activeWorkbenchModuleId === mod.id,
               pending: mod.availability === 'adapter-pending',
               disabled: session.disabledModules.includes(mod.id),
             }"
@@ -231,7 +231,19 @@
           @navigate="navigateByNavId"
         />
 
-        <!-- 2. 独立表格工作区 -->
+        <!-- 2. 18 模块独立工作台综合视图 (#128–#132 / #133) -->
+        <AllModulesWorkbench
+          v-else-if="activeWorkbenchModuleId"
+          :module-id="activeWorkbenchModuleId"
+          :workspace-id="session.activeWorkspaceId"
+          :runtime-stats="activeModuleStats"
+          @select-module="(id) => openModuleEntry(id, { preferWorkflowStage: true })"
+          @open-document-stage="(kind) => openNativeDocumentStage(kind)"
+          @open-drawer-panel="(panelId) => selectModulePanel(panelId)"
+          @task-event="(title, status, detail) => pushTask(title, status, detail)"
+        />
+
+        <!-- 3. 独立表格工作区 -->
         <TableDocWorkspace
           v-else-if="isTableStage"
           :active-id="activeTab?.kind === 'table' ? activeTab.docId : null"
@@ -736,7 +748,8 @@ import { isMindMapDocument } from '@/types'
 import { useMapStore } from '@/stores/mapStore'
 import { useDatasetStore } from '@/stores/datasetStore'
 import { useLiteratureStore } from '@/stores/literatureStore'
-import { panels as MODULE_TABS, type PanelId as ModuleTabId } from './panels/registry'
+import { createWorkbenchPanelRegistry, panels as MODULE_TABS, type PanelId as ModuleTabId } from './panels/registry'
+import type { SubpluginLoadStats } from './adapters/types'
 import {
   WORKBENCH_PRIMARY_NAV,
   UNION_MODULES_CATALOG,
@@ -774,12 +787,17 @@ import MissingModulePrompt from './shell/MissingModulePrompt.vue'
 import TableDocWorkspace from './shell/TableDocWorkspace.vue'
 import LiteratureDocWorkspace from './shell/LiteratureDocWorkspace.vue'
 
-// 仅在打开导图标签时异步加载 App.vue，避免打开表格/文献时强制挂载导图画布
+// 仅在打开导图标签或模块视图时异步加载对应组件，避免打开表格/文献时强制挂载无关重模块
 const App = defineAsyncComponent(() => import('@/App.vue'))
+const AllModulesWorkbench = defineAsyncComponent(() => import('./shell/AllModulesWorkbench.vue'))
 
 const session = reactive(loadWorkbenchSession())
 const dsStore = useDatasetStore()
 const litStore = useLiteratureStore()
+const panelRegistry = createWorkbenchPanelRegistry({
+  workspaceId: session.activeWorkspaceId,
+  initialDisabledModules: session.disabledModules,
+})
 
 const activeWorkspace = computed(
   () => session.workspaces.find(w => w.id === session.activeWorkspaceId) ?? session.workspaces[0] ?? null,
@@ -788,6 +806,8 @@ const activeWorkspaceState = computed(() => getActiveWorkspaceState(session))
 const activeTab = computed(() => getActiveTab(session))
 
 const selectedInspectModuleId = ref<string | null>(null)
+const activeWorkbenchModuleId = ref<string | null>(null)
+const activeModuleStats = ref<SubpluginLoadStats | null>(null)
 const allModulesExpanded = ref(false)
 const newTabMenuOpen = ref(false)
 
@@ -812,28 +832,28 @@ const activeMissingPrompt = computed(() => {
 })
 
 const isDocumentStage = computed(() => {
-  if (activeMissingPrompt.value) return false
+  if (activeMissingPrompt.value || activeWorkbenchModuleId.value) return false
   const nav = activeWorkspaceState.value.activeNavId
   if (nav === 'home') return false
   return activeTab.value !== null || nav === 'unidata' || nav === 'unipapers'
 })
 
 const isTableStage = computed(() => {
-  if (activeMissingPrompt.value) return false
+  if (activeMissingPrompt.value || activeWorkbenchModuleId.value) return false
   if (activeWorkspaceState.value.activeNavId === 'home') return false
   if (activeTab.value?.kind === 'table') return true
   return !activeTab.value && activeWorkspaceState.value.activeNavId === 'unidata'
 })
 
 const isLiteratureStage = computed(() => {
-  if (activeMissingPrompt.value) return false
+  if (activeMissingPrompt.value || activeWorkbenchModuleId.value) return false
   if (activeWorkspaceState.value.activeNavId === 'home') return false
   if (activeTab.value?.kind === 'literature') return true
   return !activeTab.value && activeWorkspaceState.value.activeNavId === 'unipapers'
 })
 
 const isMindMapStage = computed(() => {
-  if (activeMissingPrompt.value) return false
+  if (activeMissingPrompt.value || activeWorkbenchModuleId.value) return false
   if (activeWorkspaceState.value.activeNavId === 'home') return false
   return activeTab.value?.kind === 'mindmap'
 })
@@ -845,6 +865,14 @@ const selectionInfo = computed(() => {
       moduleLabel: activeMissingPrompt.value.extensionId,
       title: activeMissingPrompt.value.reasonTitle,
       detail: '模块不可用或未安装',
+    }
+  }
+  if (activeWorkbenchModuleId.value) {
+    const mod = findModuleDescriptor(activeWorkbenchModuleId.value)
+    return {
+      moduleLabel: mod?.label ?? activeWorkbenchModuleId.value,
+      title: mod?.extensionId ?? `union.${activeWorkbenchModuleId.value}`,
+      detail: activeModuleStats.value ? `适配器 ${activeModuleStats.value.state}` : '独立工作台模块视图',
     }
   }
   if (isTableStage.value) {
@@ -1018,6 +1046,7 @@ function isPrimaryNavActive(item: WorkbenchPrimaryNavItem): boolean {
 
 function goHome() {
   selectedInspectModuleId.value = null
+  activeWorkbenchModuleId.value = null
   activeWorkspaceState.value.activeNavId = 'home'
 }
 
@@ -1044,6 +1073,7 @@ function jumpToPointer(pointerId: string) {
 async function handlePrimaryNavClick(item: WorkbenchPrimaryNavItem) {
   if (item.moduleId && session.disabledModules.includes(item.moduleId)) {
     selectedInspectModuleId.value = item.moduleId
+    activeWorkbenchModuleId.value = null
     activeWorkspaceState.value.activeNavId = item.id
     return
   }
@@ -1060,6 +1090,8 @@ async function handlePrimaryNavClick(item: WorkbenchPrimaryNavItem) {
     session.rightDrawerOpen = true
     return
   }
+
+  activeWorkbenchModuleId.value = null
 
   if (item.id === 'unidata') {
     await dsStore.load()
@@ -1099,39 +1131,69 @@ async function handlePrimaryNavClick(item: WorkbenchPrimaryNavItem) {
   }
 }
 
-async function openModuleEntry(moduleId: string) {
+async function openNativeDocumentStage(kind: 'mindmap' | 'table' | 'literature') {
+  activeWorkbenchModuleId.value = null
+  const navId = kind === 'mindmap' ? 'unimap' : kind === 'table' ? 'unidata' : 'unipapers'
+  const nav = WORKBENCH_PRIMARY_NAV.find(n => n.id === navId)
+  if (nav) {
+    await handlePrimaryNavClick(nav)
+  }
+}
+
+async function activateRegistryModuleSafely(moduleId: string) {
+  try {
+    await panelRegistry.runtime.activateModule(moduleId)
+    activeModuleStats.value = panelRegistry.runtime.getModuleStats(moduleId)
+  } catch {
+    activeModuleStats.value = null
+  }
+}
+
+async function openModuleEntry(moduleId: string, options: { preferWorkflowStage?: boolean } = {}) {
   const mod = findModuleDescriptor(moduleId)
   if (!mod || session.disabledModules.includes(mod.id) || mod.availability === 'adapter-pending') {
     selectedInspectModuleId.value = moduleId
+    activeWorkbenchModuleId.value = null
     return
   }
   selectedInspectModuleId.value = null
-  if (mod.documentKind === 'mindmap') {
-    const nav = WORKBENCH_PRIMARY_NAV.find(n => n.id === 'unimap')!
-    await handlePrimaryNavClick(nav)
-    return
+  await activateRegistryModuleSafely(mod.id)
+
+  if (!options.preferWorkflowStage && mod.documentKind) {
+    activeWorkbenchModuleId.value = null
+    if (mod.documentKind === 'mindmap') {
+      const nav = WORKBENCH_PRIMARY_NAV.find(n => n.id === 'unimap')!
+      await handlePrimaryNavClick(nav)
+      return
+    }
+    if (mod.documentKind === 'table') {
+      const nav = WORKBENCH_PRIMARY_NAV.find(n => n.id === 'unidata')!
+      await handlePrimaryNavClick(nav)
+      return
+    }
+    if (mod.documentKind === 'literature') {
+      const nav = WORKBENCH_PRIMARY_NAV.find(n => n.id === 'unipapers')!
+      await handlePrimaryNavClick(nav)
+      return
+    }
   }
-  if (mod.documentKind === 'table') {
-    const nav = WORKBENCH_PRIMARY_NAV.find(n => n.id === 'unidata')!
-    await handlePrimaryNavClick(nav)
-    return
-  }
-  if (mod.documentKind === 'literature') {
-    const nav = WORKBENCH_PRIMARY_NAV.find(n => n.id === 'unipapers')!
-    await handlePrimaryNavClick(nav)
-    return
-  }
-  if (mod.registryPanelId) {
-    selectModulePanel(mod.registryPanelId)
-    return
-  }
-  if (mod.id === 'unikeys') {
-    shortcutsOpen.value = true
-  }
+
+  activeWorkbenchModuleId.value = mod.id
+  activeWorkspaceState.value.activeNavId = mod.id
+  pushTask(`打开模块 ${mod.label}`, 'completed', mod.extensionId)
 }
 
 function toggleDisableModule(moduleId: string) {
   const nowDisabled = toggleModuleDisabledState(session, moduleId)
+  if (nowDisabled) {
+    void panelRegistry.runtime.disableModule(moduleId, { cascade: true }).catch(() => {})
+    if (activeWorkbenchModuleId.value === moduleId) {
+      activeWorkbenchModuleId.value = null
+      selectedInspectModuleId.value = moduleId
+    }
+  } else {
+    void panelRegistry.runtime.enableModule(moduleId).catch(() => {})
+  }
   pushTask(
     nowDisabled ? `停用模块 ${moduleId}` : `启用模块 ${moduleId}`,
     'completed',
@@ -1144,6 +1206,7 @@ function toggleDisableModule(moduleId: string) {
 function reenableModule(moduleId: string) {
   if (session.disabledModules.includes(moduleId)) {
     toggleModuleDisabledState(session, moduleId)
+    void panelRegistry.runtime.enableModule(moduleId).catch(() => {})
     pushTask(`重新启用模块 ${moduleId}`, 'completed')
   }
   selectedInspectModuleId.value = null
@@ -1152,6 +1215,7 @@ function reenableModule(moduleId: string) {
 
 async function navigateByNavId(navId: string) {
   selectedInspectModuleId.value = null
+  activeWorkbenchModuleId.value = null
   if (navId === 'home') {
     goHome()
     return
@@ -1159,6 +1223,8 @@ async function navigateByNavId(navId: string) {
   const nav = WORKBENCH_PRIMARY_NAV.find(n => n.id === navId)
   if (nav) {
     await handlePrimaryNavClick(nav)
+  } else if (findModuleDescriptor(navId)) {
+    await openModuleEntry(navId)
   } else {
     goHome()
   }
@@ -1180,6 +1246,7 @@ async function loadMindMapIntoStore(docId: string): Promise<boolean> {
 
 async function selectDocumentTab(tabId: string) {
   selectedInspectModuleId.value = null
+  activeWorkbenchModuleId.value = null
   const tab = activateDocumentTab(session, tabId)
   if (!tab) return
   if (tab.kind === 'mindmap') {
@@ -1206,6 +1273,7 @@ async function closeActiveTab() {
 
 async function createNewMindMap() {
   selectedInspectModuleId.value = null
+  activeWorkbenchModuleId.value = null
   const taskId = pushTask('新建思维导图', 'running')
   try {
     const mapStore = useMapStore()
@@ -1224,6 +1292,7 @@ async function createNewMindMap() {
 
 async function createNewTable() {
   selectedInspectModuleId.value = null
+  activeWorkbenchModuleId.value = null
   const taskId = pushTask('新建表格数据集', 'running')
   try {
     await dsStore.load()
@@ -1241,6 +1310,7 @@ async function createNewTable() {
 
 async function createNewLiterature() {
   selectedInspectModuleId.value = null
+  activeWorkbenchModuleId.value = null
   const taskId = pushTask('新建文献摘录', 'running')
   try {
     await litStore.load()
@@ -1262,16 +1332,19 @@ async function createNewLiterature() {
 
 function openTableById(id: string, name: string) {
   selectedInspectModuleId.value = null
+  activeWorkbenchModuleId.value = null
   openDocumentTab(session, { kind: 'table', docId: id, title: name })
 }
 
 function openLiteratureById(id: string, name: string) {
   selectedInspectModuleId.value = null
+  activeWorkbenchModuleId.value = null
   openDocumentTab(session, { kind: 'literature', docId: id, title: name })
 }
 
 async function openSampleDocument(kind: DocumentTabKind) {
   selectedInspectModuleId.value = null
+  activeWorkbenchModuleId.value = null
   const taskId = pushTask(`打开本地${tabKindLabel(kind)}样本`, 'running')
   try {
     if (kind === 'mindmap') {
@@ -1297,6 +1370,7 @@ async function openSampleDocument(kind: DocumentTabKind) {
 
 async function openRecentDoc(entry: RecentDocEntry) {
   selectedInspectModuleId.value = null
+  activeWorkbenchModuleId.value = null
   openDocumentTab(session, {
     kind: entry.kind,
     docId: entry.docId,
@@ -1340,6 +1414,7 @@ function handleSwitchWorkspace(id: string) {
   const ws = switchWorkspaceEntry(session, id)
   if (!ws) return
   selectedInspectModuleId.value = null
+  activeWorkbenchModuleId.value = null
   mindMapMissingId.value = null
   pushTask('切换工作区', 'completed', ws.name)
   const restoredTab = getActiveTab(session)
@@ -1354,6 +1429,7 @@ function handleCreateWorkspace() {
   const created = createWorkspaceEntry(session, { name, kind: 'local' })
   newWorkspaceName.value = ''
   selectedInspectModuleId.value = null
+  activeWorkbenchModuleId.value = null
   workspaceModalOpen.value = false
   pushTask('新建并切换工作区', 'completed', created.name)
 }
@@ -1672,6 +1748,23 @@ const commandItems = computed<WorkbenchCommandItem[]>(() => {
     })
   }
 
+  items.push(
+    {
+      id: 'workflow-data',
+      category: '跨模块工作流',
+      label: '打开数据与创作联合工作台 (UniStorage / UniData / UniMap / UniDit)',
+      keywords: 'workflow data unique unistorage unidata unimap unidit',
+      run: () => void openModuleEntry('unistorage', { preferWorkflowStage: true }),
+    },
+    {
+      id: 'workflow-research',
+      category: '跨模块工作流',
+      label: '打开文献检索与复习工作台 (UniSearch / UniPapers / UniAnki)',
+      keywords: 'workflow research unisearch unipapers unianki',
+      run: () => void openModuleEntry('unisearch', { preferWorkflowStage: true }),
+    },
+  )
+
   return items
 })
 
@@ -1892,6 +1985,11 @@ onMounted(async () => {
     await dsStore.load()
   } else if (activeWorkspaceState.value.activeNavId === 'unipapers') {
     await litStore.load()
+  } else if (activeWorkspaceState.value.activeNavId !== 'home') {
+    const navMod = findModuleDescriptor(activeWorkspaceState.value.activeNavId)
+    if (navMod) {
+      await openModuleEntry(navMod.id)
+    }
   }
 })
 
@@ -1899,6 +1997,7 @@ onUnmounted(() => {
   window.removeEventListener('keydown', handleWorkbenchKeydown, { capture: true } as EventListenerOptions)
   window.removeEventListener('onelook:doc-saved', handleDocSavedEvent)
   document.removeEventListener('click', handleGlobalClickCloseMenu)
+  void panelRegistry.dispose()
 })
 </script>
 

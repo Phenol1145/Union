@@ -1,17 +1,21 @@
 import { BookOpen, Bot, Layers, Network, PanelsTopLeft } from 'lucide-vue-next'
+import type { StorageLike } from '@/services/workbenchSession'
 import UnionViewsPanel from '@/components/UnionViewsPanel.vue'
 import {
   WORKBENCH_BUSINESS_ENTRIES,
   WORKBENCH_HOST_DIFFERENCES,
   createPortableHostBridge,
-  createWorkbenchAdapterRuntime,
   getBusinessEntry,
   type CapabilityPolicy,
   type PortableHostBridge,
-  type SubpluginManifest,
   type WorkbenchBusinessEntryDescriptor,
   type WorkbenchHostDifference,
 } from '../adapters'
+import {
+  createAllModulesLoaderFactory,
+  createAllModulesRuntime,
+  type AllModulesLoaderOptions,
+} from './runtime'
 import AgentsMonitorPanel from './AgentsMonitorPanel.vue'
 import CardsOverviewPanel from './CardsOverviewPanel.vue'
 import PointerExplorerPanel from './PointerExplorerPanel.vue'
@@ -64,7 +68,8 @@ export const WORKBENCH_PANEL_BINDINGS: readonly WorkbenchPanelModuleBinding[] = 
   ),
 )
 
-export { WORKBENCH_HOST_DIFFERENCES }
+export { WORKBENCH_HOST_DIFFERENCES, createAllModulesLoaderFactory, createAllModulesRuntime }
+export type { AllModulesLoaderOptions }
 
 export function getWorkbenchPanelDescriptor(panelId: PanelId) {
   return panels.find(p => p.id === panelId)
@@ -90,22 +95,20 @@ export function getStandaloneHostBridge(capabilities?: readonly string[]): Porta
 export function createWorkbenchPanelRegistry(options: {
   readonly capabilityPolicy?: CapabilityPolicy
   readonly initialDisabledModules?: readonly string[]
+  readonly workspaceId?: string
+  readonly storage?: StorageLike | null
 } = {}) {
-  const runtime = createWorkbenchAdapterRuntime({
-    capabilityPolicy: options.capabilityPolicy,
-    initialDisabledModules: options.initialDisabledModules,
-  })
-  const registeredManifests: readonly SubpluginManifest[] = runtime.registerAllEntries()
+  const core = createAllModulesRuntime(options)
 
   return Object.freeze({
     panels,
-    entries: WORKBENCH_BUSINESS_ENTRIES,
+    entries: core.entries,
     bindings: WORKBENCH_PANEL_BINDINGS,
-    hostDifferences: WORKBENCH_HOST_DIFFERENCES,
-    registeredManifests,
-    runtime,
+    hostDifferences: core.hostDifferences,
+    registeredManifests: core.registeredManifests,
+    runtime: core.runtime,
     resolvePanelForModule,
     getHostBridge: getStandaloneHostBridge,
-    dispose: () => runtime.dispose(),
+    dispose: core.dispose,
   })
 }
