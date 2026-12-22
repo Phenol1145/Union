@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "id": "unigateway.management-ui",
+  "name": "UniGateway Management UI",
+  "kind": "management-ui",
+  "version": "2.1.0",
+  "entrypoint": "index.html",
+  "managementApiCompat": {
+    "protocol": "unigateway-management-api",
+    "minVersion": 1,
+    "maxVersion": 1,
+    "supportedVersions": [
+      1
+    ],
+    "range": ">=1 <2",
+    "contractRef": "packages/platform-contracts/src/gatewayManagement.ts"
+  },
+  "runtimeRequirements": {
+    "requiresSourceTree": false,
+    "requiresDevServer": false,
+    "requiresVsCode": false,
+    "requiresNetworkCdn": false,
+    "supportedBrowsers": "ES2022+"
+  },
+  "thirdPartyNotices": {
+    "file": "THIRD_PARTY_NOTICES.md",
+    "licenseFile": "LICENSE",
+    "license": "MIT",
+    "bundledExternalPackages": []
+  },
+  "assets": [
+    {
+      "path": "index.html",
+      "size": 1684,
+      "sha256": "58b8192af9651056b87582425cc7928f5ae8632200d27cf8f9dbdd1c9ea7773b",
+      "contentType": "text/html; charset=utf-8"
+    },
+    {
+      "path": "app.js",
+      "size": 50675,
+      "sha256": "ddb7344299f192d4d1d2483e6aa96cf6c49399accee60d02246772f62005d4d6",
+      "contentType": "text/javascript; charset=utf-8"
+    },
+    {
+      "path": "style.css",
+      "size": 10956,
+      "sha256": "193f0b0057dfd2dc5d0f97477e7179e2d4c274a88c1bf720c68103faa627c7be",
+      "contentType": "text/css; charset=utf-8"
+    },
+    {
+      "path": "LICENSE",
+      "size": 1101,
+      "sha256": "b01f97e16c093dbb7ead1cd989be52f2d6bef1eee204f73b2701dd17df888ca3",
+      "contentType": "text/plain; charset=utf-8"
+    },
+    {
+      "path": "THIRD_PARTY_NOTICES.md",
+      "size": 901,
+      "sha256": "a58bdcba4577033bdd2aa22d46ba56d3efb24b545b6457cd4dda7d7c499899e4",
+      "contentType": "text/markdown; charset=utf-8"
+    }
+  ],
+  "bundleDigest": "2be74c40bbe3e7bf553e3327e27bebf86be76ab30470b615ef07ddc8b801f615"
+}
