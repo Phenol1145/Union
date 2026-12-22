@@ -123,6 +123,43 @@ importers:
 
   packages/dsh-plugin-unistorage: {}
 
+  packages/agent-operations:
+    dependencies:
+      '@uni/operation-entries':
+        specifier: workspace:*
+        version: link:../operation-entries
+      '@uni/platform-contracts':
+        specifier: workspace:*
+        version: link:../platform-contracts
+    devDependencies:
+      '@uni/engine-host':
+        specifier: workspace:*
+        version: link:../engine-host
+      '@uni/unidataengine':
+        specifier: workspace:*
+        version: link:../uniengine
+      '@uni/unigateway':
+        specifier: workspace:*
+        version: link:../unigateway
+
+  packages/dsh-plugin-unianki: {}
+
+  packages/dsh-plugin-unidesign: {}
+
+  packages/dsh-plugin-unilab: {}
+
+  packages/dsh-plugin-unimanager: {}
+
+  packages/dsh-plugin-unimap: {}
+
+  packages/dsh-plugin-unioffice: {}
+
+  packages/dsh-plugin-unipapers: {}
+
+  packages/dsh-plugin-unisearch: {}
+
+  packages/dsh-plugin-unistorage: {}
+
   packages/engine-host:
     dependencies:
       '@uni/platform-contracts':

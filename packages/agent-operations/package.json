@@ -1,0 +1,22 @@
+{
+  "name": "@uni/agent-operations",
+  "version": "0.1.0",
+  "description": "Versioned agent composition and scoped operations across Union engines",
+  "type": "module",
+  "exports": { ".": "./src/index.mjs", "./plugins": "./src/plugins.mjs" },
+  "files": ["src"],
+  "scripts": {
+    "build": "node --check src/index.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@uni/platform-contracts": "workspace:*",
+    "@uni/operation-entries": "workspace:*"
+  },
+  "devDependencies": {
+    "@uni/unigateway": "workspace:*",
+    "@uni/engine-host": "workspace:*",
+    "@uni/unidataengine": "workspace:*"
+  },
+  "license": "MIT"
+}
