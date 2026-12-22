@@ -4,7 +4,7 @@ import { failure, peer } from './ipc.mjs'
 
 const routes = new Map()
 const controllers = new Map()
-let host, probe, callTimeoutMs
+let host, probe, callTimeoutMs, providerError
 
 // The parent selects the entry once from its local deployment configuration.
 // The operation channel has no path, eval, command, or process management method.
@@ -21,6 +21,8 @@ async function boot(spec) {
   }
   host = createEngineHost({ id, approved, gateway, version, drainTimeoutMs: stopTimeoutMs })
   const module = await import(pathToFileURL(entry).href)
+  // A standalone runtime may bundle its own copy of the contracts package.
+  if (typeof module.ContractError === 'function') providerError = module.ContractError
   const context = { id, approved, options }
   const plugins = await module.createPlugins(context)
   await host.start(plugins)
@@ -41,6 +43,9 @@ async function invoke({ callId, provider, operationId, params, scope }) {
       call: (request, permissions) => ipc.request('delegate', { callId, request, permissions }, callTimeoutMs, signal),
       publish: event => ipc.notify('publish', { callId, event }),
     })
+  } catch (error) {
+    if (providerError && error instanceof providerError) throw failure(error.code, 'provider')
+    throw error
   } finally {
     controllers.delete(callId)
   }

@@ -18,7 +18,8 @@ const paths = {
   research: 'M8 3h8M10 3v7L4 20q0 1 2 1h12q2 0 2-1l-6-10V3M8 14h8',
   automation: 'M13 2 4 14h7l-1 8 10-13h-8z',
 }
-const names = { unidataengine: 'UniDataEngine', uniflowengine: 'UniFlowEngine' }
+const names = { unidataengine: 'UniDataEngine', uniflowengine: 'UniFlowEngine',
+  'unistorage.cell-picker': 'UniStorage 选区面板', 'unimap.node-editor': 'UniMap 节点编辑器' }
 const statusText = {
   'not-installed': '未安装', ready: '运行中', degraded: '部分能力不可用', stopped: '已停止',
   failed: '启动失败', restarting: '重启中', starting: '启动中', stopping: '停止中',
