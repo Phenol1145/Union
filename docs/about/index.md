@@ -23,6 +23,7 @@
 
 本项目基于 [MIT License](https://github.com/QingJ01/onelook/blob/main/LICENSE) 开源。
 
-## 联系我们
+## 来源与反馈
 
-- **GitHub**: [QingJ01/onelook](https://github.com/QingJ01/onelook)
+- [OneLook 上游项目](https://github.com/QingJ01/onelook)
+- [Union 使用指南](https://github.com/Phenol1145/Union/wiki) · [反馈 Union 问题](https://github.com/Phenol1145/Union/issues/new/choose) · [协作守则](https://github.com/Phenol1145/Union/blob/main/COLLABORATION.md)

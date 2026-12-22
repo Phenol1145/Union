@@ -1,0 +1,49 @@
+name: "报告故障"
+description: "提交可复现的问题，帮助定位受影响的功能和版本。"
+title: "[故障] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎反馈。请先检索已有议题，相同问题可在原单补充。提交反馈无需 PR 或模型标签。
+        这里公开可见。请使用合成示例，移除令牌、密钥、登录链接、本机路径等敏感内容。请勿公开可被利用的安全细节。
+  - type: input
+    id: environment
+    attributes:
+      label: "使用环境和版本"
+      description: "请写明系统、处理器架构、使用入口和相关组件版本。不清楚的部分可以写未知。"
+      placeholder: "例如 macOS arm64，VS Code 1.151，UniMap 2.0.0"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "怎样复现"
+      description: "从打开应用或执行命令开始，列出出现问题所需的最少步骤。偶发问题可说明出现频率。"
+      placeholder: |
+        1. 打开空白工作区
+        2. 新建一张测试导图
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "预期结果"
+      description: "完成这些操作后，原本希望看到什么？"
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: "实际结果"
+      description: "实际发生了什么？请注明是否阻碍使用、影响保存或导致数据异常。"
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "可选补充"
+      description: "可附脱敏后的最短错误信息、合成样例、上一个可用版本或临时解决办法。请勿上传完整日志或连接配置。"
+    validations:
+      required: false

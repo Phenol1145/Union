@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 安装、兼容与回退
+    url: https://github.com/Phenol1145/Union/wiki/Installation
+    about: 查看 2.0.0 安装步骤、常见问题和回退方法。
+  - name: 规划与开发进度
+    url: https://github.com/Phenol1145/Union/wiki/Roadmap
+    about: 查看已规划的功能和对应议题，欢迎补充使用场景。

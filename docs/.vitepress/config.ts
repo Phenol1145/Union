@@ -4,7 +4,7 @@ import { posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
-const source = 'https://github.com/Phenol1145/Union/blob/architecture/typed-views/'
+const source = 'https://github.com/Phenol1145/Union/'
 
 export default defineConfig({
     title: "OneLook",
@@ -24,10 +24,15 @@ export default defineConfig({
                     const path = href.split(/[?#]/, 1)[0]
                     const target = posix.join('docs', posix.dirname(env.relativePath), decodeURIComponent(path))
                     if (!target.startsWith('docs/')) {
-                        if (target.startsWith('../') || !statSync(repoRoot + target, { throwIfNoEntry: false })?.isFile()) {
+                        const info = target === '..' || target.startsWith('../')
+                            ? undefined
+                            : statSync(repoRoot + target, { throwIfNoEntry: false })
+                        if (!info || !(info.isFile() || info.isDirectory())) {
                             throw new Error(`Missing repository file in ${env.relativePath}: ${href}`)
                         }
-                        link.attrSet('href', source + target.split('/').map(encodeURIComponent).join('/') + href.slice(path.length))
+                        const kind = info.isDirectory() ? 'tree' : 'blob'
+                        const encoded = target.split('/').map(encodeURIComponent).join('/')
+                        link.attrSet('href', source + kind + '/release/union-2/' + encoded + href.slice(path.length))
                     }
                 }
                 return renderLink(tokens, index, options, env, renderer)
@@ -43,7 +48,9 @@ export default defineConfig({
             { text: '首页', link: '/' },
             { text: '指南', link: '/guide/' },
             { text: '快捷键', link: '/guide/shortcuts' },
-            { text: '进入应用', link: 'https://onelook.byebug.cn/' }
+            { text: 'Union Wiki', link: 'https://github.com/Phenol1145/Union/wiki' },
+            { text: '反馈 Union 问题', link: 'https://github.com/Phenol1145/Union/issues/new/choose' },
+            { text: 'OneLook 上游应用', link: 'https://onelook.byebug.cn/' }
         ],
 
         sidebar: [

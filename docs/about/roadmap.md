@@ -34,4 +34,4 @@ OneLook 的未来发展路线图。
 
 ---
 
-> 💡 有功能建议？欢迎在 [GitHub Issues](https://github.com/QingJ01/onelook/issues) 提出！
+> 这是 OneLook 的历史规划。Union 的后续开发见 [Union 路线图](https://github.com/Phenol1145/Union/wiki/Roadmap)，欢迎[提交使用建议](https://github.com/Phenol1145/Union/issues/new/choose)。
