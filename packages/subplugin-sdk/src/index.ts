@@ -1,0 +1,56 @@
+export {
+  SubpluginError,
+  sanitizeMessage,
+  type SubpluginErrorCode,
+  type SubpluginErrorPhase,
+  type SubpluginErrorOptions,
+} from './errors.js'
+
+export {
+  FRONTEND_SDK_API_VERSION,
+  FRONTEND_SDK_API_SEMVER,
+  DYNAMIC_CAPABILITIES,
+  BUILTIN_ONLY_CAPABILITIES,
+  BUILTIN_CAPABILITIES,
+  FORBIDDEN_CAPABILITIES,
+  type SubpluginBoundary,
+  type DynamicCapability,
+  type BuiltinOnlyCapability,
+  type SubpluginCapability,
+  type ForbiddenCapability,
+  type ActivationTrigger,
+  type ContributionKind,
+  type ContributionHandler,
+  type ContributionInfo,
+  type DisposableLike,
+  type SubpluginState,
+  type SubpluginManifest,
+  type SubpluginManifestInput,
+  type SubpluginApi,
+  type SubpluginModule,
+  type SubpluginDescriptor,
+  type SubpluginLoadStats,
+  type HostServiceRegistration,
+  type CapabilityPolicy,
+  type FrontendHostOptions,
+  type ValidateManifestOptions,
+  type PlanGraphOptions,
+  type DeactivateOptions,
+  type FrontendHost,
+} from './types.js'
+
+export {
+  validateSubpluginManifest,
+  validateActivationTrigger,
+  validateResourceRoot,
+  resolveConfinedResourcePath,
+  isExclusiveTrigger,
+  parseSemver,
+  compareSemver,
+  satisfiesSemver,
+  normalizeHostApiVersion,
+  isCompatibleApiVersion,
+  planSubpluginGraph,
+} from './manifest.js'
+
+export { createFrontendHost } from './host.js'

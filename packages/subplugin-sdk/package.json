@@ -1,0 +1,32 @@
+{
+  "name": "@uni/subplugin-sdk",
+  "version": "0.1.0",
+  "description": "Union single-host frontend subplugin SDK and independent Cordis frontend context",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "examples"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && npm run build:examples",
+    "build:examples": "tsc -p examples/alpha/tsconfig.json && tsc -p examples/beta/tsconfig.json",
+    "test": "npm run build && node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@uni/platform-contracts": "workspace:*",
+    "cordis": "4.0.0-rc.16"
+  },
+  "devDependencies": {
+    "@types/node": "^25.0.10",
+    "typescript": "~5.6.3"
+  },
+  "license": "MIT"
+}
