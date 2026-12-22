@@ -75,11 +75,11 @@ describe('UniMap 统一工作目录挂载选择器（folderMountPicker）', () =
         expect(items[2]).toMatchObject({ absPath: '/data/ws', source: 'workspaceRoot' })
     })
 
-    it('package.json 声明 unimap.mountWorkingDir 命令、明确区分全局切换 Vault，且版本升至 0.6.8', () => {
+    it('package.json 声明 unimap.mountWorkingDir 命令、明确区分全局切换 Vault，且版本升至 2.0.0', () => {
         const pkg = JSON.parse(
             fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'),
         )
-        expect(pkg.version).toBe('0.6.8')
+        expect(pkg.version).toBe('2.0.0')
 
         const cmd = pkg.contributes.commands.find(
             (c: { command: string }) => c.command === 'unimap.mountWorkingDir',

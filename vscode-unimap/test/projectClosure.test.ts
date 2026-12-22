@@ -181,11 +181,11 @@ describe('UniMap 项目闭包聚焦模式 (projectClosure)', () => {
         expect(normalized?.readonlyRefs[0].access).toBe('ro')
     })
 
-    it('package.json 声明项目闭包全部 5 个命令、closureReadonlyRef 上下文菜单且版本升至 0.6.8', () => {
+    it('package.json 声明项目闭包全部 5 个命令、closureReadonlyRef 上下文菜单且版本升至 2.0.0', () => {
         const pkg = JSON.parse(
             fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'),
         )
-        expect(pkg.version).toBe('0.6.8')
+        expect(pkg.version).toBe('2.0.0')
 
         const cmds = pkg.contributes.commands as Array<{ command: string; title: string; icon?: string }>
         const byId = new Map(cmds.map(c => [c.command, c]))

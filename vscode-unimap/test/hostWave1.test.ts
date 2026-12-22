@@ -1325,8 +1325,8 @@ describe('4. 废弃 singleEditorPanel 偷换：多文件各自忠实绑定独立
 describe('5. package.json：版本号、快捷键严格防劫持、customEditors 严格分离与 editor/title 路由', () => {
     const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'))
 
-    it('版本号已升至 0.6.8', () => {
-        expect(pkg.version).toBe('0.6.8')
+    it('版本号已升至 2.0.0', () => {
+        expect(pkg.version).toBe('2.0.0')
     })
 
     it('8 个裸字母/符号快捷键全部收紧 when 条件（绝不全局劫持纯文本输入）', () => {

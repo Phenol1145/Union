@@ -225,11 +225,11 @@ describe('UniMap 节点类型可视化编辑器（安全规范 / 归一化 / Slu
         expect(src).not.toMatch(/\p{Extended_Pictographic}/u)
     })
 
-    it('package.json 声明 unimap.editNodeTypes 命令、view/title 入口，版本号为 0.6.8', () => {
+    it('package.json 声明 unimap.editNodeTypes 命令、view/title 入口，版本号为 2.0.0', () => {
         const pkg = JSON.parse(
             fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'),
         )
-        expect(pkg.version).toBe('0.6.8')
+        expect(pkg.version).toBe('2.0.0')
 
         const cmds = pkg.contributes.commands as Array<{ command: string; title: string; icon?: string }>
         const editCmd = cmds.find(c => c.command === 'unimap.editNodeTypes')

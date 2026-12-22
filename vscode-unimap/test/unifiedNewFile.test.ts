@@ -264,7 +264,7 @@ describe('1. package.json 分离 .um / .mmd 入口、customEditors 与版本校�
         expect(mmdEditor?.selector.map(s => s.filenamePattern)).toEqual(['*.mmd', '*.mermaid'])
     })
 
-    it('命令标题/图标清晰分离，版本号为 0.6.8', () => {
+    it('命令标题/图标清晰分离，版本号为 2.0.0', () => {
         const cmds = pkg.contributes.commands as Array<{ command: string; title: string; icon?: string }>
         const newMapCmd = cmds.find(c => c.command === 'unimap.newMap')
         const newFolderMapCmd = cmds.find(c => c.command === 'unimap.newMapInFolder')
@@ -281,7 +281,7 @@ describe('1. package.json 分离 .um / .mmd 入口、customEditors 与版本校�
             title: '新建 Mermaid (.mmd)...',
             icon: '$(type-hierarchy-sub)',
         })
-        expect(pkg.version).toBe('0.6.8')
+        expect(pkg.version).toBe('2.0.0')
     })
 })
 
