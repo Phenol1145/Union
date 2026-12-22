@@ -4,15 +4,17 @@ Union 用明确选择的一项信息连接可检索的集合与能独立交付�
 
 ## 数据形态
 
-**Storage Form**　管理大量数据且支持检索的集合，如 Vault 或数据库。
+**Storage Form**　管理本地和网络资源的索引、定位、检索、来源及快照。UniStorage 解析已取得的内容，主动联网交给 UniFlowEngine。
 
-**Medium Form**　确定了具体信息之后的中间表示。它可以是一条引用，也可以是带基本类型的值，后者还能附带来源和领域类型。
+**Abstract Form**　对已选信息的表示，包括指针、基本值、类型、范畴和实例。图表达关系与类型，张量用轴和坐标表达顺序，表格提供二维视图。业务对象的归属与底层数据库无关。
 
-**Unic Form**　离开原集合、工作流和插件会话后仍能独立使用的制品。仅有原文地址的文件无法作为该原文的独立制品。
+**Unique Form**　离开源资源、数据库和全部服务后，兼容阅读器仍能打开约定内容的独立制品。UniMap 发布时冻结获准内容。仅有原文地址的文件无法作为该原文的独立制品。
 
-**摄入**　从 Storage 选定信息形成 Medium，交付为 Unic。
+**摄入**　从 Storage 选定信息形成 Abstract，交付为 Unique。
 
-**生产**　从 Unic 选定信息形成 Medium，按确认的意图写入 Storage。
+**生产**　从 Unique 选定信息形成 Abstract，按确认的意图写入 Storage。
+
+**旧协议**　历史资料中的 Medium、Unic 分别对应 Abstract 和 Unique。旧 TableDB 可承载资源索引或有序业务数据，按用途区分。详见[三种 Form 与转换边界](docs/superpowers/specs/2026-12-16-three-forms.md)。
 
 ## 信息与类型
 
