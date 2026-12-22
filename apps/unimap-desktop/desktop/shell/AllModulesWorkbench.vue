@@ -135,7 +135,7 @@
       />
       <ComputeWorkbenchPanel
         v-else-if="activeBatch === 'compute'"
-        :key="`compute-${moduleId}`"
+        :key="`compute-${workspaceId}-${moduleId}`"
         :initial-module="asComputeModule(moduleId)"
         :workspace-id="workspaceId"
       />
@@ -291,7 +291,9 @@ syncCoeditBaseline()
 
 watch(
   () => props.workspaceId,
-  () => {
+  nextWorkspaceId => {
+    researchBatch?.switchWorkspace(nextWorkspaceId)
+    dataController?.refreshSessionSnapshot()
     coeditConflict.value = null
     coeditStatus.value = ''
     syncCoeditBaseline()
