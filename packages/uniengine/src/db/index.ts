@@ -771,3 +771,5 @@ export class UniDatabase {
     this.hub.dispose();
   }
 }
+
+export { graphManifest, createGraphPlugin, graphEditorScope, type GraphActor, type GraphOptions } from '../abstract/graph/index.js';
