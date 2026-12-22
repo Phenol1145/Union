@@ -593,17 +593,32 @@ export class SubpluginManagerService {
     const dependencyIds = Object.keys(manifest.dependencies ?? {})
     const missingDependencies: string[] = []
     const disabledDependencies: string[] = []
-    for (const depRaw of dependencyIds) {
-      const depCanonical = allManifests.has(depRaw) ? depRaw : normalizeModuleId(depRaw).canonicalId
-      if (!allManifests.has(depCanonical)) {
-        missingDependencies.push(depRaw)
-      } else {
+    const missingSeen = new Set<string>()
+    const disabledSeen = new Set<string>()
+    const visitedDeps = new Set<string>([manifest.id])
+    const collectTransitiveDeps = (curManifest: SubpluginManifest): void => {
+      for (const depRaw of Object.keys(curManifest.dependencies ?? {})) {
+        const depCanonical = allManifests.has(depRaw)
+          ? depRaw
+          : normalizeModuleId(depRaw).canonicalId
+        if (!allManifests.has(depCanonical)) {
+          if (!missingSeen.has(depRaw)) {
+            missingSeen.add(depRaw)
+            missingDependencies.push(depRaw)
+          }
+          continue
+        }
+        if (visitedDeps.has(depCanonical)) continue
+        visitedDeps.add(depCanonical)
+        collectTransitiveDeps(allManifests.get(depCanonical)!)
         const depShort = normalizeModuleId(depCanonical).shortId
-        if (this.#host.isModuleDisabled(depShort)) {
+        if (this.#host.isModuleDisabled(depShort) && !disabledSeen.has(depCanonical)) {
+          disabledSeen.add(depCanonical)
           disabledDependencies.push(depCanonical)
         }
       }
     }
+    collectTransitiveDeps(manifest)
 
     const dependents = [...(dependentsMap.get(manifest.id) ?? [])].sort()
 
@@ -846,26 +861,42 @@ export class SubpluginManagerService {
     const ops = this.#resolveRunningOpsForModule(entry.moduleId, entry.canonicalId)
 
     const allModules = this.listModules()
-    const activeDependents: string[] = []
-    const enabledDependents: string[] = []
+    const byCanonical = new Map<string, ManagerModuleEntry>(allModules.map((m) => [m.canonicalId, m]))
+    const directDependentsMap = new Map<string, ManagerModuleEntry[]>()
     for (const candidate of allModules) {
-      if (candidate.canonicalId === entry.canonicalId) continue
-      const depends = candidate.dependencyIds.some((d) => {
-        if (d === entry.canonicalId || d === entry.moduleId) return true
-        try {
-          return normalizeModuleId(d).canonicalId === entry.canonicalId
-        } catch {
-          return false
+      for (const depRaw of candidate.dependencyIds) {
+        let depCanonical = depRaw
+        if (!byCanonical.has(depCanonical)) {
+          try {
+            depCanonical = normalizeModuleId(depRaw).canonicalId
+          } catch {
+            continue
+          }
         }
-      })
-      if (!depends) continue
-      if (candidate.loadState === 'active' || candidate.rawSdkState === 'activating') {
-        activeDependents.push(candidate.canonicalId)
-      }
-      if (candidate.enabled) {
-        enabledDependents.push(candidate.canonicalId)
+        const list = directDependentsMap.get(depCanonical) ?? []
+        list.push(candidate)
+        directDependentsMap.set(depCanonical, list)
       }
     }
+
+    const activeDependents: string[] = []
+    const enabledDependents: string[] = []
+    const visitedDependents = new Set<string>([entry.canonicalId])
+    // Post-order traversal produces leaf-first order (e.g. probe.c before probe.b)
+    const collectTransitiveDependents = (curCanonical: string): void => {
+      for (const candidate of directDependentsMap.get(curCanonical) ?? []) {
+        if (visitedDependents.has(candidate.canonicalId)) continue
+        visitedDependents.add(candidate.canonicalId)
+        collectTransitiveDependents(candidate.canonicalId)
+        if (candidate.loadState === 'active' || candidate.rawSdkState === 'activating') {
+          activeDependents.push(candidate.canonicalId)
+        }
+        if (candidate.enabled) {
+          enabledDependents.push(candidate.canonicalId)
+        }
+      }
+    }
+    collectTransitiveDependents(entry.canonicalId)
 
     const blockReasons: string[] = []
     const totalDirty = dirty.busDirtyDocs.length + dirty.workspaceDirtyDocs.length

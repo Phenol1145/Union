@@ -1,3 +1,4 @@
+import * as path from 'node:path'
 import * as vscode from 'vscode'
 import { SingleHostKernel } from './host/kernel.js'
 import type { SingleHostPublicApi, VscodeHostAdapter } from './host/types.js'
@@ -91,7 +92,13 @@ function createRealVscodeAdapter(context: vscode.ExtensionContext): VscodeHostAd
 
 export async function activate(context: vscode.ExtensionContext): Promise<SingleHostPublicApi> {
   const adapter = createRealVscodeAdapter(context)
-  const kernel = new SingleHostKernel({ adapter })
+  const envDynamicRoot = process.env.UNION_DYNAMIC_VIEWS_ROOT?.trim()
+  const dynamicViewsRoot =
+    envDynamicRoot ||
+    (context.globalStorageUri?.fsPath
+      ? path.join(context.globalStorageUri.fsPath, 'dynamic-views')
+      : undefined)
+  const kernel = new SingleHostKernel({ adapter, dynamicViewsRoot })
   activeKernel = kernel
 
   await kernel.start()

@@ -53,6 +53,7 @@ const BUILTIN_MODULE_IDS = [
 const REQUIRED_NOTICE_FILES = [
   'notices/cordis-LICENSE.txt',
   'notices/cosmokit-LICENSE.txt',
+  'notices/highlightjs-LICENSE.txt',
   'notices/katex-LICENSE.txt',
   'notices/kityminder-LICENSE.txt',
   'notices/onelook-union-root-LICENSE.txt',
@@ -193,6 +194,7 @@ with zipfile.ZipFile(vsix_path) as z:
     assert meta.get('main') == './dist/extension.js', 'Missing single-host main entrypoint'
     assert 'extensionPack' not in meta, 'Single-host VSIX must not contain extensionPack'
     assert '*' not in meta.get('activationEvents', []), 'Single-host VSIX must not use eager "*" activation'
+    assert 'onCommand:type' not in meta.get('activationEvents', []), 'Single-host VSIX must not declare onCommand:type'
     assert meta.get('unionHost', {}).get('kind') == 'single-host', 'Missing unionHost metadata'
 
     identity = ElementTree.fromstring(z.read('extension.vsixmanifest')).find('.//{*}Identity')
@@ -206,6 +208,7 @@ with zipfile.ZipFile(vsix_path) as z:
     assert z.getinfo(lower_names['extension/third_party_notices.md']).file_size > 0, 'Empty THIRD_PARTY_NOTICES.md'
 
     report = json.loads(z.read('extension/dist/manifest-report.json'))
+    assert 'type' not in report.get('commandOwnership', {}), 'manifest-report.json must not hijack VS Code type command'
     mods = report.get('moduleRegistry', [])
     assert len(mods) == 18, f'Expected 18 registered modules, got {len(mods)}'
     deltas = report.get('reconciliation', {}).get('deltas', {})
@@ -214,6 +217,7 @@ with zipfile.ZipFile(vsix_path) as z:
     required = [
         'extension/notices/cordis-LICENSE.txt',
         'extension/notices/cosmokit-LICENSE.txt',
+        'extension/notices/highlightjs-LICENSE.txt',
         'extension/notices/katex-LICENSE.txt',
         'extension/notices/kityminder-LICENSE.txt',
         'extension/notices/onelook-union-root-LICENSE.txt',
@@ -366,10 +370,15 @@ export async function buildSingleHostVsix(options = {}) {
       path.join(repoRoot, 'vscode-unimaterials', 'package.json'),
       'katex',
     );
+    const highlightjsLicense = resolvePackageLicense(
+      path.join(repoRoot, 'package.json'),
+      'highlight.js',
+    );
 
     const noticeSources = new Map([
       ['notices/cordis-LICENSE.txt', path.join(repoRoot, 'THIRD_PARTY_NOTICES', 'cordis-LICENSE')],
       ['notices/cosmokit-LICENSE.txt', cosmokitLicense],
+      ['notices/highlightjs-LICENSE.txt', highlightjsLicense],
       ['notices/katex-LICENSE.txt', katexLicense],
       ['notices/kityminder-LICENSE.txt', path.join(repoRoot, 'THIRD_PARTY_NOTICES', 'kityminder-LICENSE')],
       ['notices/onelook-union-root-LICENSE.txt', path.join(repoRoot, 'LICENSE')],
@@ -410,10 +419,12 @@ export async function buildSingleHostVsix(options = {}) {
     }
 
     // 3. Bundle host entrypoint (`dist/extension.js`) & 18 separate lazy builtin entrypoints (`dist/builtins/<id>.js`)
+    const contractsDist = path.join(repoRoot, 'packages', 'platform-contracts', 'dist', 'index.js');
     const esbuild = resolveEsbuild();
     const alias = {
       '@uni/subplugin-sdk': sdkDist,
       '@uni/gateway-client': gatewayDist,
+      ...(fs.existsSync(contractsDist) ? { '@uni/platform-contracts': contractsDist } : {}),
     };
 
     await esbuild.build({
@@ -422,7 +433,7 @@ export async function buildSingleHostVsix(options = {}) {
       platform: 'node',
       target: 'node18',
       format: 'cjs',
-      external: ['vscode'],
+      external: ['vscode', 'node:sqlite'],
       sourcemap: false,
       minify: false,
       alias,
@@ -439,7 +450,7 @@ export async function buildSingleHostVsix(options = {}) {
       platform: 'node',
       target: 'node18',
       format: 'cjs',
-      external: ['vscode'],
+      external: ['vscode', 'node:sqlite'],
       sourcemap: false,
       minify: false,
       alias,

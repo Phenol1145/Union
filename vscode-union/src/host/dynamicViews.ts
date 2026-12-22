@@ -35,6 +35,10 @@ import {
 } from '../../../packages/view-sdk/dist/index.js'
 import type { ManagerModuleEntry, ManagerToggleOptions, ManagerToggleResult } from '../manager/managerService.js'
 import type { SingleHostKernel } from './kernel.js'
+// @ts-expect-error -- ESM module bundled directly into extension.js by esbuild
+import { createPackageManager as bundledCreatePackageManager } from '../../../packages/gateway-packages/src/index.mjs'
+// @ts-expect-error -- ESM module bundled directly into extension.js by esbuild
+import { createUpdater as bundledCreateUpdater, recoverLocal as bundledRecoverLocal } from '../../../packages/gateway-packages/src/update.mjs'
 
 const MAX_CATALOG_BYTES = 4 * 1024 * 1024
 const MAX_OFFLINE_BUNDLE_BYTES = 256 * 1024 * 1024 + MAX_CATALOG_BYTES
@@ -411,57 +415,38 @@ function decodeStrictBase64(raw: unknown): Uint8Array {
   return new Uint8Array(buf)
 }
 
-function findGatewayPackagesDir(options: {
-  readonly gatewayPackagesDir?: string
-  readonly repoRoot?: string
-}): string {
-  const candidates: string[] = []
-  if (options.gatewayPackagesDir) {
-    candidates.push(path.resolve(options.gatewayPackagesDir))
-  }
-  if (options.repoRoot) {
-    candidates.push(path.join(path.resolve(options.repoRoot), 'packages', 'gateway-packages'))
-  }
-  const probeRoots = [process.cwd()]
-  if (typeof __dirname === 'string') {
-    probeRoots.push(__dirname)
-  }
-  for (const start of probeRoots) {
-    let dir = path.resolve(start)
-    for (let depth = 0; depth < 8; depth++) {
-      candidates.push(path.join(dir, 'packages', 'gateway-packages'))
-      const parent = path.dirname(dir)
-      if (parent === dir) break
-      dir = parent
-    }
-  }
-  for (const cand of candidates) {
-    if (fs.existsSync(path.join(cand, 'src', 'index.mjs'))) {
-      return cand
-    }
-  }
-  throw new DynamicViewHostError(
-    'MISSING_GATEWAY_PACKAGES',
-    'Could not locate @uni/gateway-packages (packages/gateway-packages/src/index.mjs)',
-  )
-}
-
 async function loadGatewayPackagesRuntime(options: {
   readonly gatewayPackagesDir?: string
   readonly repoRoot?: string
 }): Promise<GatewayPackagesRuntime> {
-  const pkgDir = findGatewayPackagesDir(options)
-  const indexMod = (await import(pathToFileURL(path.join(pkgDir, 'src', 'index.mjs')).href)) as {
-    createPackageManager: GatewayPackagesRuntime['createPackageManager']
+  if (options.gatewayPackagesDir) {
+    const pkgDir = path.resolve(options.gatewayPackagesDir)
+    const indexPath = path.join(pkgDir, 'src', 'index.mjs')
+    const updatePath = path.join(pkgDir, 'src', 'update.mjs')
+    if (!fs.existsSync(indexPath) || !fs.existsSync(updatePath)) {
+      throw new DynamicViewHostError(
+        'MISSING_GATEWAY_PACKAGES',
+        `Could not locate @uni/gateway-packages at ${pkgDir}`,
+      )
+    }
+    const indexMod = (await import(pathToFileURL(indexPath).href)) as {
+      createPackageManager: GatewayPackagesRuntime['createPackageManager']
+    }
+    const updateMod = (await import(pathToFileURL(updatePath).href)) as {
+      createUpdater: GatewayPackagesRuntime['createUpdater']
+      recoverLocal: GatewayPackagesRuntime['recoverLocal']
+    }
+    return {
+      createPackageManager: indexMod.createPackageManager,
+      createUpdater: updateMod.createUpdater,
+      recoverLocal: updateMod.recoverLocal,
+    }
   }
-  const updateMod = (await import(pathToFileURL(path.join(pkgDir, 'src', 'update.mjs')).href)) as {
-    createUpdater: GatewayPackagesRuntime['createUpdater']
-    recoverLocal: GatewayPackagesRuntime['recoverLocal']
-  }
+
   return {
-    createPackageManager: indexMod.createPackageManager,
-    createUpdater: updateMod.createUpdater,
-    recoverLocal: updateMod.recoverLocal,
+    createPackageManager: bundledCreatePackageManager as GatewayPackagesRuntime['createPackageManager'],
+    createUpdater: bundledCreateUpdater as GatewayPackagesRuntime['createUpdater'],
+    recoverLocal: bundledRecoverLocal as GatewayPackagesRuntime['recoverLocal'],
   }
 }
 

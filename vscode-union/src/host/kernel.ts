@@ -29,6 +29,12 @@ import {
 } from './migrationHooks.js'
 import { createSessionBridgeHostService } from './sessionHostService.js'
 import {
+  DynamicViewHostManager,
+  type DynamicCatalogInput,
+  type InstallDynamicViewOptions,
+  type MountDynamicViewOptions,
+} from './dynamicViews.js'
+import {
   SubpluginManagerService,
   type ManagerToggleOptions,
 } from '../manager/managerService.js'
@@ -48,6 +54,44 @@ import type {
   VscodeWebviewViewLike,
 } from './types.js'
 
+const RESERVED_VSCODE_BUILTIN_COMMANDS = new Set(['type'])
+
+function isReservedVscodeBuiltinCommand(commandId: string): boolean {
+  if (!commandId) return false
+  return (
+    RESERVED_VSCODE_BUILTIN_COMMANDS.has(commandId) ||
+    commandId.startsWith('default:') ||
+    commandId.startsWith('vscode.')
+  )
+}
+
+const RESERVED_HOST_COMMAND_IDS: readonly string[] = [
+  'union.host.getDiagnostics',
+  'union.host.trigger',
+  'union.host.setModuleEnabled',
+  'union.host.deactivateModule',
+  'union.host.inspectDisableImpact',
+  'union.manager.open',
+  'union.manager.getStatus',
+  'union.manager.listModules',
+  'union.manager.inspectDisable',
+  'union.manager.inspectEnable',
+  'union.manager.setModuleEnabled',
+  'union.manager.retryModule',
+  'union.dynamicViews.list',
+  'union.dynamicViews.installOffline',
+  'union.dynamicViews.mount',
+  'union.dynamicViews.unmount',
+  'union.dynamicViews.uninstall',
+  'union.dynamicViews.recover',
+]
+
+type ResolvedCommandOwner = CommandOwnershipEntry & { readonly canonicalId: string }
+
+interface CommandOwnershipManifestEntry extends CommandOwnershipEntry {
+  readonly fallbackOwners?: readonly CommandOwnershipEntry[]
+}
+
 export interface CreateSingleHostKernelOptions {
   readonly adapter: VscodeHostAdapter
   readonly manifestReport?: ManifestReport
@@ -55,6 +99,7 @@ export interface CreateSingleHostKernelOptions {
   readonly builtinBaseDir?: string
   readonly customBuiltinLoader?: (shortId: string) => Promise<SubpluginModule>
   readonly draftStorageDir?: string
+  readonly dynamicViewsRoot?: string
   readonly fetchFn?: typeof fetch
   readonly traceFilePath?: string
 }
@@ -109,11 +154,15 @@ export class SingleHostKernel {
   readonly #builtinBaseDir: string
   readonly #customBuiltinLoader?: (shortId: string) => Promise<SubpluginModule>
   readonly #traceFilePath?: string
+  readonly #dynamicViewsRoot?: string
+  readonly #hasExplicitDynamicViewsRoot: boolean
 
   readonly #disposables: VscodeDisposable[] = []
   readonly #moduleEntries = new Map<string, ManifestModuleRegistryEntry>()
   readonly #registeredIds: string[] = []
-  readonly #commandToOwner = new Map<string, CommandOwnershipEntry & { readonly canonicalId: string }>()
+  readonly #commandToOwner = new Map<string, ResolvedCommandOwner>()
+  readonly #commandFallbacks = new Map<string, ResolvedCommandOwner[]>()
+  readonly #reservedHostCommands = new Set<string>(RESERVED_HOST_COMMAND_IDS)
   readonly #viewToOwner = new Map<string, { readonly shortId: string; readonly canonicalId: string; readonly type: 'tree' | 'webview' }>()
   readonly #customEditorToOwner = new Map<string, { readonly shortId: string; readonly canonicalId: string }>()
   readonly #languageToOwner = new Map<string, { readonly shortId: string; readonly canonicalId: string }>()
@@ -128,6 +177,8 @@ export class SingleHostKernel {
   #sessionBridgeService!: ReturnType<typeof createSessionBridgeHostService>
   #managerService!: SubpluginManagerService
   #managerView!: ManagerWebviewController
+  #dynamicViewManager?: DynamicViewHostManager
+  #dynamicViewManagerPromise?: Promise<DynamicViewHostManager | undefined>
   #coexistenceWarnings: readonly CoexistenceWarning[] = []
   #startupMs = 0
   #traceSeq = 0
@@ -140,6 +191,14 @@ export class SingleHostKernel {
       options.builtinBaseDir ?? path.join(options.adapter.extensionPath, 'dist')
     this.#customBuiltinLoader = options.customBuiltinLoader
     this.#traceFilePath = options.traceFilePath ?? process.env.UNION_HOST_TRACE_FILE
+    const envDynamicRoot = process.env.UNION_DYNAMIC_VIEWS_ROOT?.trim()
+    this.#hasExplicitDynamicViewsRoot = Boolean(options.dynamicViewsRoot || envDynamicRoot)
+    this.#dynamicViewsRoot =
+      options.dynamicViewsRoot ??
+      (envDynamicRoot ||
+        (options.adapter.globalStoragePath
+          ? path.join(options.adapter.globalStoragePath, 'dynamic-views')
+          : undefined))
 
     if (options.manifestReport) {
       this.#manifestReport = options.manifestReport
@@ -195,6 +254,7 @@ export class SingleHostKernel {
     for (const entry of this.#manifestReport.moduleRegistry) {
       this.#moduleEntries.set(entry.moduleId, entry)
       for (const cmd of entry.commands) {
+        if (isReservedVscodeBuiltinCommand(cmd) || this.#reservedHostCommands.has(cmd)) continue
         this.#commandToOwner.set(cmd, {
           kind: 'declared',
           moduleId: entry.moduleId,
@@ -223,13 +283,36 @@ export class SingleHostKernel {
       }
     }
 
-    // Include runtime aliases & undeclared commands (e.g., unidataset.*) from #79
-    for (const [cmdId, own] of Object.entries(this.#manifestReport.commandOwnership ?? {})) {
-      if (!this.#commandToOwner.has(cmdId)) {
+    // Include runtime aliases & undeclared commands (e.g., unidataset.*) and multi-owner fallbacks
+    const addCommandFallback = (cmdId: string, owner: CommandOwnershipEntry) => {
+      if (isReservedVscodeBuiltinCommand(cmdId) || this.#reservedHostCommands.has(cmdId)) return
+      const resolved: ResolvedCommandOwner = {
+        ...owner,
+        canonicalId: `union.${owner.moduleId}`,
+      }
+      const list = this.#commandFallbacks.get(cmdId) ?? []
+      if (!list.some((x) => x.moduleId === resolved.moduleId && x.targetCommand === resolved.targetCommand)) {
+        list.push(resolved)
+        this.#commandFallbacks.set(cmdId, list)
+      }
+    }
+
+    for (const [cmdId, rawOwn] of Object.entries(this.#manifestReport.commandOwnership ?? {})) {
+      if (isReservedVscodeBuiltinCommand(cmdId) || this.#reservedHostCommands.has(cmdId)) continue
+      const own = rawOwn as CommandOwnershipManifestEntry
+      const primary = this.#commandToOwner.get(cmdId)
+      if (!primary) {
         this.#commandToOwner.set(cmdId, {
           ...own,
           canonicalId: `union.${own.moduleId}`,
         })
+      } else if (own.moduleId !== primary.moduleId) {
+        addCommandFallback(cmdId, own)
+      }
+      if (Array.isArray(own.fallbackOwners)) {
+        for (const fb of own.fallbackOwners) {
+          addCommandFallback(cmdId, fb)
+        }
       }
     }
 
@@ -428,8 +511,9 @@ export class SingleHostKernel {
       this.#adapter.extensionId,
     )
 
-    // Register lightweight command proxies (0 feature modules loaded)
+    // Register lightweight command proxies (0 feature modules loaded, never hijacking VS Code built-ins like `type`)
     for (const cmdId of this.#commandToOwner.keys()) {
+      if (isReservedVscodeBuiltinCommand(cmdId) || this.#reservedHostCommands.has(cmdId)) continue
       this.#disposables.push(
         this.#adapter.registerCommand(cmdId, (...args: unknown[]) =>
           this.dispatchCommand(cmdId, ...args),
@@ -581,9 +665,88 @@ export class SingleHostKernel {
             typeof trigger === 'string' ? trigger : undefined,
           ),
       ],
+      [
+        'union.dynamicViews.list',
+        async () => {
+          const mgr = await this.getOrLoadExistingDynamicViewManager()
+          return mgr ? mgr.listViews() : []
+        },
+      ],
+      [
+        'union.dynamicViews.installOffline',
+        async (req?: unknown) => {
+          const opts = (req && typeof req === 'object' ? req : {}) as {
+            readonly catalog: DynamicCatalogInput
+            readonly install: InstallDynamicViewOptions
+          }
+          const mgr = await this.ensureDynamicViewManager()
+          if (!mgr) {
+            throw new Error('DynamicViewHostManager unavailable (no dynamicViewsRoot configured)')
+          }
+          return mgr.installFromCatalog(opts.catalog, opts.install)
+        },
+      ],
+      [
+        'union.dynamicViews.mount',
+        async (req?: unknown) => {
+          const opts = (req && typeof req === 'object' ? req : {}) as MountDynamicViewOptions & {
+            readonly packageId: string
+          }
+          const mgr = await this.ensureDynamicViewManager()
+          if (!mgr) {
+            throw new Error('DynamicViewHostManager unavailable (no dynamicViewsRoot configured)')
+          }
+          return mgr.mountView(opts.packageId, {
+            ...opts,
+            onSelection:
+              opts.onSelection ??
+              ((payload) => {
+                this.#frontendServices.bus.setSelection({
+                  kind: 'custom',
+                  itemIds: [payload.id],
+                  primaryId: payload.id,
+                  metadata: { viewId: payload.viewId },
+                })
+              }),
+            onNotify:
+              opts.onNotify ??
+              ((payload) => {
+                void this.#adapter.showInformationMessage(payload.message)
+              }),
+          })
+        },
+      ],
+      [
+        'union.dynamicViews.unmount',
+        (packageId: unknown) => this.#dynamicViewManager?.unmountView(String(packageId ?? '')) ?? false,
+      ],
+      [
+        'union.dynamicViews.uninstall',
+        async (packageId: unknown) => {
+          const mgr = await this.getOrLoadExistingDynamicViewManager()
+          if (!mgr) return { ok: false, action: 'uninstall', packageId: String(packageId ?? ''), retained: [] }
+          return mgr.uninstallView(String(packageId ?? ''))
+        },
+      ],
+      [
+        'union.dynamicViews.recover',
+        async () => {
+          const mgr = await this.getOrLoadExistingDynamicViewManager()
+          return mgr ? mgr.recover() : { restored: false }
+        },
+      ],
     ]
     for (const [cmdId, fn] of hostCommands) {
+      this.#reservedHostCommands.add(cmdId)
       this.#disposables.push(this.#adapter.registerCommand(cmdId, fn))
+    }
+
+    // Attach DynamicViewHostManager automatically if dynamic view packages root already exists on disk
+    if (
+      this.#dynamicViewsRoot &&
+      (this.#hasExplicitDynamicViewsRoot || fs.existsSync(this.#dynamicViewsRoot))
+    ) {
+      await this.ensureDynamicViewManager().catch(() => undefined)
     }
 
     // Handle pre-opened matching files ONLY if a file-restore actually opened documents at launch
@@ -645,11 +808,37 @@ export class SingleHostKernel {
         message: 'Single host is disposed',
       })
     }
+    for (const trig of descriptor.manifest?.activationTriggers ?? []) {
+      if (typeof trig === 'string' && trig.startsWith('command:')) {
+        const cmdId = trig.slice('command:'.length)
+        if (this.#reservedHostCommands.has(cmdId) || this.#commandToOwner.has(cmdId)) {
+          throw new SubpluginError('DUPLICATE_REGISTRATION', {
+            subpluginId: descriptor.manifest.id,
+            phase: 'register',
+            path: `activationTriggers.command.${cmdId}`,
+            message: `Command "${cmdId}" is already registered by ${
+              this.#reservedHostCommands.has(cmdId)
+                ? 'union.host'
+                : this.#commandToOwner.get(cmdId)!.canonicalId
+            }`,
+          })
+        }
+        if (isReservedVscodeBuiltinCommand(cmdId)) {
+          throw new SubpluginError('FORBIDDEN', {
+            subpluginId: descriptor.manifest.id,
+            phase: 'register',
+            path: `activationTriggers.command.${cmdId}`,
+            message: `Command "${cmdId}" is a reserved VS Code built-in command`,
+          })
+        }
+      }
+    }
     const manifest = this.#registerDescriptorInternal(descriptor)
     const { shortId } = normalizeModuleId(manifest.id)
     for (const trig of manifest.activationTriggers) {
       if (trig.startsWith('command:')) {
         const cmdId = trig.slice('command:'.length)
+        if (isReservedVscodeBuiltinCommand(cmdId) || this.#reservedHostCommands.has(cmdId)) continue
         if (!this.#commandToOwner.has(cmdId)) {
           this.#commandToOwner.set(cmdId, {
             kind: 'declared',
@@ -746,14 +935,7 @@ export class SingleHostKernel {
 
       try {
         await this.#frontendHost.activate(canonicalId)
-
-        // Sync active state into frontendServices.modules
-        for (const m of planned) {
-          if (!this.#frontendServices.modules.isModuleActive(m.id)) {
-            this.#frontendServices.modules.enableModule(m.id)
-            await this.#frontendServices.modules.activateModule(m.id)
-          }
-        }
+        await this.#syncActiveModulesToServices(planned)
 
         const depsLoaded = planned
           .map((m) => m.id)
@@ -770,6 +952,9 @@ export class SingleHostKernel {
           dependenciesLoaded: depsLoaded,
         })
       } catch (err) {
+        // Ensure any dependency in `planned` that already became active in `#frontendHost`
+        // before the target threw in `setup()` is synced to `frontendServices.modules`.
+        await this.#syncActiveModulesToServices(planned)
         const stats = this.#safeGetLoadStats(canonicalId)
         const errorCode = err instanceof SubpluginError ? err.code : 'ACTIVATION_FAILED'
         const errorMessage = sanitizeServiceMessage(
@@ -794,6 +979,52 @@ export class SingleHostKernel {
 
     this.#inflightActivations.set(canonicalId, task)
     return task
+  }
+
+  async #syncActiveModulesToServices(planned: readonly SubpluginManifest[]): Promise<void> {
+    for (const m of planned) {
+      if (this.#frontendHost.isActive(m.id) && !this.#frontendServices.modules.isModuleActive(m.id)) {
+        this.#frontendServices.modules.enableModule(m.id)
+        await this.#frontendServices.modules.activateModule(m.id).catch(() => {})
+      }
+    }
+  }
+
+  async ensureDynamicViewManager(): Promise<DynamicViewHostManager | undefined> {
+    if (this.#disposed || !this.#dynamicViewsRoot) return undefined
+    if (this.#dynamicViewManager) return this.#dynamicViewManager
+    if (!this.#dynamicViewManagerPromise) {
+      const root = this.#dynamicViewsRoot
+      this.#dynamicViewManagerPromise = DynamicViewHostManager.create({
+        gatewayRoot: root,
+        kernel: this,
+      })
+        .then((mgr) => {
+          if (this.#disposed) {
+            mgr.dispose()
+            return undefined
+          }
+          this.#dynamicViewManager = mgr
+          return mgr
+        })
+        .finally(() => {
+          this.#dynamicViewManagerPromise = undefined
+        })
+    }
+    return this.#dynamicViewManagerPromise
+  }
+
+  async getOrLoadExistingDynamicViewManager(): Promise<DynamicViewHostManager | undefined> {
+    if (this.#dynamicViewManager) return this.#dynamicViewManager
+    if (!this.#dynamicViewsRoot) return undefined
+    if (!this.#hasExplicitDynamicViewsRoot && !fs.existsSync(this.#dynamicViewsRoot)) {
+      return undefined
+    }
+    return this.ensureDynamicViewManager()
+  }
+
+  getDynamicViewManager(): DynamicViewHostManager | undefined {
+    return this.#dynamicViewManager
   }
 
   async activateModule(moduleId: string, trigger = 'explicit'): Promise<void> {
@@ -913,14 +1144,23 @@ export class SingleHostKernel {
     commandId: string,
     ...args: unknown[]
   ): Promise<CommandDispatchResult<T>> {
-    const ownership = this.#commandToOwner.get(commandId)
-    if (!ownership) {
+    const primaryOwner = this.#commandToOwner.get(commandId)
+    if (!primaryOwner) {
       return {
         ok: false,
         commandId,
         reason: 'UNKNOWN_COMMAND',
         errorCode: 'NOT_FOUND',
         errorMessage: `Command "${commandId}" is not registered in Union single-host`,
+      }
+    }
+
+    let ownership: ResolvedCommandOwner = primaryOwner
+    if (this.#stateStore.isDisabled(primaryOwner.moduleId)) {
+      const fallbacks = this.#commandFallbacks.get(commandId) ?? []
+      const enabledFallback = fallbacks.find((fb) => !this.#stateStore.isDisabled(fb.moduleId))
+      if (enabledFallback) {
+        ownership = enabledFallback
       }
     }
 
@@ -1364,6 +1604,8 @@ export class SingleHostKernel {
         // ignore dispose errors
       }
     }
+    this.#dynamicViewManager?.dispose()
+    this.#dynamicViewManager = undefined
     this.#managerView.dispose()
     this.#sessionBridgeService.disposeAll()
     await this.#frontendHost.dispose().catch(() => {})
