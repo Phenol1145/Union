@@ -39,6 +39,8 @@ test('manifest defines required groups, platforms, modes and pending metadata', 
   ]);
   assert.equal(manifest.groups['basic/core'].status, 'implemented');
   assert.equal(manifest.groups['basic/plugins'].status, 'implemented');
+  assert.ok(manifest.groups['basic/core'].checks.some(c => c.id === 'core-integration'));
+  assert.ok(manifest.groups['basic/plugins'].checks.some(c => c.id === 'plugin-integration'));
   assert.equal(manifest.groups.performance.status, 'pending');
   assert.equal(manifest.groups.performance.trackingIssue, 119);
   assert.ok(manifest.groups.performance.pendingReason.length > 0);
@@ -428,7 +430,7 @@ test('workflow .github/workflows/ci-groups.yml satisfies security, matrix, concu
   }
 });
 
-test('live local execution: synthetic self-check + actual basic/core and basic/plugins pass and verify via summarize.mjs', { timeout: 120000 }, (t) => {
+test('live local execution: synthetic self-check + actual basic/core and basic/plugins pass and verify via summarize.mjs', { timeout: 360000 }, (t) => {
   const outDir = makeTempDir(t, 'union-live-ci-');
   const currentPlatform = detectCurrentPlatform();
 
@@ -466,7 +468,7 @@ test('live local execution: synthetic self-check + actual basic/core and basic/p
     const run = spawnSync(
       process.execPath,
       [runCli, '--group', group, '--platform', currentPlatform, '--sha', TEST_SHA, '--out', outDir],
-      { encoding: 'utf8', cwd: repoRoot, timeout: 90000 },
+      { encoding: 'utf8', cwd: repoRoot, timeout: 300000 },
     );
     assert.equal(run.status, 0, `group ${group} failed:\n${run.stdout}\n${run.stderr}`);
   }
