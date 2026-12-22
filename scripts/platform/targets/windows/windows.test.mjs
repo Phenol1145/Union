@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -440,9 +441,11 @@ test('Windows detached daemon lifecycle, non-ASCII/space state dir, duplicate lo
   const root = mkdtempSync(join(tmpdir(), 'union-win-daemon 测试 状态-'))
   const stateDir = join(root, '状态 根目录', 'console')
   const taskDir = join(stateDir, 'data', 'unidataengine')
-  mkdirSync(taskDir, { recursive: true })
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+  chmodSync(stateDir, 0o700)
+  mkdirSync(taskDir, { recursive: true, mode: 0o700 })
   const taskMarker = join(taskDir, 'keep.json')
-  writeFileSync(taskMarker, JSON.stringify({ ok: true }))
+  writeFileSync(taskMarker, JSON.stringify({ ok: true }), { mode: 0o600 })
 
   t.after(async () => {
     try {
