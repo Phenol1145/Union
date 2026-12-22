@@ -5,6 +5,7 @@ import { isolatedFrame } from './frame.js'
 import type { BlockMountOptions, prepareBlock } from './blocks.js'
 export type { BlockMountOptions, BlockScope, BlockPayload, BlockApi } from './blocks.js'
 export * from './contracts.js'
+export * from './dynamicPackage.js'
 
 export interface MountOptions {
   manifest: unknown

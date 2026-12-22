@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "org.union.dynamic-hello-view",
+  "issuer": "org.union.examples",
+  "version": "1.0.0",
+  "hostApiRange": "^1.0.0",
+  "entry": "view.js",
+  "requiredPermissions": [
+    "view.render",
+    "selection.emit",
+    "edit.propose",
+    "task.observe",
+    "ui.notify"
+  ],
+  "visibleSelection": {
+    "kind": "catalog.v1",
+    "fields": ["id", "label"],
+    "maxItems": 50,
+    "maxLabelLength": 256
+  },
+  "outputTypes": [
+    "render.v1",
+    "selection.v1",
+    "edit.v1",
+    "notification.v1"
+  ],
+  "activationTriggers": [
+    "view:org.union.dynamic-hello-view",
+    "explicit"
+  ]
+}
