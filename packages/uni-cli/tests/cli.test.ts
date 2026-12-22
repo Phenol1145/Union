@@ -253,6 +253,14 @@ describe('uni-cli server list/use/status/stop（真实探针）', () => {
     assert.match(r.out, /\*/);
   });
 
+  it('旧服务健康响应仍能显示 UniGateway 并保留原始 JSON 服务名', async () => {
+    const text = await withStateDir(stateDir, () => cap(['health']));
+    assert.equal(text.code, 0);
+    assert.match(text.out, /UniGateway/);
+    const json = await withStateDir(stateDir, () => cap(['health', '--json']));
+    assert.equal(JSON.parse(json.out).service, 'uniengine-gateway');
+  });
+
   it('use <port> 原子切换活跃实例，status 反映新实例', async () => {
     const use = await withStateDir(stateDir, () => cap(['server', 'use', String(stubs[1]!.port)]));
     assert.equal(use.code, 0);
@@ -400,13 +408,13 @@ describe('uni-cli daemon 端到端（真实后台进程）', () => {
         });
       });
       assert.equal(exitCode, 0, `daemon 父进程应正常退出，stdout: ${stdout}`);
-      assert.match(stdout, /Uni Server 已启动/);
       assert.match(stdout, /日志/);
 
       // 注册表出现真实后台实例
       await waitFor('daemon 实例注册', async () => (await readInstanceMetas(stateDir)).length === 1);
       const metas = await readInstanceMetas(stateDir);
       meta = metas[0]!;
+      assert.match(stdout, /UniDataEngine 已启动/);
       assert.ok(meta.pid !== process.pid, '应为分离的后台进程');
       assert.equal(meta.vaultRoot, vaultRoot);
       assert.equal(await probeHttpHealth(meta.serverUrl), true);

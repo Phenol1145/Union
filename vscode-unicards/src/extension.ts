@@ -37,7 +37,7 @@ import {
  * UniAnki VSCode 扩展（薄客户端，原生 Anki 引擎 + FSRS-5 + Lecture M:N 组织）
  *
  * 宿主零本地业务计算：Lecture/牌组/笔记/卡片/调度/模板/统计/.apkg 全部经 GatewayRemoteClient
- * （unianki.serverUrl -> unicards.serverUrl -> unimap.serverUrl -> 'auto'，支持远端 UniEngine 跨机访问）。
+ * （unianki.serverUrl -> unicards.serverUrl -> unimap.serverUrl -> 'auto'，支持远端 UniDataEngine 跨机访问）。
  */
 
 const TREE_REFRESH_DEBOUNCE_MS = 250
@@ -64,19 +64,19 @@ async function refreshServerStatus(silent = false): Promise<void> {
     try {
         const summary = await pingServer()
         serverStatusItem.text = `$(layout) UniAnki · ${summary.vaultName}`
-        serverStatusItem.tooltip = `UniEngine Server 已连接\n地址：${summary.serverUrl}\nVault：${summary.vaultRoot}\n客户端：${CLIENT_ID}`
+        serverStatusItem.tooltip = `UniGateway 已连接\n地址：${summary.serverUrl}\nVault：${summary.vaultRoot}\n客户端：${CLIENT_ID}`
         serverStatusItem.backgroundColor = undefined
         serverStatusItem.command = 'unianki.checkServer'
         decksViewRef?.refresh()
         templatesViewRef?.refresh()
     } catch (err) {
         serverStatusItem.text = '$(plug) UniAnki Server 离线'
-        serverStatusItem.tooltip = `无法连接 UniEngine Server（${gatewayClient().currentServerUrl}）\n${gatewayErrorMessage(err)}\n可先执行 uni server start 启动本地实例，或配置远端地址\n点击重连服务端`
+        serverStatusItem.tooltip = `无法连接 UniGateway（${gatewayClient().currentServerUrl}）\n${gatewayErrorMessage(err)}\n可先执行 uni server start 启动本地实例，或配置远端地址\n点击重连服务端`
         serverStatusItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground')
         serverStatusItem.command = 'unianki.checkServer'
         if (!silent) {
             void vscode.window.showWarningMessage(
-                `UniAnki：无法连接 UniEngine Server（${gatewayClient().currentServerUrl}）。可先执行 uni server start，或配置远端地址。`,
+                `UniAnki：无法连接 UniGateway（${gatewayClient().currentServerUrl}）。可先执行 uni server start，或配置远端地址。`,
                 '配置服务端',
             ).then(picked => {
                 if (picked === '配置服务端') void vscode.commands.executeCommand('unianki.setServerUrl')
@@ -92,7 +92,7 @@ function startCardsBroadcastWatcher(): vscode.Disposable {
         if (ev.type === 'vault-switched') {
             if (ev.client === CLIENT_ID) return
             void vscode.window.showInformationMessage(
-                `UniEngine Server 已被其他客户端切换到 Vault「${ev.payload.name ?? ev.payload.root ?? ''}」，Lecture 列表已刷新。`,
+                `UniGateway 已被其他客户端切换到 Vault「${ev.payload.name ?? ev.payload.root ?? ''}」，Lecture 列表已刷新。`,
             )
             scheduleTreeRefresh()
             void ReviewPanel.current?.reload()
@@ -366,7 +366,7 @@ async function backendInfoCommand(): Promise<void> {
 async function setServerUrlCommand(): Promise<void> {
     const current = serverUrlFromConfig()
     const value = await vscode.window.showInputBox({
-        prompt: 'UniEngine Server 地址（POST /rpc + WS /ws）',
+        prompt: 'UniGateway 地址（POST /rpc + WS /ws）',
         value: current,
         placeHolder: 'auto 或 http://127.0.0.1:47290',
         validateInput: val => {
@@ -664,5 +664,5 @@ export function activate(context: vscode.ExtensionContext): void {
 
 export function deactivate(): void {
     disposeLineageOutput()
-    // 无本地状态需要落盘：全部数据在 UniEngine Server 侧
+    // 无本地状态需要落盘：全部数据在 UniGateway 侧
 }

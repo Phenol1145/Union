@@ -363,7 +363,7 @@ export function sortDshProviders(providers: DshProviderInfo[]): DshProviderInfo[
   });
 }
 
-/** 从 UniEngine `agents.dsh.listProviders` 拉取全部 DSH Providers，离线或旧引擎时优雅回落 */
+/** 从 UniDataEngine `agents.dsh.listProviders` 拉取全部 DSH Providers，离线或旧引擎时优雅回落 */
 export async function fetchDshProviders(
   context?: vscode.ExtensionContext
 ): Promise<{ providers: DshProviderInfo[]; fromDsh: boolean; error?: string }> {
@@ -657,7 +657,7 @@ export async function probeProviderEndpoint(
 
 /**
  * 四步就绪自检：
- * 1. UniEngine Server /health
+ * 1. UniGateway /health
  * 2. DSH Provider 凭证就绪（agents.dsh.listProviders）
  * 3. 目标 Provider API Key / 凭证状态
  * 4. Provider 端点连通性（优先 agents.dsh.probeProvider，回退本地 /models 探测）
@@ -669,21 +669,21 @@ export async function runReadinessCheck(
   const steps: SettingsCheckStep[] = [];
   const client = gatewayClient();
 
-  // 1. UniEngine Server
+  // 1. UniGateway
   let serverOk = false;
   try {
     await client.ping(4000);
     serverOk = true;
     steps.push({
       id: 'server',
-      title: 'UniEngine Server',
+      title: 'UniGateway',
       status: 'PASS',
       detail: `已连接 ${client.currentServerUrl}（/health 正常）`,
     });
   } catch (err) {
     steps.push({
       id: 'server',
-      title: 'UniEngine Server',
+      title: 'UniGateway',
       status: 'FAIL',
       detail: `无法连接 ${client.currentServerUrl}：${errText(err)}`,
       hint: '检查 uniagents.serverUrl 配置，或先运行 uni server use 启动/切换活跃实例',
@@ -712,8 +712,8 @@ export async function runReadinessCheck(
       status: serverOk ? 'WARN' : 'FAIL',
       detail: serverOk
         ? '当前引擎未提供 agents.dsh.listProviders，已回落至内建 Provider 目录'
-        : '无法读取 DSH Provider 目录（依赖 UniEngine Server 连接）',
-      hint: serverOk ? '升级 UniEngine Server 后可自动发现全部 34+ DSH Provider' : '先恢复 UniEngine Server 连接后重试',
+        : '无法读取 DSH Provider 目录（依赖 UniGateway 连接）',
+      hint: serverOk ? '升级 UniGateway 后可自动发现全部 34+ DSH Provider' : '先恢复 UniGateway 连接后重试',
     });
   }
 

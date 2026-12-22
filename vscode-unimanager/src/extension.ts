@@ -79,7 +79,7 @@ async function refreshSidebarAndStatus(silent = false): Promise<void> {
         if (!silent) {
             void vscode.window
                 .showWarningMessage(
-                    `UniManager: Cannot connect to UniEngine Server (${snapshot.serverUrl}).`,
+                    `UniManager: Cannot connect to UniGateway (${snapshot.serverUrl}).`,
                     'Configure Server URL',
                 )
                 .then((picked) => {
@@ -196,7 +196,7 @@ async function createProjectCommand(): Promise<void> {
     const key = keyRaw.trim().toUpperCase()
     const name = await vscode.window.showInputBox({
         prompt: `Project display name for ${key}`,
-        placeHolder: 'UniEngine Core',
+        placeHolder: 'UniDataEngine Core',
     })
     if (!name || !name.trim()) return
     const description = await vscode.window.showInputBox({
@@ -307,7 +307,7 @@ async function bakeProductCommand(arg?: { projectKey?: string; kind?: ManagerBak
 async function setServerUrlCommand(): Promise<void> {
     const current = vscode.workspace.getConfiguration('unimanager').get<string>('serverUrl') ?? 'auto'
     const value = await vscode.window.showInputBox({
-        prompt: 'UniEngine Server URL (POST /rpc + WS /ws)',
+        prompt: 'UniGateway URL (POST /rpc + WS /ws)',
         value: current,
         placeHolder: 'auto or http://127.0.0.1:47290',
         validateInput: (val) => {

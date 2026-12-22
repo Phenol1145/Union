@@ -1,8 +1,8 @@
 /**
- * Uni Server 进程管理器（serverManager）
+ * UniDataEngine 进程管理器（serverManager）
  *
  * 职责（Spec §4.1）：
- * - 前台模式：进程内启动 UniEngine 网关服务（动态 import，避免 list/use 等轻命令加载引擎），
+ * - 前台模式：进程内启动 UniDataEngine 并挂载 UniGateway（动态 import，避免 list/use 等轻命令加载引擎），
  *   注册实例、安装 SIGINT/SIGTERM 安全停机钩子与异常退出兜底清理；
  * - 后台模式（daemon）：detached 派生子进程重新执行 `bin/uni.mjs server start`，
  *   stdio 重定向到 ~/.union/logs/，父进程通过轮询 <childPid>.json 确认就绪后立即返回；
@@ -23,7 +23,7 @@ import type { InstanceStatusRow, ServerHealth, ServerInstanceMeta } from './type
 
 /** 默认服务端口（Spec §2 发现链兜底端口） */
 export const DEFAULT_UNI_PORT = 47290;
-/** UniEngine 版本（与 packages/uniengine/package.json 保持同步） */
+/** UniDataEngine 版本（与 packages/uniengine/package.json 保持同步） */
 export const UNI_ENGINE_VERSION = '0.1.0';
 /** daemon 子进程就绪等待上限（毫秒） */
 export const DEFAULT_DAEMON_READY_TIMEOUT_MS = 20_000;
@@ -191,14 +191,15 @@ export async function startForegroundServer(options: StartServerOptions = {}): P
     : undefined;
 
   // 动态加载引擎：仅真正启停服务的路径才加载全部内核
-  const { startUniEngineServer } = await import('@uni/uniengine/gateway/server');
+  const { startUniDataEngineServer } = await import('@uni/unidataengine/gateway/server');
+  const { getGatewayIdentity } = await import('@uni/unidataengine/gateway');
 
-  let running: Awaited<ReturnType<typeof startUniEngineServer>> | undefined;
+  let running: Awaited<ReturnType<typeof startUniDataEngineServer>> | undefined;
   let lastError: unknown;
   for (let attempt = 0; attempt < maxPortAttempts; attempt++) {
     const tryPort = basePort + attempt;
     try {
-      running = await startUniEngineServer({
+      running = await startUniDataEngineServer({
         host,
         port: tryPort,
         vaultRoot,
@@ -246,7 +247,7 @@ export async function startForegroundServer(options: StartServerOptions = {}): P
     productRoot: resolvedProductRoot,
     startedAt: new Date().toISOString(),
     ...(options.token ? { token: options.token } : {}),
-    version: UNI_ENGINE_VERSION,
+    ...getGatewayIdentity(running.gateway),
     ...(process.env.UNI_CLI_LOG_FILE ? { logFile: process.env.UNI_CLI_LOG_FILE } : {}),
   };
   await registry.registerInstance(meta);
@@ -573,7 +574,7 @@ export async function restartServerInstance(
     if (selector !== undefined) {
       throw new Error(`未找到运行中的实例 \`${selector.trim()}\`（可先执行 list 查看存活实例）`);
     }
-    throw new Error('当前没有活跃的 Uni Server 实例，无法重启（请先执行 start）');
+    throw new Error('当前没有活跃的 UniDataEngine 实例，无法重启（请先执行 start）');
   }
 
   const host = overrides.host ?? target.host;
@@ -654,7 +655,7 @@ export async function resolveInstanceLogFile(
     candidates.push(path.join(logDir, `server-port-${key}.log`));
     candidates.push(path.join(logDir, `server-${key}.log`));
   } else {
-    throw new Error('当前没有活跃的 Uni Server 实例（可指定端口/实例 ID 或先执行 start）');
+    throw new Error('当前没有活跃的 UniDataEngine 实例（可指定端口/实例 ID 或先执行 start）');
   }
 
   const deduped = [...new Set(candidates)];

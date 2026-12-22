@@ -264,9 +264,9 @@ export class MaterialsNavView implements vscode.TreeDataProvider<MaterialsNavNod
                               `原料: ${counts?.items ?? 0} | 附件: ${counts?.attachments ?? 0} | 批注: ${counts?.annotations ?? 0}`,
                               `标签: ${counts?.tags ?? 0} | 合集: ${counts?.collections ?? 0}`,
                           ].join('\n')
-                        : `抽象资源集合 · 聚合所有已声明的物理目录\n物理位置 · Unique ID 根 (materials://)\n${this.lastError || '无法连接 UniEngine Server'}`
+                        : `抽象资源集合 · 聚合所有已声明的物理目录\n物理位置 · Unique ID 根 (materials://)\n${this.lastError || '无法连接 UniGateway'}`
                     if (!this.cachedInfo) {
-                        item.command = { command: 'unistorage.checkServer', title: '重连 UniEngine Server' }
+                        item.command = { command: 'unistorage.checkServer', title: '重连 UniGateway' }
                     }
                     return item
                 }
@@ -286,7 +286,7 @@ export class MaterialsNavView implements vscode.TreeDataProvider<MaterialsNavNod
                               `默认根目录: ${rootPath} (${rootName})`,
                               `已声明物理目录: ${spaceMounts.length}`,
                           ].join('\n')
-                        : `抽象资源集合 · 聚合所有已声明的物理目录\n物理位置 · Unique ID 根 (workspace://)\n${this.lastError || 'UniEngine Server 未连接'}`
+                        : `抽象资源集合 · 聚合所有已声明的物理目录\n物理位置 · Unique ID 根 (workspace://)\n${this.lastError || 'UniGateway 未连接'}`
                     return item
                 }
                 const prodRoot = this.cachedSummary?.productRoot || ''
@@ -305,7 +305,7 @@ export class MaterialsNavView implements vscode.TreeDataProvider<MaterialsNavNod
                           `默认根目录: ${prodRoot} (${prodName})`,
                           `已声明物理目录: ${spaceMounts.length}`,
                       ].join('\n')
-                    : `抽象资源集合 · 聚合所有已声明的物理目录\n物理位置 · Unique ID 根 (product://)\n${this.lastError || 'UniEngine Server 未连接'}`
+                    : `抽象资源集合 · 聚合所有已声明的物理目录\n物理位置 · Unique ID 根 (product://)\n${this.lastError || 'UniGateway 未连接'}`
                 return item
             }
 
@@ -591,7 +591,7 @@ export class MaterialsNavView implements vscode.TreeDataProvider<MaterialsNavNod
                 if (!this.cachedInfo) {
                     nodes.push({
                         kind: 'empty',
-                        label: this.lastError || '请先启动 UniEngine Server (点击重连)',
+                        label: this.lastError || '请先启动 UniGateway (点击重连)',
                         commandId: 'unistorage.checkServer',
                     })
                 }

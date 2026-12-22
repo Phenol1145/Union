@@ -31,7 +31,7 @@ function activeConvertibleEditorPath(): string | undefined {
     return isConvertibleOfficeFileName(path.basename(uri.fsPath)) ? uri.fsPath : undefined
 }
 
-/** unidoc.checkOfficeBackend：探活 UniEngine Server + LibreOffice 后端并汇报 */
+/** unidoc.checkOfficeBackend：探活 UniGateway + LibreOffice 后端并汇报 */
 export async function checkOfficeBackendStatus(): Promise<void> {
     try {
         const health = await officeHealth()
@@ -42,12 +42,12 @@ export async function checkOfficeBackendStatus(): Promise<void> {
             )
         } else {
             vscode.window.showWarningMessage(
-                'UniEngine Server 可达，但未找到 LibreOffice（soffice）。可安装 LibreOffice 或设置 unidoc.sofficePath；当前将以轻量本地解析打开 Office 文件。'
+                'UniGateway 可达，但未找到 LibreOffice（soffice）。可安装 LibreOffice 或设置 unidoc.sofficePath；当前将以轻量本地解析打开 Office 文件。'
             )
         }
     } catch (err) {
         vscode.window.showWarningMessage(
-            `无法连接 UniEngine Server 检查 LibreOffice 后端：${err instanceof Error ? err.message : String(err)}。Office 文件将以轻量本地解析打开。`
+            `无法连接 UniGateway 检查 LibreOffice 后端：${err instanceof Error ? err.message : String(err)}。Office 文件将以轻量本地解析打开。`
         )
     }
 }

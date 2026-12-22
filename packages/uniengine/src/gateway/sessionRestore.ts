@@ -1,5 +1,5 @@
 /**
- * UniEngine Graceful Shutdown, Auto-Save Flush & Session Restore Snapshot Service
+ * UniGateway Graceful Shutdown, Auto-Save Flush & Session Restore Snapshot Service
  *
  * Responsibilities:
  * - Track live open VSCode plugin panel descriptors in memory and persist atomically
@@ -19,6 +19,7 @@ import * as path from 'node:path';
 import { syncDatasetDbFiles } from '../dataset/index.js';
 import type { UniGateway } from './index.js';
 import { GatewayError } from './index.js';
+import { getGatewayIdentity, type GatewayIdentity } from './identity.js';
 
 export const SESSION_RESTORE_FILENAME = 'session-restore.json';
 export const DEFAULT_SERVER_HOST = '127.0.0.1';
@@ -96,9 +97,7 @@ export interface ProtocolFileFormatSpec {
   role: string;
 }
 
-export interface SystemProtocolInfo {
-  service: string;
-  version: string;
+export interface SystemProtocolInfo extends GatewayIdentity {
   serverUrl: string;
   rpcUrl: string;
   wsUrl: string;
@@ -524,8 +523,7 @@ export function buildSystemProtocolInfo(gateway: UniGateway): SystemProtocolInfo
     gateway.services.productRoot ?? gateway.services.product?.productRoot ?? null;
 
   return {
-    service: 'uniengine-gateway',
-    version: '0.1.0',
+    ...getGatewayIdentity(gateway),
     serverUrl,
     rpcUrl,
     wsUrl,

@@ -1,7 +1,7 @@
 {
   "name": "unioffice",
   "displayName": "UniOffice",
-  "description": "UniDoc Office 办公全格式中枢薄客户端——文档解析、指针索引与数据集桥接统一经 UniEngine Gateway 远端委托",
+  "description": "UniDoc Office 办公全格式中枢薄客户端——文档解析、指针索引与数据集桥接统一经 UniGateway 远端委托",
   "version": "0.4.0",
   "publisher": "union",
   "icon": "media/unidoc-128.png",
@@ -373,7 +373,7 @@
         "unidoc.serverUrl": {
           "type": "string",
           "default": "",
-          "markdownDescription": "UniEngine Server 地址。留空回落 `unimap.serverUrl`（默认 `http://127.0.0.1:47290`）。"
+          "markdownDescription": "UniGateway 地址。留空回落 `unimap.serverUrl`（默认 `http://127.0.0.1:47290`）。"
         },
         "unidoc.libreofficeBackend": {
           "type": "string",
@@ -388,12 +388,12 @@
             "强制 LibreOffice 远端检视（失败时明确报错，不静默回落）",
             "关闭 LibreOffice 后端，始终使用轻量本地解析"
           ],
-          "markdownDescription": "打开 Office 文件（.doc/.docx/.odt/.rtf/.xls/.xlsx/.ods/.csv/.ppt/.pptx/.odp）时的解析后端：经 UniEngine `office.*` RPC 驱动 headless LibreOffice。"
+          "markdownDescription": "打开 Office 文件（.doc/.docx/.odt/.rtf/.xls/.xlsx/.ods/.csv/.ppt/.pptx/.odp）时的解析后端：经 UniDataEngine `office.*` RPC 驱动 headless LibreOffice。"
         },
         "unidoc.sofficePath": {
           "type": "string",
           "default": "",
-          "markdownDescription": "LibreOffice `soffice` 可执行文件路径（传给 UniEngine Server 的 `office.*` RPC）。留空由服务端自动发现（UNI_SOFFICE_PATH / which / 标准安装位置）。"
+          "markdownDescription": "LibreOffice `soffice` 可执行文件路径（传给 UniGateway 的 `office.*` RPC）。留空由服务端自动发现（UNI_SOFFICE_PATH / which / 标准安装位置）。"
         }
       }
     }

@@ -100,13 +100,13 @@ async function refreshSidebarAndStatus(silent = false): Promise<void> {
         statusBarItem.command = 'unisearch.openBrowser'
     } else {
         statusBarItem.text = '$(plug) UniSearch 离线'
-        statusBarItem.tooltip = `无法连接 UniEngine Server (${snapshot.serverUrl})\n点击重试`
+        statusBarItem.tooltip = `无法连接 UniGateway (${snapshot.serverUrl})\n点击重试`
         statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground')
         statusBarItem.command = 'unisearch.checkServer'
         if (!silent) {
             void vscode.window
                 .showWarningMessage(
-                    `UniSearch: 无法连接 UniEngine Server (${snapshot.serverUrl})。`,
+                    `UniSearch: 无法连接 UniGateway (${snapshot.serverUrl})。`,
                     '配置服务地址',
                 )
                 .then((picked) => {
@@ -169,7 +169,7 @@ function startSearchBroadcastWatcher(): vscode.Disposable {
 async function setServerUrlCommand(): Promise<void> {
     const current = vscode.workspace.getConfiguration('unisearch').get<string>('serverUrl') ?? 'auto'
     const value = await vscode.window.showInputBox({
-        prompt: 'UniEngine Server 地址 (POST /rpc + WS /ws)',
+        prompt: 'UniGateway 地址 (POST /rpc + WS /ws)',
         value: current,
         placeHolder: 'auto 或 http://127.0.0.1:47290',
         validateInput: (val) => {

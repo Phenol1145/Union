@@ -36,7 +36,7 @@ export function parseLegacyDatasetFileChange(filePath: string): DatasetChangeNot
 }
 
 /**
- * 将 UniEngine Gateway WebSocket 事件映射为数据集刷新通知；无关事件返回 null。
+ * 将 UniGateway WebSocket 事件映射为数据集刷新通知；无关事件返回 null。
  * 监听范围：
  * - `rpc`（`ok !== false`，`ns === 'dataset'`，且 `method` 为 `save` / `delete` / `syncZotero`）
  * - `vault-switched`（服务端切换 Vault 触发全量刷新）

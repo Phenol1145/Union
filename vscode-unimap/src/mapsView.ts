@@ -237,15 +237,15 @@ export class MapsView implements vscode.TreeDataProvider<MapEntry>, vscode.TreeD
         if (entry.kind === 'server-header') {
             const item = new vscode.TreeItem(entry.name, vscode.TreeItemCollapsibleState.None)
             item.id = 'server-header'
-            item.tooltip = `UniEngine Server: ${entry.path}\n点击修改 unimap.serverUrl（支持远端 IP）`
+            item.tooltip = `UniGateway: ${entry.path}\n点击修改 unimap.serverUrl（支持远端 IP）`
             item.iconPath = new vscode.ThemeIcon('cloud', new vscode.ThemeColor('charts.purple'))
             item.contextValue = 'unimap.serverHeader'
-            item.command = { command: 'unimap.setServerUrl', title: '配置 UniEngine Server' }
+            item.command = { command: 'unimap.setServerUrl', title: '配置 UniGateway' }
             return item
         }
 
         if (entry.kind === 'offline') {
-            const item = new vscode.TreeItem('UniEngine Server 不可达', vscode.TreeItemCollapsibleState.None)
+            const item = new vscode.TreeItem('UniGateway 不可达', vscode.TreeItemCollapsibleState.None)
             item.id = 'offline'
             item.description = '点击重试'
             item.tooltip = `无法连接 ${entry.path}\n请启动 uniengine-server，或检查 unimap.serverUrl 配置`
@@ -454,7 +454,7 @@ export class MapsView implements vscode.TreeDataProvider<MapEntry>, vscode.TreeD
         } catch {
             this.offline = true
             return [
-                { kind: 'offline', name: 'UniEngine 离线（点击查看重连选项）', path: this.serverUrlCached(), mtimeMs: 0 },
+                { kind: 'offline', name: 'UniGateway 离线（点击查看重连选项）', path: this.serverUrlCached(), mtimeMs: 0 },
             ]
         }
     }
@@ -700,7 +700,7 @@ async function listDirEntries(dir: string): Promise<MapEntry[]> {
 export async function serverUrlDialog(): Promise<void> {
     const current = vscode.workspace.getConfiguration('unimap').get<string>('serverUrl') ?? ''
     const picked = await vscode.window.showInputBox({
-        prompt: 'UniEngine Server 地址（本机默认 http://127.0.0.1:47290；跨机填远端 IP）',
+        prompt: 'UniGateway 地址（本机默认 http://127.0.0.1:47290；跨机填远端 IP）',
         value: current,
         placeHolder: 'http://127.0.0.1:47290',
         validateInput: val => {
@@ -740,7 +740,7 @@ export interface MountWorkingDirOptions {
 }
 
 /**
- * 挂载工作目录对话框（不切换全局 UniEngine Vault，仅设置 UniMap 活跃工作目录）：
+ * 挂载工作目录对话框（不切换全局 UniDataEngine Vault，仅设置 UniMap 活跃工作目录）：
  * - 已安装 UniStorage（union.unistorage / union.unimaterials）：提供「挂载 UniStorage 受管文件夹」与「挂载外部文件夹」
  * - 未安装 UniStorage：仅提供「挂载外部文件夹」
  * - 若当前已限定工作目录作用域：额外提供「重置为整个 Vault」
@@ -855,7 +855,7 @@ export async function mountWorkingDirDialog(
  * - 列出服务端全局注册表中的全部已知 Vault（当前活跃项带 $(check)，其余 $(folder) 附路径与最近打开时间）
  * - 「挂载工作目录...」：进入统一工作目录挂载选择（UniStorage 受管文件夹 / 外部文件夹，不切换全局 Vault）
  * - 「打开 / 新建」：输入服务端本地绝对路径动态打开（不存在时自动初始化）
- * - 「切换服务端地址」：转入 serverUrlDialog 配置另一台 UniEngine Server
+ * - 「切换服务端地址」：转入 serverUrlDialog 配置另一台 UniGateway
  * 切换成功后回调 onSwitched（extension 侧刷新导图树 / 数据集树 / 状态栏）
  */
 export async function switchVaultDialog(
@@ -871,7 +871,7 @@ export async function switchVaultDialog(
     } catch (err) {
         void vscode.window
             .showErrorMessage(
-                `无法连接 UniEngine Server：${gatewayErrorMessage(err)}`,
+                `无法连接 UniGateway：${gatewayErrorMessage(err)}`,
                 '切换服务端地址',
             )
             .then(picked => {

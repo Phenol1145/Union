@@ -133,7 +133,7 @@ function formatMemoryGraphReport(params: {
   const lines: string[] = [
     '# UniAgents 持久化记忆图谱 (Phase 3C · Pointer Cypher)',
     '',
-    `- **UniEngine Server**: \`${serverUrl}\``,
+    `- **UniGateway**: \`${serverUrl}\``,
     `- **Cypher 查询**: \`${MEMORY_GRAPH_CYPHER}\``,
     `- **记忆分组数 (\`agent.memory_group\`)**: ${grouped.size}`,
     `- **图谱归属边数 (\`CONTAINS\`)**: ${rows.length}`,
@@ -150,7 +150,7 @@ function formatMemoryGraphReport(params: {
 
   lines.push('## 1. Pointer 记忆分组图谱 (`agent.memory_group -[:CONTAINS]-> agent.memory`)', '');
   if (grouped.size === 0) {
-    lines.push('> 暂未检索到 `agent.memory_group -> agent.memory` 图谱记录（服务端可能尚未写入 Agent 记忆，或尚未连接 UniEngine Server）。', '');
+    lines.push('> 暂未检索到 `agent.memory_group -> agent.memory` 图谱记录（服务端可能尚未写入 Agent 记忆，或尚未连接 UniGateway）。', '');
   } else {
     for (const [groupLabel, members] of grouped.entries()) {
       lines.push(`### ${groupLabel} (${members.length})`);
@@ -314,7 +314,7 @@ async function resolveActiveLlmConfig(
 /**
  * 为 metaDeliver 解析 llmConfig：
  * - 若 Slot 已有 activeEpoch.spec.model，绝不覆写 provider / modelId / baseUrl！
- *   仅在本地 SecretStorage 为该 exact provider 存有回退密钥时透传 apiKey，其余交由 UniEngine 使用 DSH 凭证执行 Slot 自身模型。
+ *   仅在本地 SecretStorage 为该 exact provider 存有回退密钥时透传 apiKey，其余交由 UniDataEngine 使用 DSH 凭证执行 Slot 自身模型。
  * - 仅当 Slot 没有任何模型配置时才回落到 resolveActiveLlmConfig(context)。
  */
 async function resolveSlotLlmConfig(
@@ -572,7 +572,7 @@ export function activate(context: vscode.ExtensionContext) {
         ? `$(organization) UniAgents · ${snapshot.stats.activeSessionCount} 活跃`
         : '$(plug) UniAgents 离线';
       statusItem.tooltip = snapshot.online
-        ? `UniEngine Server：${snapshot.serverUrl}\n会话：${snapshot.stats.totalSessionCount}\nToken 总量：${snapshot.stats.totalTokens}\n持久化记忆：${snapshot.persistedMemoryCount ?? 0} 条`
+        ? `UniGateway：${snapshot.serverUrl}\n会话：${snapshot.stats.totalSessionCount}\nToken 总量：${snapshot.stats.totalTokens}\n持久化记忆：${snapshot.persistedMemoryCount ?? 0} 条`
         : `无法连接 ${snapshot.serverUrl}（配置 uniagents.serverUrl 或 unimap.serverUrl）`;
     }
     if (dashboardPanel && dashboardPanel.visible) {
@@ -2324,9 +2324,9 @@ function normalizeDshPreset(value: unknown): DshPreset | null {
 function describeDshError(err: unknown): string {
   const code = err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code ?? '') : '';
   const message = err instanceof Error ? err.message : String(err);
-  if (code === 'NETWORK_ERROR' || code === 'TIMEOUT') return 'UniEngine Server 离线';
+  if (code === 'NETWORK_ERROR' || code === 'TIMEOUT') return 'UniGateway 离线';
   if (code === 'METHOD_NOT_FOUND' || code === 'NOT_IMPLEMENTED' || /METHOD_NOT_FOUND|unknown method/i.test(message)) {
-    return '当前引擎不支持 DSH 预设接口，请升级 UniEngine';
+    return '当前引擎不支持 DSH 预设接口，请升级 UniDataEngine';
   }
   if (code === 'NOT_FOUND') return `未找到：${message}`;
   if (code === 'INVALID_PARAMS') return `参数无效：${message}`;
@@ -2666,7 +2666,7 @@ async function executeBroadcastMetaState(
       dashboardPanel?.webview.postMessage({
         type: 'metaToast',
         level: 'error',
-        message: `读取会话元操作状态失败（请确认 UniEngine Server 已启动）: ${errMsg}`,
+        message: `读取会话元操作状态失败（请确认 UniGateway 已启动）: ${errMsg}`,
       });
     }
   }

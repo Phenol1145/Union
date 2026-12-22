@@ -80,7 +80,7 @@ export interface UniditBindingManagerDeps {
 
 /**
  * Pure in-memory reactive view model for Unidit bindings, Unimap clusters & sidecar shelf,
- * backed exclusively by UniEngine Gateway `unidit.*` RPCs (zero local file DB).
+ * backed exclusively by UniGateway `unidit.*` RPCs (zero local file DB).
  */
 export class UniditBindingManager {
     private bindings: UniditBindingRecord[] = []

@@ -89,7 +89,7 @@ export async function pickLecture(placeHolder = '选择 Lecture'): Promise<Lectu
     try {
         lectures = await gatewayClient().cards.listLectures()
     } catch (err) {
-        void vscode.window.showWarningMessage(`UniAnki：无法连接 UniEngine Server（${(err as Error).message}）`)
+        void vscode.window.showWarningMessage(`UniAnki：无法连接 UniGateway（${(err as Error).message}）`)
         return undefined
     }
     if (lectures.length === 0) {

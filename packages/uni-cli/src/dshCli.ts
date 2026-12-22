@@ -1,7 +1,7 @@
 /**
  * ue dsh <subcommand> — @deepseek-ai/dsh 微内核管理面（dshCli.ts）
  *
- * 绝大多数子命令经由活跃 UniEngine 实例的 agents.dsh.* RPC 执行；
+ * 绝大多数子命令经由活跃 UniGateway 实例的 agents.dsh.* RPC 执行；
  * `ue dsh exec -- <args...>` 为纯本地透传（不依赖 daemon），直接拉起活跃槽位的 dsh 二进制。
  *
  * 全部子命令支持 --json；人类可读输出保持精简、无 Emoji。
@@ -121,7 +121,7 @@ const DEFAULT_PROFILE_PATCH = 'union-micro-kernel.cordis.patch.yml';
 // ---------- 帮助 ----------
 
 export function buildDshUsage(prog: string): string {
-  return `${prog} dsh - @deepseek-ai/dsh 微内核管理（经活跃 UniEngine 实例 agents.dsh.* RPC；exec 为本地透传）
+  return `${prog} dsh - @deepseek-ai/dsh 微内核管理（经活跃 UniGateway 实例 agents.dsh.* RPC；exec 为本地透传）
 
 内核状态与槽位:
   ${prog} dsh status [--force] [--json]                     版本、dshHome、活跃槽位、profile、patch 路径与双槽探测
@@ -217,7 +217,7 @@ async function connect(ctx: DshCliCtx, flags: Flags): Promise<ConnectionTarget |
     token: flagString(flags, 'token'),
   });
   if (!target) {
-    ctx.io.stderr(`错误: 当前没有活跃的 Uni Server 实例（请先执行 ${ctx.prog} start 或指定 --url <url>）`);
+    ctx.io.stderr(`错误: 当前没有活跃的 UniGateway 实例（请先执行 ${ctx.prog} start 或指定 --url <url>）`);
     return null;
   }
   return target;

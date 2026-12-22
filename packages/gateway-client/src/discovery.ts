@@ -1,5 +1,5 @@
 /**
- * Uni Server 活跃实例自动发现（discovery）
+ * UniGateway 活跃实例自动发现（discovery）
  *
  * 统一发现链（优先级从高到低）：
  *   1. explicit URL（调用方显式传入且不为 'auto' / 空）
@@ -11,7 +11,8 @@
  * 环境适配：浏览器 / VSCode Webview 无文件系统时自动跳过文件链（仅 1/2/4 生效）；
  * Node 环境（扩展宿主 / CLI / 脚本）按需动态加载 node:fs，保持零第三方依赖。
  */
-import { DEFAULT_UNIENGINE_SERVER_URL, normalizeServerUrl } from './urlUtil.js';
+import type { GatewayIdentity } from './types.js';
+import { DEFAULT_UNIGATEWAY_SERVER_URL, normalizeServerUrl } from './urlUtil.js';
 
 // ---------- 常量与基础类型 ----------
 
@@ -27,7 +28,7 @@ export const INSTANCES_DIR = 'instances';
 export const DEFAULT_DISCOVERY_PROBE_TIMEOUT_MS = 800;
 
 /** 活跃实例描述（宽格式：仅 serverUrl 必需，容忍注册表线格式向后演进） */
-export interface ActiveServerMetaLike {
+export interface ActiveServerMetaLike extends Partial<GatewayIdentity> {
   id?: string;
   pid?: number;
   host?: string;
@@ -39,7 +40,6 @@ export interface ActiveServerMetaLike {
   materialsRoot?: string;
   productRoot?: string;
   startedAt?: string;
-  version?: string;
   token?: string;
 }
 
@@ -304,7 +304,7 @@ async function resolveFromStateDir(
 // ---------- 统一发现入口 ----------
 
 /**
- * 解析当前应连接的 UniEngine Server 地址（完整发现链）。
+ * 解析当前应连接的 UniGateway 地址（完整发现链）。
  *
  * @param explicitUrl 显式地址；提供且不为 'auto' / 空时直接采用（探活跳过）
  * @param options 发现选项（状态目录 / 环境变量 / fetch 注入等）
@@ -329,7 +329,7 @@ export async function resolveActiveServer(
     return fromState;
   }
   // 4. 默认兜底
-  return { url: DEFAULT_UNIENGINE_SERVER_URL, source: 'default', healed: false };
+  return { url: DEFAULT_UNIGATEWAY_SERVER_URL, source: 'default', healed: false };
 }
 
 /** resolveActiveServer 的快捷包装：仅返回 URL 字符串 */
@@ -337,5 +337,5 @@ export async function resolveActiveServerUrl(explicitUrl?: string, options?: Dis
   return (await resolveActiveServer(explicitUrl, options)).url;
 }
 
-/** 语义化别名：自动发现 ~/.union/active-server.json 活跃 UniEngine 实例 */
+/** 语义化别名：自动发现 ~/.union/active-server.json 活跃 UniGateway 实例 */
 export const discoverActiveServer = resolveActiveServer;

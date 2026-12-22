@@ -17,7 +17,7 @@ import { tokenizeForWordCloud } from './wordcloudHelpers';
 /**
  * UniAgents 遥测数据源（薄客户端）
  *
- * - 数据通道：GatewayRemoteClient.agents.getTelemetry（UniEngine Server）
+ * - 数据通道：GatewayRemoteClient.agents.getTelemetry（UniGateway）
  * - Phase 3C 持久化记忆：启动与重连后自动经 db.queryMemory 拉取历史记忆，
  *   并经 pointer.cypher 检视 agent.memory_group -> CONTAINS -> agent.memory 图谱
  * - 配置：uniagents.serverUrl，缺省回落 unimap.serverUrl，均未显式配置时

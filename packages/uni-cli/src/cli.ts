@@ -1,5 +1,5 @@
 /**
- * ue / uniengine / uni 命令行接口（cli.ts）
+ * unidataengine / ue / uniengine / uni 命令行接口（cli.ts）
  *
  * 顶层短命令矩阵（同时 100% 向后兼容 `uni server <subcmd>`）：
  * - 实例生命周期：
@@ -62,7 +62,7 @@ export interface CliIo {
   /** 输出通道（默认 console.log；测试可注入收集器） */
   stdout?: (line: string) => void;
   stderr?: (line: string) => void;
-  /** 调用程序名（默认 'uni'；通过 bin/uni.mjs 软链调用时传入 'ue' / 'uniengine' / 'uni'） */
+  /** 调用程序名（默认 'uni'，通过 bin/uni.mjs 软链调用时传入实际命令名） */
   progName?: string;
   /** 可选取消信号（用于测试 logs -f 优雅退出） */
   signal?: AbortSignal;
@@ -196,11 +196,11 @@ function flagBool(flags: Record<string, string | boolean>, ...names: string[]): 
 // ---------- 帮助文案（纯文本 / ASCII） ----------
 
 export function buildUsage(prog = 'uni'): string {
-  return `${prog} - UniEngine 全局控制面 CLI (v${UNI_CLI_VERSION})
+  return `${prog} - UniDataEngine 全局控制面 CLI (v${UNI_CLI_VERSION})
 
 实例生命周期管理:
   ${prog} start [-d|--daemon] [--port 47290] [--host 127.0.0.1] [--workspace <path>|--vault <path>] [--materials <path>] [--product <path>] [--name <id>] [--token <t>]
-      启动 UniEngine Server 并注册到 ~/.union/instances/；
+      启动 UniDataEngine 与 UniGateway，共用 ~/.union/instances/ 下的一条实例记录；
       未传 --workspace / --vault 时优先选用 ~/.config/unimap/vaults.json 最近打开的合法目录；
       未传 --materials 时默认使用 <workspaceRoot>-materials（可用环境变量 UNI_MATERIALS_ROOT 覆盖）；
       未传 --product 时默认使用 <workspaceRoot>-product 独立非纳管目录；
@@ -212,7 +212,7 @@ export function buildUsage(prog = 'uni'): string {
   ${prog} switch <path> [--materials <path>] [--product <path>] [--name <name>] [--json]
       切换当前活跃实例挂载的三目录绑定（workspace / materials / product）。
   ${prog} ls [--json] | ${prog} list [--json]
-      列出全部存活实例: ID | PID | URL | VAULT | HEALTH | ACTIVE。
+      列出全部存活实例: ID | PID | URL | VAULT | HEALTH | ACTIVE | SERVICES。
   ${prog} status [--json]
       输出当前活跃实例的健康指标与连接信息。
   ${prog} use <id|port>
@@ -355,8 +355,13 @@ export function buildUsage(prog = 'uni'): string {
 
 // ---------- 表格与树格式化（纯文本 / ASCII） ----------
 
+function formatServices(services: unknown): string {
+  if (!Array.isArray(services)) return '-';
+  return services.map(item => item?.displayName).filter(name => typeof name === 'string').join(', ') || '-';
+}
+
 function formatTable(rows: InstanceStatusRow[]): string {
-  const header = ['ID', 'PID', 'URL', 'VAULT', 'HEALTH', 'ACTIVE'];
+  const header = ['ID', 'PID', 'URL', 'VAULT', 'HEALTH', 'ACTIVE', 'SERVICES'];
   const body = rows.map((r) => [
     r.id,
     String(r.pid),
@@ -364,6 +369,7 @@ function formatTable(rows: InstanceStatusRow[]): string {
     r.vaultRoot || '-',
     r.health,
     r.active ? '*' : '',
+    formatServices(r.services),
   ]);
   const widths = header.map((h, col) =>
     Math.max(h.length, ...body.map((cells) => Math.min(cells[col]!.length, 40)))
@@ -471,7 +477,7 @@ async function requireConnection(
   const token = flagString(flags, 'token');
   const target = await resolveConnectionTarget(ctx.registry, { url, token });
   if (!target) {
-    ctx.io.stderr(`错误: 当前没有活跃的 Uni Server 实例（请先执行 ${ctx.prog} start 或指定 --url <url>）`);
+    ctx.io.stderr(`错误: 当前没有活跃的 UniGateway 实例（请先执行 ${ctx.prog} start 或指定 --url <url>）`);
     return null;
   }
   return target;
@@ -497,7 +503,7 @@ function printStartBanner(
   if (meta.port !== requestedPort) {
     out(`提示: 请求端口 ${requestedPort} 被占用，已自动改用 ${meta.port}`);
   }
-  out(`Uni Server 已启动 (实例 ${meta.id})`);
+  out(`UniDataEngine 已启动 (实例 ${meta.id})`);
   out(`  PID       : ${meta.pid}`);
   out(`  HTTP      : ${meta.serverUrl}/rpc`);
   out(`  Health    : ${meta.serverUrl}/health`);
@@ -598,7 +604,7 @@ async function cmdStart(ctx: Ctx, flags: Record<string, string | boolean>, posit
     });
     printStartBanner(ctx, handle.meta, port, '  前台运行中，按 Ctrl+C 停止...');
     await handle.stopped;
-    ctx.io.stdout('Uni Server 已停止');
+    ctx.io.stdout('UniDataEngine 已停止');
     return 0;
   } catch (e) {
     ctx.io.stderr(`启动失败: ${e instanceof Error ? e.message : String(e)}`);
@@ -615,7 +621,7 @@ async function cmdStop(ctx: Ctx, positionals: string[]): Promise<number> {
   try {
     const report = await stopServerInstances(selector, ctx.registry);
     if (report.stopped.length === 0) {
-      ctx.io.stdout('没有正在运行的 Uni Server 实例');
+      ctx.io.stdout('没有正在运行的 UniDataEngine 实例');
       return 0;
     }
     for (const meta of report.stopped) {
@@ -699,7 +705,7 @@ async function cmdRestart(ctx: Ctx, flags: Record<string, string | boolean>, pos
     if (report.preparedShutdown) {
       ctx.io.stdout('已触发安全落盘与页面快照保存');
     }
-    ctx.io.stdout(`Uni Server 已重启 (原 PID ${report.previous.pid} -> 新实例 ${meta.id})`);
+    ctx.io.stdout(`UniDataEngine 已重启 (原 PID ${report.previous.pid} -> 新实例 ${meta.id})`);
     ctx.io.stdout(`  PID       : ${meta.pid}`);
     ctx.io.stdout(`  URL       : ${meta.serverUrl}`);
     ctx.io.stdout(`  Vault     : ${meta.vaultRoot}`);
@@ -722,7 +728,7 @@ async function cmdList(ctx: Ctx, flags: Record<string, string | boolean>): Promi
     return 0;
   }
   if (rows.length === 0) {
-    ctx.io.stdout(`没有正在运行的 Uni Server 实例（可执行 ${ctx.prog} start 启动）`);
+    ctx.io.stdout(`没有正在运行的 UniDataEngine 实例（可执行 ${ctx.prog} start 启动）`);
     return 0;
   }
   ctx.io.stdout(formatTable(rows));
@@ -763,11 +769,12 @@ async function cmdStatus(ctx: Ctx, flags: Record<string, string | boolean>): Pro
     return snapshot.activeRow.health === 'UP' ? 0 : 1;
   }
   if (!snapshot.activeRow) {
-    ctx.io.stdout(`当前没有活跃的 Uni Server 实例（可执行 ${ctx.prog} start 或 ${ctx.prog} use <id|port>）`);
+    ctx.io.stdout(`当前没有活跃的 UniDataEngine 实例（可执行 ${ctx.prog} start 或 ${ctx.prog} use <id|port>）`);
     return 1;
   }
   const r = snapshot.activeRow;
   ctx.io.stdout(`活跃实例: ${r.id}  [${r.health}]`);
+  ctx.io.stdout(`  Services  : ${formatServices(r.services)}`);
   ctx.io.stdout(`  PID       : ${r.pid}`);
   ctx.io.stdout(`  HTTP      : ${r.serverUrl}`);
   ctx.io.stdout(`  Health    : ${r.serverUrl}/health`);
@@ -969,7 +976,9 @@ async function cmdHealth(ctx: Ctx, flags: Record<string, string | boolean>): Pro
       );
       return res.ok ? 0 : 1;
     }
-    const service = typeof res.data.service === 'string' ? res.data.service : 'uniengine-gateway';
+    const service = typeof res.data.displayName === 'string' ? res.data.displayName
+      : res.data.service === 'uniengine-gateway' || res.data.service === 'unigateway' ? 'UniGateway'
+      : typeof res.data.service === 'string' ? res.data.service : '-';
     const version = typeof res.data.version === 'string' ? res.data.version : '-';
     const vaultRoot = typeof res.data.vaultRoot === 'string' ? res.data.vaultRoot : '-';
     const workspaceRoot = typeof res.data.workspaceRoot === 'string' ? res.data.workspaceRoot : undefined;
@@ -979,6 +988,7 @@ async function cmdHealth(ctx: Ctx, flags: Record<string, string | boolean>): Pro
     const methods = typeof res.data.methods === 'number' ? String(res.data.methods) : '-';
 
     ctx.io.stdout(`Status    : ${res.ok ? 'OK' : 'FAIL'} (${service} v${version})`);
+    if (res.data.services) ctx.io.stdout(`Services  : ${formatServices(res.data.services)}`);
     ctx.io.stdout(`URL       : ${conn.serverUrl}`);
     ctx.io.stdout(`Vault     : ${vaultRoot}${vaultName}`);
     if (materialsRoot) ctx.io.stdout(`Materials : ${materialsRoot}`);
@@ -6567,7 +6577,7 @@ export async function runCli(argv: string[], io: CliIo = {}): Promise<number> {
   const rest = positionals.slice(1);
 
   if (command === 'version' || flagBool(flags, 'version', 'v')) {
-    ctx.io.stdout(`${prog} v${UNI_CLI_VERSION} (UniEngine ${UNI_ENGINE_VERSION}; ${process.platform})`);
+    ctx.io.stdout(`${prog} v${UNI_CLI_VERSION} (UniDataEngine ${UNI_ENGINE_VERSION}; ${process.platform})`);
     return 0;
   }
   if (command === undefined || command === 'help' || flagBool(flags, 'help', 'h')) {

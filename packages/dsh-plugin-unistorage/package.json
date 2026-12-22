@@ -1,7 +1,7 @@
 {
   "name": "@union/dsh-plugin-unistorage",
   "version": "0.1.0",
-  "description": "Native DSH Cordis tool plugin exposing UniStorage views, system tables, metadata patching, and mounts via UniEngine Gateway RPC.",
+  "description": "Native DSH Cordis tool plugin exposing UniStorage views, system tables, metadata patching, and mounts via UniGateway RPC.",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",

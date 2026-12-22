@@ -1,7 +1,7 @@
 {
   "name": "@uni/gateway-client",
   "version": "0.1.0",
-  "description": "UniEngine Gateway 纯前端轻量客户端 SDK（标准 fetch + WebSocket，零本地原生依赖，浏览器 / Node / VSCode 扩展宿主通用）",
+  "description": "UniGateway 纯前端轻量客户端 SDK（标准 fetch + WebSocket，零本地原生依赖，浏览器 / Node / VSCode 扩展宿主通用）",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

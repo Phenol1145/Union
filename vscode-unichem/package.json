@@ -124,7 +124,7 @@
         "unichem.serverUrl": {
           "type": "string",
           "default": "",
-          "markdownDescription": "UniEngine Gateway URL (`POST /rpc`). When empty, falls back to `unimap.serverUrl`, then `UNI_SERVER_URL`, then `~/.union/active-server.json`, then `http://127.0.0.1:47290`."
+          "markdownDescription": "UniGateway URL (`POST /rpc`). When empty, falls back to `unimap.serverUrl`, then `UNI_SERVER_URL`, then `~/.union/active-server.json`, then `http://127.0.0.1:47290`."
         }
       }
     }

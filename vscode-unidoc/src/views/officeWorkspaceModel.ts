@@ -221,22 +221,22 @@ export function formatBackendStatus(state: OfficeBackendStatusState): OfficeBack
             const versionPart = `LibreOffice${state.version ? ` ${state.version}` : ''}`
             return {
                 label: `${versionPart} · 就绪${state.unoAvailable ? ' (UNO)' : ''}`,
-                detail: state.binaryPath ? `后端二进制：${state.binaryPath}` : '经 UniEngine Server headless soffice 检视',
+                detail: state.binaryPath ? `后端二进制：${state.binaryPath}` : '经 UniGateway headless soffice 检视',
                 tone: 'ok'
             }
         }
         case 'no-soffice':
             return {
                 label: '轻量本地解析（Server 离线 / soffice 未就绪）',
-                detail: 'UniEngine Server 可达，但未发现 LibreOffice（soffice）。可安装 LibreOffice 或设置 unidoc.sofficePath。',
+                detail: 'UniGateway 可达，但未发现 LibreOffice（soffice）。可安装 LibreOffice 或设置 unidoc.sofficePath。',
                 tone: 'warn'
             }
         case 'offline':
             return {
                 label: '轻量本地解析（Server 离线 / soffice 未就绪）',
                 detail: state.reason
-                    ? `无法连接 UniEngine Server：${state.reason}。Office 文件将以轻量本地解析打开。`
-                    : '无法连接 UniEngine Server。Office 文件将以轻量本地解析打开。',
+                    ? `无法连接 UniGateway：${state.reason}。Office 文件将以轻量本地解析打开。`
+                    : '无法连接 UniGateway。Office 文件将以轻量本地解析打开。',
                 tone: 'warn'
             }
         case 'off':
@@ -249,7 +249,7 @@ export function formatBackendStatus(state: OfficeBackendStatusState): OfficeBack
         default:
             return {
                 label: '正在检测后端状态…',
-                detail: '探活 UniEngine Server office.health（LibreOffice / soffice）。',
+                detail: '探活 UniGateway office.health（LibreOffice / soffice）。',
                 tone: 'info'
             }
     }

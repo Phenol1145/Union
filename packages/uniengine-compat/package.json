@@ -1,0 +1,26 @@
+{
+  "name": "@uni/uniengine",
+  "version": "0.1.1",
+  "description": "Union 2 compatibility exports for @uni/unidataengine",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./*": {
+      "types": "./dist/*.d.ts",
+      "import": "./dist/*.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@uni/unidataengine": "workspace:*"
+  },
+  "license": "MIT"
+}

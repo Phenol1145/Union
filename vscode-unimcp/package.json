@@ -1,7 +1,7 @@
 {
   "name": "unimcp",
   "displayName": "UniConsole",
-  "description": "UniConsole - UniEngine Gateway 实时 RPC 监控、图形化 ue CLI 终端、VSCode IDE 伴侣与 MCP 桥接控制台",
+  "description": "UniConsole - UniGateway 实时 RPC 监控、图形化 ue CLI 终端、VSCode IDE 伴侣与 MCP 桥接控制台",
   "version": "0.6.0",
   "publisher": "union",
   "license": "MIT",
@@ -72,7 +72,7 @@
       },
       {
         "command": "uniconsole.safeRestart",
-        "title": "UniConsole: 安全保存并重启 UniEngine",
+        "title": "UniConsole: 安全保存并重启 UniGateway",
         "icon": "$(debug-restart)"
       },
       {
@@ -186,7 +186,7 @@
         "unimcp.serverUrl": {
           "type": "string",
           "default": "",
-          "markdownDescription": "UniEngine Server 地址（UniConsole 监控与 Agent / PTC 统一经 Gateway 路由代理）。留空回落 `unimap.serverUrl`（默认自动发现或 `http://127.0.0.1:47290`）。"
+          "markdownDescription": "UniGateway 地址（UniConsole 监控与 Agent / PTC 统一经 Gateway 路由代理）。留空回落 `unimap.serverUrl`（默认自动发现或 `http://127.0.0.1:47290`）。"
         }
       }
     }

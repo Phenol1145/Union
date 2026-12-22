@@ -9,7 +9,24 @@ import { CANONICAL_PLUGIN_ZONES } from '../dist/storage/index.js';
 import { UniGateway } from '../dist/index.js';
 import { GatewayRemoteClient } from '../../gateway-client/dist/index.js';
 
-describe('UniEngine Gateway 网络服务（HTTP RPC + WS 事件 + 薄客户端命名空间）', () => {
+it('旧版启动函数与 UniDataEngine 启动函数指向同一实现', async () => {
+  const api = await import('../dist/gateway/server.js');
+  assert.equal(api.startUniDataEngineServer, api.startUniEngineServer);
+});
+
+it('独立 UniGateway 仅报告自身，不宣称挂载了数据或工作流引擎', async () => {
+  const gateway = new UniGateway();
+  const running = await startGatewayServer({ gateway, port: 0 });
+  try {
+    const health = await (await fetch(`http://127.0.0.1:${running.port}/health`)).json();
+    assert.deepEqual(health.services, [{ id: 'unigateway', displayName: 'UniGateway' }]);
+  } finally {
+    await running.dispose();
+    await gateway.dispose();
+  }
+});
+
+describe('UniGateway 网络服务（HTTP RPC + WS 事件 + 薄客户端命名空间）', () => {
   let vaultRoot = '';
   let gateway: InstanceType<typeof UniGateway> | null = null;
   let running: Awaited<ReturnType<typeof startGatewayServer>> | null = null;
@@ -48,11 +65,19 @@ describe('UniEngine Gateway 网络服务（HTTP RPC + WS 事件 + 薄客户端�
     await fs.rm(vaultRoot, { recursive: true, force: true });
   });
 
-  it('健康探测返回服务与 vault 元信息', async () => {
+  it('健康探测与 RPC 同时返回稳定服务身份和旧协议名', async () => {
     const health = await clientA!.ping();
     assert.equal(health.ok, true);
-    assert.equal(health.service, 'uniengine-gateway');
     assert.equal(health.vaultRoot, vaultRoot);
+    for (const info of [health, await clientA!.server.info(), await clientA!.system.protocolInfo()]) {
+      assert.equal(info.service, 'uniengine-gateway');
+      assert.equal(info.serviceId, 'unigateway');
+      assert.equal(info.displayName, 'UniGateway');
+      assert.deepEqual(info.services, [
+        { id: 'unigateway', displayName: 'UniGateway' },
+        { id: 'unidataengine', displayName: 'UniDataEngine' },
+      ]);
+    }
   });
 
   it('vault.info 返回远端 vault 根与导图计数', async () => {

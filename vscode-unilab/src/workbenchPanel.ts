@@ -259,7 +259,7 @@ export async function openUniLabWorkbench(options?: OpenWorkbenchOptions): Promi
                 }
                 case 'clearTraces': {
                     const picked = await vscode.window.showWarningMessage(
-                        'Clear filtered UniLab tool-call traces on UniEngine Server?',
+                        'Clear filtered UniLab tool-call traces on UniGateway?',
                         { modal: true },
                         'Clear Traces',
                     )

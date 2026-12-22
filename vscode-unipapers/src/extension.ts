@@ -466,7 +466,7 @@ export function activate(context: vscode.ExtensionContext): void {
           const candidates = buildManagedFolderCandidates(mountsRes?.mounts, zonesRes?.zones);
           if (candidates.length === 0) {
             vscode.window.showWarningMessage(
-              'UniPapers: 未找到可用的 UniStorage 受管文件夹，请确认 UniEngine Server 已启动或改用“挂载外部文件夹”。'
+              'UniPapers: 未找到可用的 UniStorage 受管文件夹，请确认 UniGateway 已启动或改用“挂载外部文件夹”。'
             );
             return;
           }

@@ -1,7 +1,7 @@
 {
   "name": "unianki",
   "displayName": "UniAnki",
-  "description": "UniAnki 间隔重复记忆卡薄客户端（Lecture-First M:N 共享 + 自定义模板工坊 + FSRS-5）——全部经 UniEngine Gateway 远端存取（unianki.serverUrl 支持跨机）",
+  "description": "UniAnki 间隔重复记忆卡薄客户端（Lecture-First M:N 共享 + 自定义模板工坊 + FSRS-5）——全部经 UniGateway 远端存取（unianki.serverUrl 支持跨机）",
   "version": "0.5.2",
   "publisher": "union",
   "repository": {
@@ -150,12 +150,12 @@
       },
       {
         "command": "unianki.checkServer",
-        "title": "UniAnki: 重连 UniEngine Server",
+        "title": "UniAnki: 重连 UniGateway",
         "icon": "$(plug)"
       },
       {
         "command": "unianki.setServerUrl",
-        "title": "UniAnki: 配置 UniEngine Server 地址",
+        "title": "UniAnki: 配置 UniGateway 地址",
         "icon": "$(cloud)"
       },
       {
@@ -476,7 +476,7 @@
         "unianki.serverUrl": {
           "type": "string",
           "default": "auto",
-          "markdownDescription": "UniEngine Server 地址（`POST /rpc` + `WS /ws`）。默认 `auto`（回落顺序：`unianki.serverUrl` → `unicards.serverUrl` → `unimap.serverUrl` → `'auto'` 自动发现活跃实例：环境变量 `UNI_SERVER_URL` → `~/.union/active-server.json` 健康探活自愈 → `http://127.0.0.1:47290` 兜底）。也可显式填写远端地址（如 `http://192.168.1.20:47290`）跨机访问同一记忆卡库。服务端启动方式：`uni server start`。"
+          "markdownDescription": "UniGateway 地址（`POST /rpc` + `WS /ws`）。默认 `auto`（回落顺序：`unianki.serverUrl` → `unicards.serverUrl` → `unimap.serverUrl` → `'auto'` 自动发现活跃实例：环境变量 `UNI_SERVER_URL` → `~/.union/active-server.json` 健康探活自愈 → `http://127.0.0.1:47290` 兜底）。也可显式填写远端地址（如 `http://192.168.1.20:47290`）跨机访问同一记忆卡库。服务端启动方式：`uni server start`。"
         },
         "unianki.workingDir": {
           "type": "string",

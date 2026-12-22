@@ -47,7 +47,7 @@ export class UniMcpStatusBar implements vscode.Disposable {
     tooltip.appendMarkdown(`**UniConsole (Gateway / CLI / IDE Companion)**\n\n`);
     if (this.gatewayOnline !== undefined) {
       tooltip.appendMarkdown(
-        `- **UniEngine Gateway**: ${this.gatewayOnline ? 'Online' : 'Offline'}${this.gatewayPort ? ` (port \`${this.gatewayPort}\`)` : ''}\n`
+        `- **UniGateway**: ${this.gatewayOnline ? 'Online' : 'Offline'}${this.gatewayPort ? ` (port \`${this.gatewayPort}\`)` : ''}\n`
       );
     }
     if (this.rpcStats) {

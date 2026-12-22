@@ -94,7 +94,7 @@
         "uniidentity.serverUrl": {
           "type": "string",
           "default": "auto",
-          "markdownDescription": "UniEngine Gateway URL (`POST /rpc`). Defaults to `auto` (`uniidentity.serverUrl` -> `unimap.serverUrl` -> `UNI_SERVER_URL` -> `~/.union/active-server.json` -> `http://127.0.0.1:47290`)."
+          "markdownDescription": "UniGateway URL (`POST /rpc`). Defaults to `auto` (`uniidentity.serverUrl` -> `unimap.serverUrl` -> `UNI_SERVER_URL` -> `~/.union/active-server.json` -> `http://127.0.0.1:47290`)."
         },
         "uniidentity.rootOverride": {
           "type": "string",

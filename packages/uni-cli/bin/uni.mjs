@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * ue / uniengine / uni - UniEngine 全局控制面 CLI 可执行入口
+ * unidataengine / ue / uniengine / uni - UniDataEngine 全局控制面 CLI 可执行入口
  *
  * 通过 fs.realpathSync 解析软链接真实绝对路径后再定位 ../dist/cli.js，
- * 确保从 ~/.local/bin/ue、uniengine、uni 任意软链入口启动均可准确加载，
+ * 确保从任意命令软链入口启动均可准确加载，
  * 并将调用程序名透传给 help / version 输出。
  * daemon 子进程（UNI_CLI_DAEMON_CHILD=1）亦经由本入口复入前台启动路径。
  */

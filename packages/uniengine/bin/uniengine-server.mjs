@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * uniengine-server - UniEngine 独立服务化入口
+ * unidataengine-server / uniengine-server - UniDataEngine 独立服务化入口
  *
  * 用法：
  *   node bin/uniengine-server.mjs [--host 0.0.0.0] [--port 47290] [--vault ~/.unimap] [--token <secret>]
@@ -14,7 +14,7 @@
  */
 import os from 'node:os';
 import path from 'node:path';
-import { startUniEngineServer } from '../dist/gateway/server.js';
+import { startUniDataEngineServer } from '../dist/gateway/server.js';
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
@@ -35,7 +35,7 @@ const workspaceRoot = workspaceArg ? expand(workspaceArg) : undefined;
 const materialsRoot = materialsArg ? expand(materialsArg) : undefined;
 const productRoot = productArg ? expand(productArg) : undefined;
 
-const running = await startUniEngineServer({
+const running = await startUniDataEngineServer({
   host,
   port,
   vaultRoot,
@@ -45,26 +45,26 @@ const running = await startUniEngineServer({
   token,
 });
 
-console.log(`[uniengine-server] UniEngine Gateway 已启动`);
-console.log(`[uniengine-server] RPC       : http://${running.host}:${running.port}/rpc`);
-console.log(`[uniengine-server] Health    : http://${running.host}:${running.port}/health`);
-console.log(`[uniengine-server] Events    : ws://${running.host}:${running.port}/ws`);
+console.log(`[unidataengine-server] UniDataEngine 已连接 UniGateway`);
+console.log(`[unidataengine-server] RPC       : http://${running.host}:${running.port}/rpc`);
+console.log(`[unidataengine-server] Health    : http://${running.host}:${running.port}/health`);
+console.log(`[unidataengine-server] Events    : ws://${running.host}:${running.port}/ws`);
 if (running.gateway.services.materialsRoot) {
-  console.log(`[uniengine-server] Materials : ${running.gateway.services.materialsRoot}`);
+  console.log(`[unidataengine-server] Materials : ${running.gateway.services.materialsRoot}`);
 }
-console.log(`[uniengine-server] Vault     : ${running.gateway.services.vault?.root ?? '(未挂载)'}`);
+console.log(`[unidataengine-server] Vault     : ${running.gateway.services.vault?.root ?? '(未挂载)'}`);
 if (running.gateway.services.productRoot) {
-  console.log(`[uniengine-server] Product   : ${running.gateway.services.productRoot}`);
+  console.log(`[unidataengine-server] Product   : ${running.gateway.services.productRoot}`);
 }
 if (host === '127.0.0.1') {
-  console.log(`[uniengine-server] 提示：跨机接入请用 --host 0.0.0.0 并在插件中配置本机局域网 IP`);
+  console.log(`[unidataengine-server] 提示：跨机接入请用 --host 0.0.0.0 并在插件中配置本机局域网 IP`);
 }
 
 let closing = false;
 const shutdown = async () => {
   if (closing) return;
   closing = true;
-  console.log('\n[uniengine-server] 正在关闭…');
+  console.log('\n[unidataengine-server] 正在关闭…');
   try {
     await running.dispose();
     await running.gateway.dispose();

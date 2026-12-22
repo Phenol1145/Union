@@ -151,7 +151,7 @@ import {
  * Unimap VSCode 扩展（薄客户端版）
  *
  * 宿主不再进行任何本地文件业务计算：导图的读取、保存、重命名、拆分树
- * 全部经 GatewayRemoteClient（unimap.serverUrl，支持远端 UniEngine）。
+ * 全部经 GatewayRemoteClient（unimap.serverUrl，支持远端 UniDataEngine）。
  *
  * webview 装载与主仓库相同的 Vue SPA（media/webview/，由根目录 pnpm build:vscode 产出）：
  * - unimap.open 命令 → 面板（panel 模式）
@@ -1021,12 +1021,12 @@ async function refreshServerStatus(silent = false): Promise<void> {
         mapsViewRef?.refresh()
     } catch (err) {
         serverStatusItem.text = '$(plug) UniMap Server 离线'
-        serverStatusItem.tooltip = `无法连接 UniEngine Server（${gatewayClient().currentServerUrl}）\n${gatewayErrorMessage(err)}\n可先执行 uni server start 启动本地实例，或配置远端地址\n点击配置服务端地址`
+        serverStatusItem.tooltip = `无法连接 UniGateway（${gatewayClient().currentServerUrl}）\n${gatewayErrorMessage(err)}\n可先执行 uni server start 启动本地实例，或配置远端地址\n点击配置服务端地址`
         serverStatusItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground')
         serverStatusItem.command = 'unimap.setServerUrl'
         mapsViewRef?.refresh()
         if (!silent) {
-            void vscode.window.showWarningMessage(`UniMap：无法连接 UniEngine Server（${gatewayClient().currentServerUrl}）。可先执行 uni server start，或配置远端地址。`, '配置服务端').then(picked => {
+            void vscode.window.showWarningMessage(`UniMap：无法连接 UniGateway（${gatewayClient().currentServerUrl}）。可先执行 uni server start，或配置远端地址。`, '配置服务端').then(picked => {
                 if (picked === '配置服务端') void serverUrlDialog()
             })
         }
@@ -1555,7 +1555,7 @@ export function activate(context: vscode.ExtensionContext): void {
                 mapsView.refresh()
                 void vscode.window.showInformationMessage(`UniMap: 服务端已就绪（${summary.serverUrl}，Vault「${summary.vaultName}」，${summary.mapCount} 篇导图）`)
             } catch (err) {
-                void vscode.window.showErrorMessage(`连接 UniEngine Server 失败: ${gatewayErrorMessage(err)}`)
+                void vscode.window.showErrorMessage(`连接 UniGateway 失败: ${gatewayErrorMessage(err)}`)
             }
         }),
         vscode.commands.registerCommand('unimap.vaultInfo', async () => {

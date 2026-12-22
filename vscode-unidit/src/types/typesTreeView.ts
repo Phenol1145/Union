@@ -88,9 +88,9 @@ export function buildTypesTreeNodes(
         return [
             {
                 kind: 'placeholder',
-                label: '未连接 UniEngine',
+                label: '未连接 UniGateway',
                 description: '点击刷新重试',
-                tooltip: errorMessage || '无法获取类型列表，请确认 UniEngine 已启动后刷新。',
+                tooltip: errorMessage || '无法获取类型列表，请确认 UniGateway 已启动后刷新。',
                 contextValue: 'typePlaceholder',
             },
         ]

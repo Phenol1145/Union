@@ -290,14 +290,14 @@ export class ZoteroPdfEditorProvider
               vscode.window.setStatusBarMessage('$(check) 高亮批注已同步写入 UniMaterials', 2500);
             } catch (err) {
               this.outputChannel.appendLine(
-                `[WARN] Failed persisting annotation to UniEngine: ${(err as Error).message}`
+                `[WARN] Failed persisting annotation to UniDataEngine: ${(err as Error).message}`
               );
               await webviewPanel.webview.postMessage({
                 type: 'annotationLocalOnly',
                 tempId: msg.tempId,
               });
               vscode.window.setStatusBarMessage(
-                '$(warning) UniEngine 服务暂不可达，批注仅保留在当前会话',
+                '$(warning) UniGateway 服务暂不可达，批注仅保留在当前会话',
                 4000
               );
             }

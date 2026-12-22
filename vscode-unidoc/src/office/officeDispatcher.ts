@@ -72,7 +72,7 @@ export function parseOfficeBuffer(buffer: Buffer, fileName: string): OfficeDocum
 }
 
 /**
- * 将电子表格工作表一键同步/转入远端 `tables` 数据集（UniEngine Gateway dataset.save）
+ * 将电子表格工作表一键同步/转入远端 `tables` 数据集（UniGateway dataset.save）
  */
 export function buildSheetDatasetPayload(
     datasetId: string,

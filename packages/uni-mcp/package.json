@@ -1,7 +1,7 @@
 {
   "name": "@uni/uni-mcp",
   "version": "0.1.0",
-  "description": "Union 独立纯协议 MCP 前端（零 VSCode 依赖，经由 @uni/gateway-client 路由至 UniEngine Gateway）",
+  "description": "Union 独立纯协议 MCP 前端（零 VSCode 依赖，经由 @uni/gateway-client 路由至 UniGateway）",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

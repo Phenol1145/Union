@@ -33,7 +33,7 @@ function formatSlotValueType(valueType: SlotValueType): string {
 const CANONICAL_MULTIPLICITIES = new Set<UnionTypeMultiplicity>(['1', '?', '*', '+'])
 
 /**
- * 将槽位重数规范化为 UniEngine 支持的 4 种标准重数（`'1' | '?' | '*' | '+'`）。
+ * 将槽位重数规范化为 UniDataEngine 支持的 4 种标准重数（`'1' | '?' | '*' | '+'`）。
  * 兼容旧版别名：`'one' -> '1'`，`'many' -> '*'`；其他非法值返回 `undefined`。
  */
 export function normalizeSlotMultiplicity(raw?: string): UnionTypeMultiplicity | undefined {

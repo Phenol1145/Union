@@ -10,7 +10,7 @@
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
-pnpm --filter @uni/uniengine... run build
+pnpm --filter @uni/unidataengine... run build
 python3 -m venv .venv
 . .venv/bin/activate
 python3 -m pip install -r packages/uniengine/bin/requirements-paged.txt

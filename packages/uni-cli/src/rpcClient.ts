@@ -1,5 +1,5 @@
 /**
- * UniEngine Gateway 运行态 HTTP / RPC 客户端与纯文本表格格式化工具
+ * UniGateway 运行态 HTTP / RPC 客户端与纯文本表格格式化工具
  *
  * 用于 `ue health` / `ue sync` / `ue cypher` / `ue sql` / `ue rpc` / `ue meta` 等直连命令：
  * - 自动从 `~/.union/active-server.json` 解析 `serverUrl` 与 `token`

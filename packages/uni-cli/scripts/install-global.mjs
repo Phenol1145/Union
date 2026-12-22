@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * install-global.mjs - 将 ue / uniengine / uni 三个命令软链安装到目标 bin 目录
+ * install-global.mjs - 将 UniDataEngine CLI 与兼容命令软链安装到目标 bin 目录
  *
  * 用法:
  *   node scripts/install-global.mjs [--bin-dir <dir>]
@@ -12,7 +12,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const LINK_NAMES = ['ue', 'uniengine', 'uni'];
+const LINK_NAMES = Object.keys(JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).bin);
 
 function expandHome(p) {
   if (p === '~') return os.homedir();
@@ -98,7 +98,7 @@ function main() {
     console.log(`  export PATH="${binDir}:$PATH"`);
   } else {
     console.log('');
-    console.log('已就绪: 可直接执行 ue --help / uniengine --help / uni --help');
+    console.log(`已就绪: 可直接执行 ${LINK_NAMES.map(name => name + ' --help').join(' / ')}`);
   }
 }
 

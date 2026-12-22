@@ -10,7 +10,7 @@
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm --filter @uni/uniengine... run build
+pnpm --filter @uni/unidataengine... run build
 ```
 
 此后每次演示只需一条无界面命令。末尾的 `outDir` 给出本次临时输出目录。

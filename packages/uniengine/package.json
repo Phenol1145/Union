@@ -1,7 +1,7 @@
 {
-  "name": "@uni/uniengine",
+  "name": "@uni/unidataengine",
   "version": "0.1.0",
-  "description": "Union 统一生产力与智能体操作系统核心引擎（收敛导图内核、公共真理层、PTC执行与自主专家集群）",
+  "description": "UniDataEngine · Union 数据、类型、修订和制品后端",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -162,7 +162,8 @@
     "serve": "npm run build && node bin/uniengine-server.mjs"
   },
   "bin": {
-    "uniengine-server": "bin/uniengine-server.mjs"
+    "uniengine-server": "bin/uniengine-server.mjs",
+    "unidataengine-server": "bin/uniengine-server.mjs"
   },
   "dependencies": {
     "@uni/pi-agent": "workspace:*",

@@ -1,7 +1,7 @@
 {
   "name": "@union/dsh-plugin-unimap",
   "version": "0.1.0",
-  "description": "Native DSH Cordis tool plugin exposing UniMap vault file listing, raw text read/write, and UMT schema inspection via UniEngine Gateway RPC.",
+  "description": "Native DSH Cordis tool plugin exposing UniMap vault file listing, raw text read/write, and UMT schema inspection via UniGateway RPC.",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",

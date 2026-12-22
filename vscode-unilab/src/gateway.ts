@@ -12,7 +12,7 @@ import {
 } from '@uni/gateway-client'
 
 /**
- * UniEngine Gateway client wiring for UniLab (thin-client core).
+ * UniGateway client wiring for UniLab (thin-client core).
  *
  * - Config fallback: `unilab.serverUrl` -> `unimap.serverUrl` -> `'auto'`
  * - All lab.* and ptc.* operations go through GatewayRemoteClient
@@ -150,7 +150,7 @@ export async function fetchLabOverview(): Promise<LabOverviewSnapshot> {
 export function gatewayErrorMessage(err: unknown): string {
     if (err instanceof GatewayClientError) {
         if (err.code === 'NETWORK_ERROR') {
-            return `${err.message}. Ensure UniEngine Server is running (uni server start, or configure unilab.serverUrl).`
+            return `${err.message}. Ensure UniGateway is running (uni server start, or configure unilab.serverUrl).`
         }
         return err.message
     }

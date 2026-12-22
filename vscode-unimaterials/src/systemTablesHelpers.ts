@@ -4,7 +4,7 @@
  * - 系统表清单：
  *   1. `vault_plugin_mounts` — Vault-插件映射表 (`UniMaterials/tables/vault_plugin_mounts.ustd`)
  *   2. `vault_files` — 全局文件/文件夹表 (`UniMaterials/tables/vault_files.ustd`)
- * - 所有新 RPC 均经 `client.call(ns, method, params)` 调用，当远端 UniEngine Server 尚未重启或
+ * - 所有新 RPC 均经 `client.call(ns, method, params)` 调用，当远端 UniGateway 尚未重启或
  *   未实现新接口时自动平滑降级，不影响主流程使用。
  */
 
@@ -496,7 +496,7 @@ export async function syncDatasetDbFiles(client: GenericRpcClient): Promise<Sync
             totalCount: 0,
             paths: [],
             fallback: true,
-            message: '当前 UniEngine Server 尚未启用 dataset.syncFiles，重启服务端后可自动同步 .ustd / .usgd 文件。',
+            message: '当前 UniGateway 尚未启用 dataset.syncFiles，重启服务端后可自动同步 .ustd / .usgd 文件。',
         }
     }
 }

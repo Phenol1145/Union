@@ -865,7 +865,7 @@ export function buildBrowserHtml(nonce: string, cspSource: string, title = 'UniS
           <button id="tabBtnObserver" class="top-tab usr-btn-ico" type="button" role="tab" aria-selected="false" data-tab="observer">${svgIcon('eye')}<span>Agent 检索观察</span></button>
         </nav>
       </div>
-      <div id="connBadge" class="conn-badge" title="UniEngine Gateway 连接状态">
+      <div id="connBadge" class="conn-badge" title="UniGateway 连接状态">
         <span id="connDot" class="status-dot"></span>
         <span id="connLabel">连接中</span>
       </div>
@@ -1143,7 +1143,7 @@ export function buildBrowserHtml(nonce: string, cspSource: string, title = 'UniS
       label.textContent = state.connected ? '在线' : '离线';
     }
     if (badge) {
-      badge.title = state.serverUrl || 'UniEngine Gateway';
+      badge.title = state.serverUrl || 'UniGateway';
     }
   }
 

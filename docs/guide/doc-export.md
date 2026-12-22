@@ -5,7 +5,7 @@
 在仓库根目录运行下面的命令。它会在新的临时目录生成同一份报告的两个独立文件。生成进程会退出，随后移走合成来源。两个文件可分别复制、断网打开，不需要运行 Union。
 
 ```sh
-pnpm --filter @uni/uniengine... run build
+pnpm --filter @uni/unidataengine... run build
 demo=$(mktemp -d)
 node packages/uniengine/test/docExport.fixture.mjs "$demo"
 mv "$demo/HOST_ONLY" "$demo/detached"

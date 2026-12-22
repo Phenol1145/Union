@@ -12,7 +12,8 @@ export default defineConfig({
       // UniPointer 通用指针契约（源码直连，同上）
       '@uni/unidataset/pointer': resolve(__dirname, 'packages/unidataset/src/pointer/index.ts'),
       '@uni/unidataset/medium': resolve(__dirname, 'packages/unidataset/src/medium/index.ts'),
-      // UniEngine 统一核心引擎（源码直连）
+      // Both package names must resolve to the same module in web builds.
+      '@uni/unidataengine': resolve(__dirname, 'packages/uniengine/src/index.ts'),
       '@uni/uniengine': resolve(__dirname, 'packages/uniengine/src/index.ts'),
       // 导图引擎（源码直连：纯类型 + 纯函数，无 Node 依赖）
       '@uni/unimap-engine/sdk': resolve(__dirname, 'packages/unimap-engine/src/sdk/index.ts'),

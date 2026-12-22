@@ -51,7 +51,7 @@ export class ResourceLeafItem extends vscode.TreeItem {
         this.description = sourceLabel
         const locationDesc =
             resolved?.source === 'gateway'
-                ? 'UniEngine KernelDatasetStore (kernels.db)'
+                ? 'UniDataEngine KernelDatasetStore (kernels.db)'
                 : resolved?.filePath || 'N/A'
         this.tooltip = `Protocol URI: ${resource.protocolUri}\nCategory: ${resource.category}\nTarget: ${resource.targetId}\nAnchor: ${resource.anchor || 'None'}\nSource: ${sourceLabel}\nLocation: ${locationDesc}`
 

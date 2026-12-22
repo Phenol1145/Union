@@ -157,18 +157,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const res = await vscode.window.withProgress(
         {
           location: vscode.ProgressLocation.Notification,
-          title: 'UniConsole: 正在安全保存并重启 UniEngine...',
+          title: 'UniConsole: 正在安全保存并重启 UniGateway...',
           cancellable: false,
         },
         async () => sessionCoordinator.safeSaveAndRestart(cliRunner!, rpcMonitor)
       );
       if (res.ok) {
         void vscode.window.showInformationMessage(
-          `UniEngine 安全重启完成（已恢复 ${res.restoredCount} 个页面）`
+          `UniGateway 安全重启完成（已恢复 ${res.restoredCount} 个页面）`
         );
       } else {
         void vscode.window.showErrorMessage(
-          `UniEngine 安全重启未完全成功: ${res.error || '未知错误'}`
+          `UniGateway 安全重启未完全成功: ${res.error || '未知错误'}`
         );
       }
     }),

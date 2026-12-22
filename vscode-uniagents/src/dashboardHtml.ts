@@ -16,7 +16,7 @@ function createNonce(): string {
  * - meta：监督树（默认首屏 — PID 0 看门狗、DSH 微内核、Actor .um 监督树、实时调度与时间轴）
  * - metaops：会话操作（合并元操作与归档恢复：3 态生命周期 激活/静默/归档、剪裁、区间压缩、定点分叉与恢复/清除）
  * - presets：DSH Agent 预设（含唯一面向用户的 Kernel 策略配置）与 DSH profile 插件（含官方 LLM 适配器）
- * - settings：模型与服务设置（UniEngine Server、模型配置档案 CRUD、SecretStorage 密钥、连通性自检）
+ * - settings：模型与服务设置（UniGateway、模型配置档案 CRUD、SecretStorage 密钥、连通性自检）
  * - telemetry：遥测与记忆图谱（全局指标、会话日志、三轨甘特、词云、Phase 3C 持久化记忆与 Pointer Cypher）
  *
  * 安全与样式约束：
@@ -5096,7 +5096,7 @@ export function getDashboardHtml(
       const modelSel = document.getElementById('dshModelSelect');
       const modelId = (modelSel && modelSel.value) || selectedDshModelId || (p && p.defaultModel) || '';
       document.getElementById('settingsCheckResult').innerHTML =
-        '<div class="muted-text">正在检测：UniEngine Server → DSH Provider 目录 → API Key 凭证 → Provider Endpoint...</div>';
+        '<div class="muted-text">正在检测：UniGateway → DSH Provider 目录 → API Key 凭证 → Provider Endpoint...</div>';
       vscode.postMessage({
         command: 'runReadinessCheck',
         provider: p ? p.id : '',

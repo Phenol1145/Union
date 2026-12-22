@@ -1,7 +1,7 @@
 {
   "name": "unimanager",
   "displayName": "UniManager",
-  "description": "UniManager thin-client VSCode extension for Plane-compatible project management, Kanban boards, cycles, roadmaps, UniAgents dispatch, and UniEngine Gateway sync",
+  "description": "UniManager thin-client VSCode extension for Plane-compatible project management, Kanban boards, cycles, roadmaps, UniAgents dispatch, and UniGateway sync",
   "version": "0.4.0",
   "publisher": "union",
   "repository": {
@@ -112,12 +112,12 @@
       },
       {
         "command": "unimanager.setServerUrl",
-        "title": "UniManager: Configure UniEngine Server URL",
+        "title": "UniManager: Configure UniGateway URL",
         "icon": "$(cloud)"
       },
       {
         "command": "unimanager.checkServer",
-        "title": "UniManager: Reconnect UniEngine Server",
+        "title": "UniManager: Reconnect UniGateway",
         "icon": "$(plug)"
       }
     ],
@@ -166,7 +166,7 @@
         "unimanager.serverUrl": {
           "type": "string",
           "default": "auto",
-          "markdownDescription": "UniEngine Server URL (`POST /rpc` + `WS /ws`). Defaults to `auto` (falls back through `unimanager.serverUrl` -> `unimap.serverUrl` -> active server discovery `~/.union/active-server.json` -> `http://127.0.0.1:47290`)."
+          "markdownDescription": "UniGateway URL (`POST /rpc` + `WS /ws`). Defaults to `auto` (falls back through `unimanager.serverUrl` -> `unimap.serverUrl` -> active server discovery `~/.union/active-server.json` -> `http://127.0.0.1:47290`)."
         }
       }
     }

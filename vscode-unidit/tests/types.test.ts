@@ -260,7 +260,7 @@ describe('Wave 1: UniDit Union Type & Template Hub', () => {
             const offline = buildTypesTreeNodes([], 'offline', 'Method not found')
             assert.strictEqual(offline.length, 1)
             assert.strictEqual(offline[0].kind, 'placeholder')
-            assert.strictEqual(offline[0].label, '未连接 UniEngine')
+            assert.strictEqual(offline[0].label, '未连接 UniGateway')
 
             const empty = buildTypesTreeNodes([], 'online')
             assert.strictEqual(empty.length, 1)

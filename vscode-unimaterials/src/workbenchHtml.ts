@@ -2011,7 +2011,7 @@ export function buildWorkbenchHtml(nonce: string, initialTitle = 'UniStorage 三
     if (badge) {
       var online = Boolean(state.serverUrl || state.info);
       badge.textContent = online ? '已连接' : '离线';
-      badge.title = state.serverUrl ? ('UniEngine Server: ' + state.serverUrl) : (online ? 'UniEngine Server 已连接' : 'UniEngine Server 未连接');
+      badge.title = state.serverUrl ? ('UniGateway: ' + state.serverUrl) : (online ? 'UniGateway 已连接' : 'UniGateway 未连接');
     }
 
     renderMountsBar();
@@ -2416,7 +2416,7 @@ export function buildWorkbenchHtml(nonce: string, initialTitle = 'UniStorage 三
     var box = document.getElementById('tripleDirBox');
     box.textContent = '';
     if (!state.info) {
-      box.appendChild(el('div', 'um-muted', '未连接 UniEngine Server'));
+      box.appendChild(el('div', 'um-muted', '未连接 UniGateway'));
       return;
     }
     var c = state.info.counts || {};

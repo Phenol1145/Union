@@ -1,7 +1,7 @@
 {
   "name": "unilab",
   "displayName": "UniLab",
-  "description": "UniLab thin-client VSCode extension for tool-call observability, analytics charts, and persistent IPython notebook & variable inspection via UniEngine Gateway",
+  "description": "UniLab thin-client VSCode extension for tool-call observability, analytics charts, and persistent IPython notebook & variable inspection via UniGateway",
   "version": "0.2.4",
   "publisher": "union",
   "repository": {
@@ -74,12 +74,12 @@
       },
       {
         "command": "unilab.setServerUrl",
-        "title": "UniLab: Configure UniEngine Server URL",
+        "title": "UniLab: Configure UniGateway URL",
         "icon": "$(cloud)"
       },
       {
         "command": "unilab.checkServer",
-        "title": "UniLab: Reconnect UniEngine Server",
+        "title": "UniLab: Reconnect UniGateway",
         "icon": "$(plug)"
       }
     ],
@@ -123,7 +123,7 @@
         "unilab.serverUrl": {
           "type": "string",
           "default": "auto",
-          "markdownDescription": "UniEngine Server URL (`POST /rpc` + `WS /ws`). Defaults to `auto` (falls back through `unilab.serverUrl` -> `unimap.serverUrl` -> active server discovery `~/.union/active-server.json` -> `http://127.0.0.1:47290`)."
+          "markdownDescription": "UniGateway URL (`POST /rpc` + `WS /ws`). Defaults to `auto` (falls back through `unilab.serverUrl` -> `unimap.serverUrl` -> active server discovery `~/.union/active-server.json` -> `http://127.0.0.1:47290`)."
         }
       }
     }

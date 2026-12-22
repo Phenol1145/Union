@@ -48,7 +48,7 @@ import { gatewayClient } from './gateway'
 /**
  * Vault / Dataset / Pointer 远端存储适配层（薄客户端）
  *
- * 全部读写经 GatewayRemoteClient.vault.* / dataset.* / pointer.* / product.* / unidit.* 命名空间抵达 UniEngine Server；
+ * 全部读写经 GatewayRemoteClient.vault.* / dataset.* / pointer.* / product.* / unidit.* 命名空间抵达 UniGateway；
  * 本地零文件系统操作、零转换算法计算、零 `.unimap/datasets/` 物理路径假设。
  * 路径模型：vault 相对路径（正斜杠）。
  */
@@ -118,7 +118,7 @@ export function safeDirPath(dir: string): string {
 export function gatewayErrorMessage(err: unknown): string {
     if (err instanceof GatewayClientError) {
         if (err.code === 'NETWORK_ERROR') {
-            return `${err.message}。请确认 UniEngine Server 已启动（uni server start，或显式配置 unimap.serverUrl）`
+            return `${err.message}。请确认 UniGateway 已启动（uni server start，或显式配置 unimap.serverUrl）`
         }
         return err.message
     }
@@ -252,7 +252,7 @@ function pathOf(mapPath: string): string {
     return idx >= 0 ? mapPath.slice(0, idx) : ''
 }
 
-/** 节点拆分为文件夹与子导图（核心计算在服务端 UniEngine 完成） */
+/** 节点拆分为文件夹与子导图（核心计算在服务端 UniDataEngine 完成） */
 export async function splitMapNodeToFolder(
     file: string,
     nodeId: string,
@@ -266,7 +266,7 @@ export async function splitMapNodeToFolder(
     return { folderPath: res.folderPath, createdFiles: res.createdFiles }
 }
 
-/** 文件夹聚合为导图（核心计算在服务端 UniEngine 完成） */
+/** 文件夹聚合为导图（核心计算在服务端 UniDataEngine 完成） */
 export async function convertFolderToMap(dir: string): Promise<{ file: string; document: unknown }> {
     return gatewayClient().vault.folderToMap({ dir: safeDirPath(dir) })
 }

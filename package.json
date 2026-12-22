@@ -19,7 +19,6 @@
   },
   "dependencies": {
     "@uni/presentation": "workspace:*",
-    "@uni/uniengine": "workspace:*",
     "@uni/unimap-engine": "workspace:*",
     "dexie": "^4.0.10",
     "highlight.js": "^11.12.0",
@@ -31,7 +30,8 @@
     "pinia": "^2.3.0",
     "shiki": "^4.6.0",
     "uuid": "^11.0.4",
-    "yaml": "^2.9.1"
+    "yaml": "^2.9.1",
+    "@uni/unidataengine": "workspace:*"
   },
   "devDependencies": {
     "@types/katex": "^0.16.8",
@@ -49,7 +49,8 @@
     "vitepress": "^1.6.4",
     "vitest": "^5.1.0",
     "vue": "^3.5.26",
-    "vue-tsc": "^2.2.0"
+    "vue-tsc": "^2.2.0",
+    "@uni/uniengine": "workspace:*"
   },
   "keywords": [
     "mindmap",

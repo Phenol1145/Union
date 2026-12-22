@@ -105,16 +105,16 @@
             <div class="offline-badge">
               <PlugZap :size="20" />
             </div>
-            <h3 class="offline-title">UniEngine Gateway 未连接</h3>
+            <h3 class="offline-title">UniGateway 未连接</h3>
             <p class="offline-desc">
-              当前画布运行在离线 IndexedDB 兜底模式。启动本地或远端 UniEngine Server 后，即可解锁
+              当前画布运行在离线 IndexedDB 兜底模式。启动本地或远端 UniGateway 后，即可解锁
               Vault 直连存储以及 Pointer / Cards / Quote / Agents 多模块工作台。
             </p>
 
             <div class="cmd-card">
               <div class="cmd-label">
                 <Terminal :size="12" />
-                <span>在终端启动 UniEngine Gateway</span>
+                <span>在终端启动 UniGateway</span>
               </div>
               <div class="cmd-row">
                 <code>uni server start</code>
@@ -159,7 +159,7 @@
         <div class="modal-head">
           <div class="modal-title">
             <Plug :size="15" />
-            <span>UniEngine Gateway 连接配置</span>
+            <span>UniGateway 连接配置</span>
           </div>
           <button class="drawer-icon-btn" @click="settingsOpen = false">
             <X :size="15" />
@@ -190,7 +190,7 @@
           </label>
 
           <div v-if="gatewayConnected && gatewayHealth" class="diag-box ok">
-            <div><strong>状态：</strong>在线 ({{ gatewayHealth.service ?? 'uniengine-gateway' }} v{{ gatewayHealth.version ?? '0.1.0' }})</div>
+            <div><strong>状态：</strong>在线 ({{ gatewayHealth.displayName ?? 'UniGateway' }} v{{ gatewayHealth.version ?? '0.1.0' }})</div>
             <div v-if="gatewayHealth.vaultName"><strong>活跃 Vault：</strong>{{ gatewayHealth.vaultName }}</div>
             <div v-if="gatewayHealth.vaultRoot" class="mono"><strong>路径：</strong>{{ gatewayHealth.vaultRoot }}</div>
             <div v-if="typeof gatewayHealth.methods === 'number'"><strong>已注册 RPC 方法：</strong>{{ gatewayHealth.methods }}</div>
@@ -297,9 +297,9 @@ const activeVaultLabel = computed(() => {
 const statusTooltip = computed(() => {
   if (gatewayConnected.value) {
     const root = gatewayHealth.value?.vaultRoot ? `\nVault: ${gatewayHealth.value.vaultRoot}` : ''
-    return `UniEngine Gateway 在线 (${gatewayUrl.value})${root}`
+    return `UniGateway 在线 (${gatewayUrl.value})${root}`
   }
-  return `UniEngine Gateway 未连接 (${gatewayUrl.value})，点击配置`
+  return `UniGateway 未连接 (${gatewayUrl.value})，点击配置`
 })
 
 function selectModule(tab: ModuleTabId) {

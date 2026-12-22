@@ -5,7 +5,7 @@ import { gatewayClient, gatewayErrorMessage } from './gateway'
 /**
  * UniAnki Phase 5 跨模态血缘溯源检视器（Pointer Lineage）
  *
- * 经 UniEngine Gateway Pointer Kernel 查询卡片笔记的：
+ * 经 UniGateway Pointer Kernel 查询卡片笔记的：
  * 1. `pointer.resolvePointer` — 解析 `unianki://note/<id>`（兼容 `unicard://note/<id>`）或 `ptr:...` 节点本体
  * 2. `pointer.whereUsed` — 反查归属牌组（`card.deck` via `compose`）及上层复用结构
  * 3. `pointer.cypher` — 遍历 `DERIVED_FROM` 跨模态血缘边（源摘录 / 论文 / 导图 / 文档节点）
@@ -173,7 +173,7 @@ function buildLineageReport(params: {
         '# UniAnki 跨模态血缘溯源报告 (Pointer Lineage)',
         '',
         `- **查询目标**: \`${query}\``,
-        `- **UniEngine Server**: \`${serverUrl}\``,
+        `- **UniGateway**: \`${serverUrl}\``,
         `- **生成时间**: ${new Date().toLocaleString()}`,
         '',
     ]

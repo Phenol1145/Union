@@ -1,7 +1,7 @@
 {
   "name": "unidit",
   "displayName": "UniDit (Augmented Input & Smart Completion)",
-  "description": "UniDit 强化输入中枢与跨制品多态绑定薄客户端——经 UniEngine Gateway 远端协同",
+  "description": "UniDit 强化输入中枢与跨制品多态绑定薄客户端——经 UniGateway 远端协同",
   "version": "0.5.2",
   "publisher": "union",
   "repository": {
@@ -529,7 +529,7 @@
         "unidit.serverUrl": {
           "type": "string",
           "default": "",
-          "markdownDescription": "UniEngine Server 地址。留空回落 `unimap.serverUrl`（默认 `http://127.0.0.1:47290`）。"
+          "markdownDescription": "UniGateway 地址。留空回落 `unimap.serverUrl`（默认 `http://127.0.0.1:47290`）。"
         }
       }
     }

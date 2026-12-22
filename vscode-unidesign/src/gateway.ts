@@ -16,7 +16,7 @@ import {
 } from '@uni/gateway-client'
 
 /**
- * UniEngine Gateway client wiring for UniDesign (thin-client core).
+ * UniGateway client wiring for UniDesign (thin-client core).
  *
  * - Config fallback: `unidesign.serverUrl` -> `unimap.serverUrl` -> `'auto'`
  * - All design.* and materials.* operations go through GatewayRemoteClient
@@ -189,7 +189,7 @@ export async function fetchDesignOverview(): Promise<DesignOverviewSnapshot> {
 export function gatewayErrorMessage(err: unknown): string {
     if (err instanceof GatewayClientError) {
         if (err.code === 'NETWORK_ERROR') {
-            return `${err.message}. Ensure UniEngine Server is running (uni server start, or configure unidesign.serverUrl).`
+            return `${err.message}. Ensure UniGateway is running (uni server start, or configure unidesign.serverUrl).`
         }
         return err.message
     }

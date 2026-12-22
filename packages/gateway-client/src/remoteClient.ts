@@ -1,5 +1,5 @@
 /**
- * GatewayRemoteClient - UniEngine Gateway 纯前端远程客户端
+ * GatewayRemoteClient - UniGateway 纯前端远程客户端
  *
  * - 请求通道：标准 fetch → POST ${serverUrl}/rpc（JSON 线协议）
  * - 事件通道：标准 WebSocket → ${wsUrl}/ws（自动重连 + 指数退避）
@@ -7,7 +7,7 @@
  *   （UNI_SERVER_URL → ~/.union/active-server.json 健康探活自愈 → 默认兜底），
  *   活跃实例切换（uni server use）后无需重建客户端即可无缝迁移。
  * - 零本地 C++ / Node 原生绑定依赖：浏览器、VSCode Webview、扩展宿主均可运行，
- *   UniEngine 在另一台电脑上时只需把 serverUrl 配置为远端 IP。
+ *   UniGateway 在另一台电脑上时只需把 serverUrl 配置为远端 IP。
  */
 import {
   DiscoveryOptions,
@@ -48,14 +48,14 @@ import {
   UniditApi,
   VaultApi,
 } from './types.js';
-import { DEFAULT_UNIENGINE_SERVER_URL, NormalizedEndpoints, normalizeServerUrl } from './urlUtil.js';
+import { DEFAULT_UNIGATEWAY_SERVER_URL, NormalizedEndpoints, normalizeServerUrl } from './urlUtil.js';
 import { RawWsChannel, WsFactory, defaultWsFactory } from './wsChannel.js';
 
-export { DEFAULT_UNIENGINE_SERVER_URL, normalizeServerUrl } from './urlUtil.js';
+export { DEFAULT_UNIGATEWAY_SERVER_URL, DEFAULT_UNIENGINE_SERVER_URL, normalizeServerUrl } from './urlUtil.js';
 
 export interface GatewayRemoteOptions {
   /**
-   * UniEngine Server 地址（http(s)://host:port）。
+   * UniGateway 地址（http(s)://host:port）。
    * 传入 'auto' 或省略：经 discovery 自动发现活跃实例（免配置连通）；
    * 显式 URL 优先级最高，直接绑定。
    */
@@ -143,7 +143,7 @@ export class GatewayRemoteClient {
       fetchFn: options.discovery?.fetchFn ?? this.fetchFn,
     };
     this.endpoints = normalizeServerUrl(
-      this.autoDiscovery ? DEFAULT_UNIENGINE_SERVER_URL : options.serverUrl!
+      this.autoDiscovery ? DEFAULT_UNIGATEWAY_SERVER_URL : options.serverUrl!
     );
     this.boundUrl = this.autoDiscovery ? null : this.endpoints.httpBase;
 
@@ -845,7 +845,7 @@ export class GatewayRemoteClient {
       clearTimeout(timer);
       const reason = err instanceof Error ? err.message : String(err);
       const code: GatewayErrorCode = /abort/i.test(reason) ? 'TIMEOUT' : 'NETWORK_ERROR';
-      throw new GatewayClientError(code, `无法连接 UniEngine Server (${endpoints.httpBase}): ${reason}`);
+      throw new GatewayClientError(code, `无法连接 UniGateway (${endpoints.httpBase}): ${reason}`);
     }
     clearTimeout(timer);
 

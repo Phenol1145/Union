@@ -210,22 +210,22 @@ export class McpToolsRegistry {
       },
       {
         name: 'unimcp_ptc_execute',
-        description: 'Proxy programmatic code execution (PTC) to UniEngine Gateway (`ptc.execute`). Does not execute code locally in the VSCode extension host; requires UniEngine Server (`uni server start`). Supports bash, python, and node ("typescript" maps to "node"). For standalone external agents, use `@uni/uni-mcp`.',
+        description: 'Proxy programmatic code execution (PTC) to UniGateway (`ptc.execute`). Does not execute code locally in the VSCode extension host; requires UniGateway (`uni server start`). Supports bash, python, and node ("typescript" maps to "node"). For standalone external agents, use `@uni/uni-mcp`.',
         inputSchema: {
           type: 'object',
           properties: {
             language: {
               type: 'string',
               enum: ['bash', 'python', 'node', 'typescript'],
-              description: 'Target execution language/runtime on UniEngine Gateway ("typescript" is normalized to "node").'
+              description: 'Target execution language/runtime on UniGateway ("typescript" is normalized to "node").'
             },
             code: {
               type: 'string',
-              description: 'Command or multi-line script block to execute via UniEngine Gateway.'
+              description: 'Command or multi-line script block to execute via UniGateway.'
             },
             stateful: {
               type: 'boolean',
-              description: 'Whether to attach to a persistent stateful session on UniEngine Gateway. Defaults to false.',
+              description: 'Whether to attach to a persistent stateful session on UniGateway. Defaults to false.',
               default: false
             },
             batch: {
@@ -235,16 +235,16 @@ export class McpToolsRegistry {
             },
             blocking: {
               type: 'boolean',
-              description: 'Whether to wait for synchronous execution (UniEngine Gateway enforces blocking=true). Defaults to true.',
+              description: 'Whether to wait for synchronous execution (UniGateway enforces blocking=true). Defaults to true.',
               default: true
             },
             sessionId: {
               type: 'string',
-              description: 'Optional ID of the persistent session on UniEngine Gateway.'
+              description: 'Optional ID of the persistent session on UniGateway.'
             },
             timeoutMs: {
               type: 'number',
-              description: 'Timeout in milliseconds (bounded by UniEngine Gateway PTC limits, default 10000ms, max 60000ms).'
+              description: 'Timeout in milliseconds (bounded by UniGateway PTC limits, default 10000ms, max 60000ms).'
             }
           },
           required: ['language', 'code']
@@ -252,7 +252,7 @@ export class McpToolsRegistry {
       },
       {
         name: 'unimcp_ptc_health',
-        description: 'Query UniEngine Gateway PTC runtime health (`ptc.health`): node/python/bash runtime availability and versions, active session IDs, and timeout bounds.',
+        description: 'Query UniGateway PTC runtime health (`ptc.health`): node/python/bash runtime availability and versions, active session IDs, and timeout bounds.',
         inputSchema: {
           type: 'object',
           properties: {}
@@ -314,7 +314,7 @@ export class McpToolsRegistry {
       },
       {
         name: 'uniagents_dispatch',
-        description: 'Proxy autonomous specialist task dispatch to UniEngine Gateway (`agents.dispatch`: coding, research, design, verification) and receive a trackable unisess pointer.',
+        description: 'Proxy autonomous specialist task dispatch to UniGateway (`agents.dispatch`: coding, research, design, verification) and receive a trackable unisess pointer.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -342,7 +342,7 @@ export class McpToolsRegistry {
       },
       {
         name: 'uniagents_status',
-        description: 'Query status and output pointers of a UniAgents task via UniEngine Gateway by ID or taskPointer (unisess://agent_task/...).',
+        description: 'Query status and output pointers of a UniAgents task via UniGateway by ID or taskPointer (unisess://agent_task/...).',
         inputSchema: {
           type: 'object',
           properties: {

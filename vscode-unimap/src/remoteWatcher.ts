@@ -45,7 +45,7 @@ export class RemoteVaultWatcher implements vscode.Disposable {
             if (ev.type === 'vault-switched') {
                 if (ev.client === CLIENT_ID) return // 自写回声：由 switchVaultDialog 自行刷新
                 void vscode.window.showInformationMessage(
-                    `UniEngine Server 已被其他客户端切换到 Vault「${ev.payload.name ?? ev.payload.root ?? ''}」，列表已刷新。`,
+                    `UniGateway 已被其他客户端切换到 Vault「${ev.payload.name ?? ev.payload.root ?? ''}」，列表已刷新。`,
                 )
                 this.scheduleTreeRefresh('map')
                 this.scheduleDatasetRefresh()

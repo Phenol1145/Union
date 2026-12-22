@@ -1,12 +1,12 @@
 /**
- * ue / uniengine / uni 全局控制面 CLI 全面端到端测试
+ * unidataengine / ue / uniengine / uni 全局控制面 CLI 全面端到端测试
  *
  * 覆盖：
  * 1. 顶层短命令路由（start -d / ls / status / use / restart / logs -n / logs -f / stop）与 server 前缀等价性、默认 Vault 发现
  * 2. 符号链接调用 bin/uni.mjs（临时目录 ue -> bin/uni.mjs 真实进程校验 --version / --help）
  * 3. 对接真实临时 startUniEngineServer（端口 0 + 临时 Vault + kernelsDbPath: ':memory:' + token 鉴权）
  *    端到端校验 health / sync / cypher / sql / rpc / meta (status/slots/spawn/stop/repair)
- * 4. install-global.mjs --bin-dir <tmpDir> 正确创建 ue / uniengine / uni 可执行软链
+ * 4. install-global.mjs --bin-dir <tmpDir> 正确创建新旧命令的可执行软链
  * 5. 零彩色 Unicode Emoji 校验（源码与运行时输出）
  */
 import { after, before, describe, it } from 'node:test';
@@ -153,7 +153,8 @@ describe('ue 符号链接入口与 install-global.mjs', () => {
       assert.equal(EMOJI_RE.test(verOut), false, 'version 输出不得含彩色 Emoji');
 
       const helpOut = execFileSync(ueLink, ['--help'], { encoding: 'utf8' });
-      assert.match(helpOut, /ue - UniEngine/);
+      assert.match(helpOut, /ue - UniDataEngine/);
+      assert.match(helpOut, /UniGateway/);
       assert.match(helpOut, /ue start/);
       assert.match(helpOut, /ue restart/);
       assert.match(helpOut, /ue logs/);
@@ -165,7 +166,7 @@ describe('ue 符号链接入口与 install-global.mjs', () => {
     }
   });
 
-  it('install-global.mjs --bin-dir <tmpDir> 创建 ue / uniengine / uni 三个可执行软链', async () => {
+  it('install-global.mjs --bin-dir <tmpDir> 创建新旧命令的可执行软链', async () => {
     const tmpBin = await fs.mkdtemp(path.join(os.tmpdir(), 'ue-install-global-'));
     try {
       const out = execFileSync(process.execPath, [INSTALL_SCRIPT_PATH, '--bin-dir', tmpBin], {
@@ -179,7 +180,7 @@ describe('ue 符号链接入口与 install-global.mjs', () => {
       const binStat = await fs.stat(realBinPath);
       assert.ok((binStat.mode & 0o111) !== 0, 'bin/uni.mjs 必须具备可执行权限');
 
-      for (const name of ['ue', 'uniengine', 'uni']) {
+      for (const name of ['unidataengine', 'ue', 'uniengine', 'uni']) {
         const linkPath = path.join(tmpBin, name);
         const lstat = await fs.lstat(linkPath);
         assert.ok(lstat.isSymbolicLink(), `${name} 应为符号链接`);
@@ -187,6 +188,7 @@ describe('ue 符号链接入口与 install-global.mjs', () => {
 
         const ver = execFileSync(linkPath, ['--version'], { encoding: 'utf8' });
         assert.match(ver, new RegExp(`^${name} v${UNI_CLI_VERSION.replace(/\./g, '\\.')}`));
+        assert.match(ver, /UniDataEngine/);
       }
     } finally {
       await fs.rm(tmpBin, { recursive: true, force: true });
@@ -210,15 +212,41 @@ describe('ue 顶层短命令生命周期端到端', () => {
         cap(['start', '-d', '--port', String(port), '--vault', vaultRoot], { progName: 'ue' })
       );
       assert.equal(started.code, 0, `start -d 失败: ${started.err}\n${started.out}`);
-      assert.match(started.out, /Uni Server 已启动/);
 
       const registry = createServerRegistry({ stateDir });
       const list1 = await registry.listInstances();
       assert.equal(list1.length, 1);
       const inst1 = list1[0]!;
       trackedPids.add(inst1.pid);
+      assert.match(started.out, /UniDataEngine 已启动/);
       assert.equal(inst1.vaultRoot, vaultRoot);
       assert.equal(await probeHttpHealth(inst1.serverUrl), true);
+
+      // 通过真实命令别名访问同一进程，服务列表不重复注册实例。
+      const binDir = path.join(stateDir, 'bin');
+      execFileSync(process.execPath, [INSTALL_SCRIPT_PATH, '--bin-dir', binDir]);
+      const expectedServices = [
+        { id: 'unigateway', displayName: 'UniGateway' },
+        { id: 'unidataengine', displayName: 'UniDataEngine' },
+      ];
+      for (const name of ['unidataengine', 'ue', 'uniengine', 'uni']) {
+        const command = (...args: string[]) => execFileSync(path.join(binDir, name), args, {
+          encoding: 'utf8',
+          env: { ...process.env, UNI_STATE_DIR: stateDir },
+        });
+        const rows = JSON.parse(command('server', 'list', '--json'));
+        assert.deepEqual(rows.map(row => row.pid), [inst1.pid]);
+        assert.deepEqual(rows[0].services, expectedServices);
+        const health = JSON.parse(command('health', '--json'));
+        assert.equal(health.serverUrl, inst1.serverUrl);
+        assert.equal(health.service, 'uniengine-gateway');
+        assert.equal(health.serviceId, 'unigateway');
+        assert.deepEqual(health.services, expectedServices);
+      }
+      assert.deepEqual(await fs.readdir(registry.instancesDir), [`${inst1.pid}.json`]);
+      const listText = await withEnv({ UNI_STATE_DIR: stateDir }, () => cap(['list']));
+      assert.match(listText.out, /UniGateway/);
+      assert.match(listText.out, /UniDataEngine/);
 
       // 2) ue ls --json 与 ue server list --json 等价
       const lsJson = await withEnv({ UNI_STATE_DIR: stateDir }, () =>
@@ -237,6 +265,8 @@ describe('ue 顶层短命令生命周期端到端', () => {
       );
       assert.equal(statusText.code, 0);
       assert.match(statusText.out, /\[UP\]/);
+      assert.match(statusText.out, /UniDataEngine/);
+      assert.match(statusText.out, /UniGateway/);
 
       const statusJson = await withEnv({ UNI_STATE_DIR: stateDir }, () =>
         cap(['status', '--json'], { progName: 'ue' })
@@ -287,13 +317,13 @@ describe('ue 顶层短命令生命周期端到端', () => {
         cap(['restart'], { progName: 'ue' })
       );
       assert.equal(restarted.code, 0, `restart 失败: ${restarted.err}\n${restarted.out}`);
-      assert.match(restarted.out, /Uni Server 已重启/);
       assert.match(restarted.out, /Health\s*:\s*UP/);
 
       const list2 = await registry.listInstances();
       assert.equal(list2.length, 1);
       const inst2 = list2[0]!;
       trackedPids.add(inst2.pid);
+      assert.match(restarted.out, /UniDataEngine 已重启/);
       assert.notEqual(inst2.pid, inst1.pid, '重启后应产生新 PID');
       assert.equal(isPidAlive(inst1.pid), false, '原进程应已安全退出');
       assert.equal(inst2.vaultRoot, vaultRoot, '重启应沿用原 Vault');

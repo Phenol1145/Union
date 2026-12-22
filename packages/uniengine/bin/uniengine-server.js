@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * uniengine-server - @uni/uniengine 轻量级独立 Server 启动命令
+ * uniengine-server - @uni/unidataengine 旧版 JSON-RPC 启动入口
  *
  * 用法:
  *   uniengine-server [--port <port>] [--host <host>]

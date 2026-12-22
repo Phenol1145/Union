@@ -74,12 +74,12 @@
       },
       {
         "command": "uniagents.dispatchAgent",
-        "title": "UniAgents: 调度 Agent 任务（代理至 UniEngine Server）",
+        "title": "UniAgents: 调度 Agent 任务（代理至 UniGateway）",
         "icon": "$(play)"
       },
       {
         "command": "uniagents.reconnectServer",
-        "title": "UniAgents: 重连 UniEngine Server",
+        "title": "UniAgents: 重连 UniGateway",
         "icon": "$(plug)"
       },
       {
@@ -158,7 +158,7 @@
         "uniagents.serverUrl": {
           "type": "string",
           "default": "auto",
-          "markdownDescription": "UniEngine Server 地址。`auto`（默认）自动发现活跃实例（`~/.union/active-server.json` 探活自愈，`uni server use` 切换后无缝跟随）；也可显式指定 `http://<host>:<port>`；留空时回落读取 `unimap.serverUrl`。UniEngine 在另一台电脑上时改为远端 IP 即可。"
+          "markdownDescription": "UniGateway 地址。`auto`（默认）自动发现活跃实例（`~/.union/active-server.json` 探活自愈，`uni server use` 切换后无缝跟随）；也可显式指定 `http://<host>:<port>`；留空时回落读取 `unimap.serverUrl`。UniGateway 在另一台电脑上时改为远端 IP 即可。"
         },
         "uniagents.defaultModel": {
           "type": "string",

@@ -189,7 +189,7 @@ export class VaultIndex {
     }
 
     /**
-     * 从 UniEngine Gateway 拉取各分类数据集并融合 Pointer Kernel 已对齐节点（薄客户端，零本地扫描）
+     * 从 UniGateway 拉取各分类数据集并融合 Pointer Kernel 已对齐节点（薄客户端，零本地扫描）
      * 任一通道离线或失败时静默降级，绝不中断补全索引。
      */
     public async refresh(_vaultRoot?: string, adapterOverride?: VaultIndexGatewayAdapter): Promise<number> {

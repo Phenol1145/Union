@@ -1,7 +1,7 @@
 {
   "name": "@union/dsh-plugin-unianki",
   "version": "0.1.0",
-  "description": "Native DSH Cordis tool plugin exposing UniAnki / UniCards decks, due study queue, and note creation/upsert via UniEngine Gateway RPC.",
+  "description": "Native DSH Cordis tool plugin exposing UniAnki / UniCards decks, due study queue, and note creation/upsert via UniGateway RPC.",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",

@@ -33,7 +33,7 @@ export type {
 }
 
 /**
- * UniEngine Gateway client wiring for UniManager (thin-client core).
+ * UniGateway client wiring for UniManager (thin-client core).
  *
  * - Config fallback: `unimanager.serverUrl` -> `unimap.serverUrl` -> `'auto'`
  * - All manager.* and agents.* operations go through GatewayRemoteClient
@@ -418,7 +418,7 @@ export async function fetchManagerOverview(
 export function gatewayErrorMessage(err: unknown): string {
     if (err instanceof GatewayClientError) {
         if (err.code === 'NETWORK_ERROR') {
-            return `${err.message}. Ensure UniEngine Server is running (uni server start, or configure unimanager.serverUrl).`
+            return `${err.message}. Ensure UniGateway is running (uni server start, or configure unimanager.serverUrl).`
         }
         return err.message
     }

@@ -323,12 +323,25 @@ describe('ue CLI — unidit 命令族与 bake --type workspace_file', () => {
     assert.equal(badSorryRes.code, 1);
     assert.match(badSorryRes.err, /sorry/i);
 
-    // 禁止删除内置模板
-    const rmBuiltinRes = await withEnv({ UNI_STATE_DIR: stateDir }, () =>
-      cap(['unidit', 'types', 'rm', 'concept'])
-    );
-    assert.equal(rmBuiltinRes.code, 1);
-    assert.match(rmBuiltinRes.err, /内置/);
+    // 与 UniDit 编辑器一致，删除后只有显式恢复才补回缺失的内置模板。
+    await withEnv({ UNI_STATE_DIR: stateDir }, async () => {
+      const rmBuiltin = await cap(['unidit', 'types', 'rm', 'concept', '--json']);
+      assert.equal(rmBuiltin.code, 0, rmBuiltin.err);
+      assert.deepEqual(JSON.parse(rmBuiltin.out), { ok: true, id: 'concept' });
+      const missing = await cap(['unidit', 'types', 'get', 'concept']);
+      assert.equal(missing.code, 1);
+      assert.match(missing.err, /未找到类型模板: concept/);
+
+      const reset = await cap(['rpc', 'unidit.types.resetBuiltins']);
+      assert.equal(reset.code, 0, reset.err);
+      assert.deepEqual(JSON.parse(reset.out).restored.map((type: { id: string }) => type.id), ['concept']);
+      const restored = await cap(['unidit', 'types', 'get', 'concept', '--json']);
+      assert.equal(JSON.parse(restored.out).type.builtin, true);
+      const again = await cap(['rpc', 'unidit.types.resetBuiltins']);
+      assert.deepEqual(JSON.parse(again.out).restored, []);
+      const custom = await cap(['unidit', 'types', 'get', 'cli-custom', '--json']);
+      assert.equal(JSON.parse(custom.out).type.name, 'CLI自定义模板');
+    });
 
     // 删除自定义模板成功
     const rmCustomRes = await withEnv({ UNI_STATE_DIR: stateDir }, () =>

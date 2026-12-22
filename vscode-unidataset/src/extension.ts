@@ -63,7 +63,7 @@ import {
  * UniData — UniOffice 结构化数据库伴侣（Database Companion，薄客户端）
  *
  * 宿主零本地文件业务计算：数据集清单、编辑、保存、删除与 SQL/openCypher 查询全部经
- * GatewayRemoteClient（unidataset.serverUrl，支持远端 UniEngine）。
+ * GatewayRemoteClient（unidataset.serverUrl，支持远端 UniDataEngine）。
  *
  * - unidataset.datasets 树视图：虚拟文件夹（.sort 索引 + 用户自建分组）+
  *   TableDB（tables）+ GraphDB（graphs）+ 按需折叠的旧桶归档（已迁至 UniMaterials）
@@ -94,18 +94,18 @@ async function refreshServerStatus(silent = false): Promise<void> {
     try {
         const summary = await pingServer()
         serverStatusItem.text = `$(database) UniData · ${summary.vaultName}`
-        serverStatusItem.tooltip = `UniEngine Server 已连接\n地址：${summary.serverUrl}\nVault：${summary.vaultRoot}\n客户端：${CLIENT_ID}`
+        serverStatusItem.tooltip = `UniGateway 已连接\n地址：${summary.serverUrl}\nVault：${summary.vaultRoot}\n客户端：${CLIENT_ID}`
         serverStatusItem.backgroundColor = undefined
         serverStatusItem.command = 'unidataset.checkServer'
         datasetsViewRef?.refresh()
     } catch (err) {
         serverStatusItem.text = '$(plug) UniData Server 离线'
-        serverStatusItem.tooltip = `无法连接 UniEngine Server（${gatewayClient().currentServerUrl}）\n${gatewayErrorMessage(err)}\n可先执行 uni server start 启动本地实例，或配置远端地址\n点击重连服务端`
+        serverStatusItem.tooltip = `无法连接 UniGateway（${gatewayClient().currentServerUrl}）\n${gatewayErrorMessage(err)}\n可先执行 uni server start 启动本地实例，或配置远端地址\n点击重连服务端`
         serverStatusItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground')
         serverStatusItem.command = 'unidataset.checkServer'
         if (!silent) {
             void vscode.window.showWarningMessage(
-                `UniData：无法连接 UniEngine Server（${gatewayClient().currentServerUrl}）。可先执行 uni server start，或配置远端地址。`,
+                `UniData：无法连接 UniGateway（${gatewayClient().currentServerUrl}）。可先执行 uni server start，或配置远端地址。`,
                 '配置服务端',
             ).then(picked => {
                 if (picked === '配置服务端') void vscode.commands.executeCommand('unidataset.setServerUrl')
@@ -122,7 +122,7 @@ function startDatasetBroadcastWatcher(): vscode.Disposable {
         if (ev.type === 'vault-switched') {
             if (ev.client === CLIENT_ID) return
             void vscode.window.showInformationMessage(
-                `UniEngine Server 已被其他客户端切换到 Vault「${ev.payload.name ?? ev.payload.root ?? ''}」，列表已刷新。`,
+                `UniGateway 已被其他客户端切换到 Vault「${ev.payload.name ?? ev.payload.root ?? ''}」，列表已刷新。`,
             )
             scheduleTreeRefresh()
             return
@@ -259,7 +259,7 @@ function reloadDatasetItemCommand(): void {
 async function setServerUrlCommand(): Promise<void> {
     const current = vscode.workspace.getConfiguration('unidataset').get<string>('serverUrl') ?? 'auto'
     const value = await vscode.window.showInputBox({
-        prompt: 'UniEngine Server 地址（POST /rpc + WS /ws）',
+        prompt: 'UniGateway 地址（POST /rpc + WS /ws）',
         value: current,
         placeHolder: 'auto 或 http://127.0.0.1:47290',
         validateInput: val => {

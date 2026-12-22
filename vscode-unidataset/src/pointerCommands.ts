@@ -152,7 +152,7 @@ export function formatPointerQueryMarkdown(options: {
         `- **耗时**：${durationMs} ms`,
     ]
     if (serverUrl) {
-        lines.push(`- **UniEngine Server**：\`${serverUrl}\``)
+        lines.push(`- **UniGateway**：\`${serverUrl}\``)
     }
     lines.push('', '## 查询语句', '', `\`\`\`${langTag}`, query, '```', '', '## 结果预览', '')
 
@@ -237,7 +237,7 @@ export function formatPointerDecomposeMarkdown(options: {
         `- **耗时**：${durationMs} ms`,
     ]
     if (serverUrl) {
-        lines.push(`- **UniEngine Server**：\`${serverUrl}\``)
+        lines.push(`- **UniGateway**：\`${serverUrl}\``)
     }
 
     lines.push('', '## 1. 根节点元信息 (Root Pointer)', '')

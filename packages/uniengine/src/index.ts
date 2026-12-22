@@ -1,5 +1,5 @@
 /**
- * @uni/uniengine - 统一生产力与智能体操作系统核心引擎
+ * @uni/unidataengine - UniDataEngine 数据后端与旧版接口
  *
  * 聚合全生态核心计算逻辑（零 VSCode 宿主依赖）：
  * - map: 导图 AST 模型、6大布局算法、雷达几何与编解码

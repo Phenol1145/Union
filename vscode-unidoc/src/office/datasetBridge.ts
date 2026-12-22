@@ -19,14 +19,14 @@ import {
 } from './backendRouting'
 
 /**
- * UniEngine Gateway 数据集桥（薄客户端）
+ * UniGateway 数据集桥（薄客户端）
  *
  * Office 表格 → tables 数据集 / 长文摘录 → literature 数据集不再写本地 Vault，
- * 而是经 gateway dataset.* 命名空间落至 UniEngine Server。
+ * 而是经 gateway dataset.* 命名空间落至 UniGateway。
  * 配置：unidoc.serverUrl，缺省回落 unimap.serverUrl；均未配置时自动发现活跃实例。
  *
  * office.* 命名空间（LibreOffice 后端）：health / inspect / renderPreview / convert，
- * 由 UniEngine Server 上的 headless soffice 驱动（隔离 profile + SHA-256 LRU 缓存）。
+ * 由 UniGateway 上的 headless soffice 驱动（隔离 profile + SHA-256 LRU 缓存）。
  */
 
 const CLIENT_ID = `vscode-unidoc-${crypto.randomUUID().slice(0, 8)}`
@@ -145,7 +145,7 @@ export function libreOfficeBackendMode(): LibreOfficeBackendMode {
     return mode === 'always' || mode === 'off' ? mode : 'auto'
 }
 
-/** unidoc.sofficePath：显式指定服务端 soffice（缺省由 UniEngine 自动发现） */
+/** unidoc.sofficePath：显式指定服务端 soffice（缺省由 UniDataEngine 自动发现） */
 export function sofficePathFromConfig(): string {
     return (vscode.workspace.getConfiguration('unidoc').get<string>('sofficePath') ?? '').trim()
 }
@@ -211,7 +211,7 @@ export async function inspectOfficeFile(fileName: string, buffer: Buffer): Promi
 }
 
 /**
- * 文档结构解析优先委托给 UniEngine `office.parseDocument`（零 LibreOffice 依赖）；
+ * 文档结构解析优先委托给 UniDataEngine `office.parseDocument`（零 LibreOffice 依赖）；
  * 离线或 Server 不可达时平滑回退本地解析器。
  */
 export async function parseDocumentViaGateway(options: {
@@ -227,7 +227,7 @@ export async function parseDocumentViaGateway(options: {
 }
 
 /**
- * 将 Office 文档结构注册至 UniEngine Pointer Kernel（`office.indexToPointers`），
+ * 将 Office 文档结构注册至 UniDataEngine Pointer Kernel（`office.indexToPointers`），
  * 离线时优雅降级返回 `{ ok: false, error }`。
  */
 export async function indexDocumentPointersViaGateway(options: {

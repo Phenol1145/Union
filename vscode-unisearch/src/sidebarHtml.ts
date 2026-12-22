@@ -370,8 +370,8 @@ export function buildSidebarHtml(nonce: string, cspSource: string): string {
       </div>
 
       <div id="offlineBanner" class="sb-offline" role="status">
-        <span id="offlineText" class="sb-offline-text">UniEngine 服务离线</span>
-        <button id="btnReconnect" class="sb-link-btn" type="button" title="重新检测 UniEngine Server 连接">重试</button>
+        <span id="offlineText" class="sb-offline-text">UniGateway 服务离线</span>
+        <button id="btnReconnect" class="sb-link-btn" type="button" title="重新检测 UniGateway 连接">重试</button>
       </div>
     </div>
 
@@ -785,7 +785,7 @@ export function buildSidebarHtml(nonce: string, cspSource: string): string {
       if (msg.connected === false) {
         banner.classList.add('visible');
         if (offlineText) {
-          offlineText.textContent = 'UniEngine 服务离线';
+          offlineText.textContent = 'UniGateway 服务离线';
           offlineText.title = msg.error || msg.serverUrl || '';
         }
       } else {

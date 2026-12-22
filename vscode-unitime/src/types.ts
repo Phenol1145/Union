@@ -1,5 +1,5 @@
 /**
- * TypeScript definitions matching UniEngine Gateway `ns: 'time'` RPC contract.
+ * TypeScript definitions matching UniGateway `ns: 'time'` RPC contract.
  */
 
 export interface TimeActivity {

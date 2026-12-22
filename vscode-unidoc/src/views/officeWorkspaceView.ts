@@ -1,7 +1,7 @@
 /**
  * UniOffice 侧边栏工作台视图（unidoc.officeWorkspace）
  *
- * 三大根分区：后端引擎状态（LibreOffice / UniEngine 探活）、快捷新建与操作、
+ * 三大根分区：后端引擎状态（LibreOffice / UniDataEngine 探活）、快捷新建与操作、
  * 文档库文件（工作区 + Vault 扫描，点击直达 officeViewer / unidoc.editor）。
  * 文件增删改（FileSystemWatcher 防抖）与后端相关配置变更时自动刷新。
  */
@@ -213,7 +213,7 @@ export class OfficeWorkspaceViewProvider implements vscode.TreeDataProvider<Offi
 
     private buildRootSections(): OfficeWorkspaceItem[] {
         const backend = new OfficeWorkspaceItem(
-            '后端引擎状态 (LibreOffice / UniEngine)',
+            '后端引擎状态 (LibreOffice / UniDataEngine)',
             'section-backend',
             vscode.TreeItemCollapsibleState.Expanded
         )

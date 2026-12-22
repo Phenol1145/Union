@@ -5,7 +5,7 @@ import { createVolBackend, type VolBackend } from './volBackend'
 import { isDesktopStandalone } from './vscodeVol'
 
 /**
- * UniEngine Gateway 纯浏览器存储与 RPC 客户端（gatewayVol）
+ * UniGateway 纯浏览器存储与 RPC 客户端（gatewayVol）
  *
  * - 零 Node 依赖，纯标准 `fetch` + `AbortController` 实现，浏览器 / Desktop / Vitest 通用；
  * - 线协议严格对齐 `packages/uniengine/src/gateway/server.ts` 与 `packages/gateway-client`：
@@ -37,6 +37,7 @@ export type GatewayDatasetCategory =
     | 'mixed'
 
 export interface GatewayHealthInfo {
+    displayName?: string
     ok: boolean
     service?: string
     version?: string
@@ -649,7 +650,7 @@ export async function probeGatewayHealth(
     }
 }
 
-/** 通用 UniEngine Gateway RPC 调用：POST /rpc */
+/** 通用 UniGateway RPC 调用：POST /rpc */
 export async function gatewayRpc<T = unknown>(
     ns: string,
     method: string,
@@ -805,7 +806,7 @@ export const gatewayVol: GatewayVolBackend = {
         return active
     },
 
-    /** 探测 UniEngine Gateway `/health`；结果缓存，永不抛错 */
+    /** 探测 UniGateway `/health`；结果缓存，永不抛错 */
     probe(): Promise<boolean> {
         if (probing) return probing
         probing = (async () => {

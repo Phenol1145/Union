@@ -1,5 +1,5 @@
 /**
- * UniEngine - Gateway Sub-Engine（统一访问网关）
+ * UniGateway（统一访问网关）
  *
  * UniGateway（服务端 API Hub）+ UniGatewayClient（客户端 SDK）：
  * - 规范化命名空间 API：vault.* / db.* / agents.* / pointer.* / cache.*
@@ -365,6 +365,7 @@ import type {
 } from '../chem/index.js';
 import { mountLabExtendedNamespaces } from './labNamespace.js';
 import { mountUsageNamespaces } from './usageNamespaces.js';
+import { getGatewayIdentity } from './identity.js';
 import {
   SessionRestoreService,
   mountSystemNamespace,
@@ -397,6 +398,7 @@ export {
   resolveSessionStateDir,
 } from './sessionRestore.js';
 export { mountUsageNamespaces } from './usageNamespaces.js';
+export { getGatewayIdentity, type GatewayIdentity, type ServiceIdentity } from './identity.js';
 export type {
   AckSessionRestoreResult,
   OpenPageDescriptor,
@@ -5127,8 +5129,7 @@ function mountDefaultNamespaces(gateway: UniGateway): void {
         : null;
       return {
         ok: true,
-        service: 'uniengine-gateway',
-        version: '0.1.0',
+        ...getGatewayIdentity(gateway),
         ...(vault ? { vaultRoot: vault.root, vaultName } : {}),
         ...(workspaceRoot ? { workspaceRoot } : {}),
         ...(materialsRoot ? { materialsRoot } : {}),

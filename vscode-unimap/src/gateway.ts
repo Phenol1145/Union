@@ -6,7 +6,7 @@ import {
 } from '@uni/gateway-client'
 
 /**
- * UniEngine Gateway 客户端装配（薄客户端核心）
+ * UniGateway 客户端装配（薄客户端核心）
  *
  * - 唯一配置入口：`unimap.serverUrl`（显式 URL 优先；缺省/'auto' 时经
  *   discovery 自动发现活跃实例：UNI_SERVER_URL → ~/.union/active-server.json → 默认）

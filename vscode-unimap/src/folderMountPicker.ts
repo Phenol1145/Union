@@ -172,7 +172,7 @@ export function formatActiveWorkingDirDescription(
     vaultName?: string,
     offline = false,
 ): string {
-    if (offline) return 'UniEngine 离线'
+    if (offline) return 'UniGateway 离线'
     if (activeWorkingDir) {
         const displayLabel = (
             activeWorkingDir.label

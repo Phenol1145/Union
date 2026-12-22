@@ -6,7 +6,7 @@ import { gatewayClient } from './gateway'
 /**
  * 数据集侧边栏（薄客户端版 · UniData）
  *
- * 全部清单与单项读写经 gateway dataset.* 命名空间抵达 UniEngine Server
+ * 全部清单与单项读写经 gateway dataset.* 命名空间抵达 UniGateway
  * （Phase 5 唯一权威真相源：KernelDatasetStore = <vaultRoot>/.unimap/kernels.db +
  * Pointer Kernel `unidataset://<category>/<id>` / `unidataset://folder/<folderId>`；
  * 单项打开/刷新优先走 O(1) `dataset.read`，旧版本服务端平滑降级 `dataset.list` 过滤）。

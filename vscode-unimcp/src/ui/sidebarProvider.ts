@@ -158,7 +158,7 @@ export class UniConsoleSidebarProvider implements vscode.WebviewViewProvider, vs
           ok: true,
           running: true,
           label: '安全保存并重启',
-          text: '正在落盘状态并重启 UniEngine...',
+          text: '正在落盘状态并重启 UniGateway...',
         });
         this.postMessage({ type: 'cliState', running: true });
         try {

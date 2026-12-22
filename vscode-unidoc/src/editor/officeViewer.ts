@@ -511,7 +511,7 @@ export class OfficeViewerProvider implements vscode.CustomEditorProvider {
                     } catch (err) {
                         void webviewPanel.webview.postMessage({
                             type: 'LIBREOFFICE_PREVIEW_ERROR',
-                            message: `高保真预览失败（需 UniEngine Server + LibreOffice）：${errMsg(err)}`
+                            message: `高保真预览失败（需 UniGateway + LibreOffice）：${errMsg(err)}`
                         })
                     }
                     break
@@ -1187,7 +1187,7 @@ export class OfficeViewerProvider implements vscode.CustomEditorProvider {
             <span title="LibreOffice HTML 渲染（沙箱 iframe）">高保真预览</span>
             <button class="btn-close" id="loPreviewClose" title="关闭预览">关闭</button>
         </div>
-        <div class="lo-preview-loading" id="loPreviewLoading" title="UniEngine LibreOffice 后端渲染">正在渲染...</div>
+        <div class="lo-preview-loading" id="loPreviewLoading" title="UniDataEngine LibreOffice 后端渲染">正在渲染...</div>
         <iframe id="loPreviewFrame" sandbox="" style="display:none;"></iframe>
     </div>
 

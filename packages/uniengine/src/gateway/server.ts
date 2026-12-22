@@ -1,5 +1,5 @@
 /**
- * UniEngine Gateway HTTP/WebSocket 服务端
+ * UniGateway HTTP/WebSocket 服务端
  *
  * 把 UniGateway（进程内 API Hub）暴露为跨机网络服务：
  * - POST /rpc   ：网关线协议（JSON 请求 → GatewayResponse JSON）
@@ -15,6 +15,7 @@ import * as crypto from 'node:crypto';
 import * as http from 'node:http';
 import { GatewayRequest, GatewayResponse, UniGateway, getOrCreateSharedGateway } from './index.js';
 import { mountThinClientNamespaces } from './extend.js';
+import { getGatewayIdentity } from './identity.js';
 import type { WebKernelOptions } from '../kernels/index.js';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -191,7 +192,7 @@ class GatewayBodyTooLargeError extends Error {
 }
 
 /**
- * 启动 UniEngine Gateway 网络服务（HTTP RPC + 健康检查 + WS 事件广播）
+ * 启动 UniGateway 网络服务（HTTP RPC + 健康检查 + WS 事件广播）
  */
 export async function startGatewayServer(options: GatewayServerOptions): Promise<RunningGatewayServer> {
   const { gateway } = options;
@@ -232,8 +233,7 @@ export async function startGatewayServer(options: GatewayServerOptions): Promise
       const productRoot = gateway.services.productRoot ?? gateway.services.product?.productRoot;
       sendJson(res, 200, {
         ok: true,
-        service: 'uniengine-gateway',
-        version: '0.1.0',
+        ...getGatewayIdentity(gateway),
         ...vaultInfo,
         ...(workspaceRoot ? { workspaceRoot } : {}),
         ...(materialsRoot ? { materialsRoot } : {}),
@@ -529,10 +529,10 @@ export async function startGatewayServer(options: GatewayServerOptions): Promise
 }
 
 /**
- * 一键创建并启动完整 UniEngine 网络服务：
+ * 一键创建并启动完整 UniDataEngine 网络服务：
  * UniGateway（默认命名空间）+ 薄客户端扩展命名空间 + HTTP/WS 服务
  */
-export async function startUniEngineServer(options: {
+export async function startUniDataEngineServer(options: {
   host?: string;
   port?: number;
   vaultRoot?: string;
@@ -570,3 +570,6 @@ export async function startUniEngineServer(options: {
   });
   return { gateway, ...running };
 }
+
+/** @deprecated Use startUniDataEngineServer. */
+export { startUniDataEngineServer as startUniEngineServer };

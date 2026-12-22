@@ -502,7 +502,7 @@ export class UniMcpDashboardProvider implements vscode.Disposable {
         this.postMessage({
           type: 'notify',
           kind: 'info',
-          text: '正在落盘状态并安全重启 UniEngine...',
+          text: '正在落盘状态并安全重启 UniGateway...',
         });
         const res = await this.sessionCoordinator.safeSaveAndRestart(this.cliRunner, this.rpcMonitor);
         await this.pushGatewayHealth();

@@ -56,13 +56,13 @@ async function refreshSidebarAndStatus(silent = false): Promise<void> {
         statusBarItem.command = 'unidesign.openStudio'
     } else {
         statusBarItem.text = '$(plug) UniDesign Offline'
-        statusBarItem.tooltip = `Cannot connect to UniEngine Server (${snapshot.serverUrl})\n${snapshot.error || ''}\nClick to reconnect`
+        statusBarItem.tooltip = `Cannot connect to UniGateway (${snapshot.serverUrl})\n${snapshot.error || ''}\nClick to reconnect`
         statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground')
         statusBarItem.command = 'unidesign.checkServer'
         if (!silent) {
             void vscode.window
                 .showWarningMessage(
-                    `UniDesign: Cannot connect to UniEngine Server (${snapshot.serverUrl}).`,
+                    `UniDesign: Cannot connect to UniGateway (${snapshot.serverUrl}).`,
                     'Configure Server URL',
                 )
                 .then((picked) => {
@@ -263,7 +263,7 @@ async function bakeProductCommand(): Promise<void> {
 async function setServerUrlCommand(): Promise<void> {
     const current = vscode.workspace.getConfiguration('unidesign').get<string>('serverUrl') ?? 'auto'
     const value = await vscode.window.showInputBox({
-        prompt: 'UniEngine Server URL (POST /rpc + WS /ws)',
+        prompt: 'UniGateway URL (POST /rpc + WS /ws)',
         value: current,
         placeHolder: 'auto or http://127.0.0.1:47290',
         validateInput: (val) => {

@@ -9,7 +9,7 @@ import {
 } from '@uni/gateway-client'
 
 /**
- * UniEngine Gateway 客户端装配（UniStorage 薄客户端核心）
+ * UniGateway 客户端装配（UniStorage 薄客户端核心）
  *
  * - 配置入口：`unistorage.serverUrl` -> `unimaterials.serverUrl` -> `unimap.serverUrl` -> `'auto'`
  * - 全部三域存储操作经 GatewayRemoteClient（标准 fetch / WebSocket，零本地业务存储）
@@ -142,7 +142,7 @@ export async function pingServer(): Promise<ServerSummary> {
 export function gatewayErrorMessage(err: unknown): string {
     if (err instanceof GatewayClientError) {
         if (err.code === 'NETWORK_ERROR') {
-            return `${err.message}。请确认 UniEngine Server 已启动（uni server start，或显式配置 unistorage.serverUrl）`
+            return `${err.message}。请确认 UniGateway 已启动（uni server start，或显式配置 unistorage.serverUrl）`
         }
         return err.message
     }

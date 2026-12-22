@@ -206,12 +206,12 @@
       },
       {
         "command": "unistorage.setServerUrl",
-        "title": "UniStorage: 配置 UniEngine Server 地址",
+        "title": "UniStorage: 配置 UniGateway 地址",
         "icon": "$(cloud)"
       },
       {
         "command": "unistorage.checkServer",
-        "title": "UniStorage: 重连 UniEngine Server",
+        "title": "UniStorage: 重连 UniGateway",
         "icon": "$(plug)"
       },
       {
@@ -346,12 +346,12 @@
       },
       {
         "command": "unimaterials.setServerUrl",
-        "title": "UniMaterials: 配置 UniEngine Server 地址",
+        "title": "UniMaterials: 配置 UniGateway 地址",
         "icon": "$(cloud)"
       },
       {
         "command": "unimaterials.checkServer",
-        "title": "UniMaterials: 重连 UniEngine Server",
+        "title": "UniMaterials: 重连 UniGateway",
         "icon": "$(plug)"
       }
     ],
@@ -609,7 +609,7 @@
         "unistorage.serverUrl": {
           "type": "string",
           "default": "auto",
-          "markdownDescription": "UniEngine Server 地址（`POST /rpc` + `WS /ws`）。默认 `auto`（回落顺序：`unistorage.serverUrl` -> `unimaterials.serverUrl` -> `unimap.serverUrl` -> `'auto'` 自动发现活跃实例：环境变量 `UNI_SERVER_URL` -> `~/.union/active-server.json` 健康探活自愈 -> `http://127.0.0.1:47290` 兜底）。也可显式填写远端地址（如 `http://192.168.1.20:47290`）跨机访问三域存储。"
+          "markdownDescription": "UniGateway 地址（`POST /rpc` + `WS /ws`）。默认 `auto`（回落顺序：`unistorage.serverUrl` -> `unimaterials.serverUrl` -> `unimap.serverUrl` -> `'auto'` 自动发现活跃实例：环境变量 `UNI_SERVER_URL` -> `~/.union/active-server.json` 健康探活自愈 -> `http://127.0.0.1:47290` 兜底）。也可显式填写远端地址（如 `http://192.168.1.20:47290`）跨机访问三域存储。"
         },
         "unimaterials.serverUrl": {
           "type": "string",
@@ -619,7 +619,7 @@
         "unidataset.autoSync": {
           "type": "boolean",
           "default": true,
-          "description": "编辑多维表格、图谱及动力学参数时，自动防抖同步到远端 UniEngine Server。"
+          "description": "编辑多维表格、图谱及动力学参数时，自动防抖同步到远端 UniGateway。"
         },
         "unidataset.autoSyncDelayMs": {
           "type": "number",

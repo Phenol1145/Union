@@ -1,7 +1,7 @@
 {
   "name": "unimap",
   "displayName": "UniMap",
-  "description": "UniMap 思维导图薄客户端——导图文件全部经 UniEngine Gateway 远端存取（unimap.serverUrl 支持跨机）",
+  "description": "UniMap 思维导图薄客户端——导图文件全部经 UniGateway 远端存取（unimap.serverUrl 支持跨机）",
   "version": "0.6.8",
   "publisher": "union",
   "icon": "media/unimap-128.png",
@@ -80,7 +80,7 @@
       },
       {
         "command": "unimap.setServerUrl",
-        "title": "UniMap: 配置 UniEngine Server 地址",
+        "title": "UniMap: 配置 UniGateway 地址",
         "icon": "$(cloud)"
       },
       {
@@ -120,7 +120,7 @@
       },
       {
         "command": "unimap.checkServer",
-        "title": "UniMap: 重连 UniEngine Server",
+        "title": "UniMap: 重连 UniGateway",
         "icon": "$(plug)"
       },
       {
@@ -930,12 +930,12 @@
         "unimap.serverUrl": {
           "type": "string",
           "default": "auto",
-          "markdownDescription": "UniEngine Server 地址（`POST /rpc` + `WS /ws`）。默认 `auto`：自动发现活跃实例（环境变量 `UNI_SERVER_URL` → `~/.union/active-server.json` 健康探活自愈 → `http://127.0.0.1:47290` 兜底），`uni server use` 切换实例后免重连迁移；也可显式填写远端地址（如 `http://192.168.1.20:47290`）跨机访问同一 Vault。服务端启动方式：`uni server start`（或 `packages/uniengine` 下执行 `npm run serve`）。"
+          "markdownDescription": "UniGateway 地址（`POST /rpc` + `WS /ws`）。默认 `auto`：自动发现活跃实例（环境变量 `UNI_SERVER_URL` → `~/.union/active-server.json` 健康探活自愈 → `http://127.0.0.1:47290` 兜底），`uni server use` 切换实例后免重连迁移；也可显式填写远端地址（如 `http://192.168.1.20:47290`）跨机访问同一 Vault。服务端启动方式：`uni server start`（或 `packages/uniengine` 下执行 `npm run serve`）。"
         },
         "unimap.serverToken": {
           "type": "string",
           "default": "",
-          "markdownDescription": "UniEngine Server Bearer Token 鉴权令牌（服务端未启用鉴权时留空；留空时自动回退读取环境变量 `UNION_GATEWAY_TOKEN`）。"
+          "markdownDescription": "UniGateway Bearer Token 鉴权令牌（服务端未启用鉴权时留空；留空时自动回退读取环境变量 `UNION_GATEWAY_TOKEN`）。"
         },
         "unimap.theme": {
           "type": "string",

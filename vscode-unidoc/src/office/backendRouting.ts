@@ -3,7 +3,7 @@
  *
  * 打开 Office 文件时的决策链：
  * 1. `unidoc.libreofficeBackend = 'off'` 或扩展名不在 LibreOffice 检视矩阵 → 本地轻量解析；
- * 2. `'auto' | 'always'` → 先尝试远端 `office.inspect`（UniEngine + headless soffice），
+ * 2. `'auto' | 'always'` → 先尝试远端 `office.inspect`（UniDataEngine + headless soffice），
  *    将远端结构化结果映射为本地 OfficeDocumentModel；
  * 3. 远端失败（Server 不可达 / LibreOffice 缺失 / 转换报错）时：
  *    - `'auto'`：优雅回落本地 `parseOfficeBuffer`（徽标 = 轻量本地解析）；
@@ -234,7 +234,7 @@ export interface ParseDocumentOutcome {
 }
 
 /**
- * 文档结构解析优先委托 UniEngine `office.parseDocument`；
+ * 文档结构解析优先委托 UniDataEngine `office.parseDocument`；
  * 离线或远端不可用时平滑回退本地轻量解析器（绝不阻塞打开）。
  */
 export async function parseDocumentWithGatewayFallback(
@@ -285,7 +285,7 @@ export interface IndexDocumentPointersOutcome {
 }
 
 /**
- * 将 Office 文档结构索引至 UniEngine Pointer Kernel（`office.indexToPointers`）；
+ * 将 Office 文档结构索引至 UniDataEngine Pointer Kernel（`office.indexToPointers`）；
  * 离线或不可用时静默降级返回 `{ ok: false, error }`。
  */
 export async function indexDocumentPointersWithGateway(

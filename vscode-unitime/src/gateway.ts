@@ -73,7 +73,7 @@ function readActiveServerUrlFromDisk(): string | null {
 }
 
 /**
- * Resolve UniEngine Gateway URL:
+ * Resolve UniGateway URL:
  * `unitime.serverUrl` -> `unimap.serverUrl` -> `UNI_SERVER_URL` -> `~/.union/active-server.json` -> `http://127.0.0.1:47290`
  */
 export function resolveServerUrl(): string {
@@ -319,7 +319,7 @@ export class TimeGatewayClient {
             const reason = err instanceof Error ? err.message : String(err)
             throw new TimeGatewayError(
                 /abort/i.test(reason) ? 'TIMEOUT' : 'NETWORK_ERROR',
-                `无法连接 UniEngine Server (${base}): ${reason}`,
+                `无法连接 UniGateway (${base}): ${reason}`,
             )
         }
         clearTimeout(timer)

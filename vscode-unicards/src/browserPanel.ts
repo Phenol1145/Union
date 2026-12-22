@@ -408,7 +408,7 @@ export class BrowserPanel {
     private openBlankEditor(lectureId?: string, deckId?: string): void {
         const model = this.models.find((m) => m.id === 'basic') ?? this.models[0]
         if (!model) {
-            this.message = '笔记模型列表为空：请确认 UniEngine Server 已启动'
+            this.message = '笔记模型列表为空：请确认 UniGateway 已启动'
             return
         }
         const targetLecture =
@@ -609,9 +609,9 @@ export class BrowserPanel {
             await this.reload()
         }
         if (this.models.length === 0) {
-            this.message = '笔记模型列表为空：请确认 UniEngine Server 已启动'
+            this.message = '笔记模型列表为空：请确认 UniGateway 已启动'
             void vscode.window.showWarningMessage(
-                'UniAnki：笔记模型列表为空，请先启动 UniEngine Server（uni server start）后重试。',
+                'UniAnki：笔记模型列表为空，请先启动 UniGateway（uni server start）后重试。',
             )
             this.pushState()
             return

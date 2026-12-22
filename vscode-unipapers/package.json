@@ -183,7 +183,7 @@
         "unipapers.serverUrl": {
           "type": "string",
           "default": "",
-          "markdownDescription": "UniEngine Server 地址。留空回落 `unimap.serverUrl`（默认自动发现活跃实例 `http://127.0.0.1:47290`）。"
+          "markdownDescription": "UniGateway 地址。留空回落 `unimap.serverUrl`（默认自动发现活跃实例 `http://127.0.0.1:47290`）。"
         },
         "unipapers.workingDir": {
           "type": "string",

@@ -6,6 +6,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   ACTIVE_SERVER_FILE,
+  DEFAULT_UNIGATEWAY_SERVER_URL,
   DEFAULT_UNIENGINE_SERVER_URL,
   createGatewayRemoteClient,
   envServerUrl,
@@ -128,6 +129,7 @@ t('显式地址直接采用（协议补全 + 去尾斜杠），不触碰环境�
   assert.equal(b, 'http://engine.lan:47290');
   const c = await resolveActiveServerUrl('AUTO', { stateDir });
   assert.equal(c, DEFAULT_UNIENGINE_SERVER_URL);
+  assert.equal(c, DEFAULT_UNIGATEWAY_SERVER_URL);
   const r = await resolveActiveServer('http://10.1.2.3:9000', { stateDir });
   assert.equal(r.source, 'explicit');
   assert.equal(r.healed, false);

@@ -12,7 +12,7 @@ import {
 import type { ZoteroItem } from './types';
 
 /**
- * UniEngine Gateway 网关客户端与 Quote Subengine 摘录桥接（薄客户端）
+ * UniGateway 网关客户端与 Quote Subengine 摘录桥接（薄客户端）
  *
  * - `materials.*`：PDF 批注持久化、列表、删除与 Product 区批注产物导出
  * - `quote.*`（Quote Subengine）：摘录 Pointer 沉淀与学术引用格式化回退
@@ -97,7 +97,7 @@ export function zoteroItemToQuotePaper(item: ZoteroItem): QuotePaperInput {
   };
 }
 
-/** 经 UniEngine Quote Subengine 创建摘录并 compose 到论文 Pointer 下（离线时返回 null） */
+/** 经 UniDataEngine Quote Subengine 创建摘录并 compose 到论文 Pointer 下（离线时返回 null） */
 export async function createExcerptViaQuote(
   input: CreateExcerptInput
 ): Promise<CreateExcerptResult | null> {
@@ -110,7 +110,7 @@ export async function createExcerptViaQuote(
   }
 }
 
-/** 经 UniEngine Quote Subengine 幂等注册论文节点到 Pointer Kernel（离线时返回 null） */
+/** 经 UniDataEngine Quote Subengine 幂等注册论文节点到 Pointer Kernel（离线时返回 null） */
 export async function upsertPaperViaQuote(
   paper: QuotePaperInput
 ): Promise<QuotePaperRecord | null> {
@@ -123,7 +123,7 @@ export async function upsertPaperViaQuote(
   }
 }
 
-/** 经 UniEngine Quote Subengine 格式化单条引用（离线时返回 null） */
+/** 经 UniDataEngine Quote Subengine 格式化单条引用（离线时返回 null） */
 export async function formatCitationViaQuote(
   paper: QuotePaperInput,
   style: QuoteCitationStyle

@@ -1,5 +1,5 @@
 /**
- * @uni/gateway-client - UniEngine Gateway 线协议契约（纯类型，零运行时依赖）
+ * @uni/gateway-client - UniGateway 线协议契约（纯类型，零运行时依赖）
  *
  * 与 packages/uniengine/src/gateway 的 GatewayRequest/GatewayResponse 结构保持一致，
  * 但不引入任何 Node 依赖，可在浏览器 / VSCode Webview / 扩展宿主中直接使用。
@@ -3542,7 +3542,7 @@ export interface CacheApi {
   invalidate(params?: { key?: string; prefix?: string; all?: boolean }): Promise<{ removed: number }>;
 }
 
-// ---------- cards.* 间隔重复记忆卡（Unicards，服务端 @uni/uniengine CardsCore 镜像） ----------
+// ---------- cards.* 间隔重复记忆卡（Unicards，服务端 @uni/unidataengine CardsCore 镜像） ----------
 
 /** 牌组（name 为 "Parent::Child" 完整层级路径） */
 export interface CardsDeck {
@@ -3848,7 +3848,7 @@ export interface CardsApi {
 
 export type AnkiApi = CardsApi;
 
-// ---------- office.* LibreOffice 后端（UniOffice / Unidoc，服务端 @uni/uniengine OfficeCore 镜像） ----------
+// ---------- office.* LibreOffice 后端（UniOffice / Unidoc，服务端 @uni/unidataengine OfficeCore 镜像） ----------
 
 /** 可靠转换目标格式 */
 export type OfficeTargetFormat =
@@ -5542,10 +5542,17 @@ export interface ManagerApi {
   bake(params: ManagerBakeInput): Promise<ManagerBakeResult>;
 }
 
-export interface GatewayHealth {
-  ok: boolean;
+/** 旧服务只提供 service 与 version。新版客户端按 serviceId 识别服务。 */
+export interface GatewayIdentity {
   service: string;
   version: string;
+  serviceId?: string;
+  displayName?: string;
+  services?: Array<{ id: string; displayName: string }>;
+}
+
+export interface GatewayHealth extends GatewayIdentity {
+  ok: boolean;
   vaultRoot?: string;
   workspaceRoot?: string;
   materialsRoot?: string;
@@ -5638,9 +5645,7 @@ export interface ProtocolFileFormatSpec {
   role: string;
 }
 
-export interface SystemProtocolInfo {
-  service: string;
-  version: string;
+export interface SystemProtocolInfo extends GatewayIdentity {
   serverUrl: string;
   rpcUrl: string;
   wsUrl: string;

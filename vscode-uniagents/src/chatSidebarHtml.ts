@@ -1140,7 +1140,7 @@ export function getChatSidebarHtml(nonce: string = createNonce(), cspSource: str
 
     <!-- 离线横幅 -->
     <div class="offline-banner" id="chatOfflineBanner">
-      <div class="offline-title">UniEngine Server 离线</div>
+      <div class="offline-title">UniGateway 离线</div>
       <div class="offline-detail" id="chatOfflineUrl">服务未启动或无法连接</div>
       <div>
         <button class="btn-compact-action" id="btnChatReconnect">重新连接</button>

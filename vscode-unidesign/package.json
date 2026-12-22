@@ -1,7 +1,7 @@
 {
   "name": "unidesign",
   "displayName": "UniDesign",
-  "description": "UniDesign thin-client VSCode extension for SVG vector canvas editing, W3C Design Tokens, components, productRoot baking, and Penpot bridge via UniEngine Gateway",
+  "description": "UniDesign thin-client VSCode extension for SVG vector canvas editing, W3C Design Tokens, components, productRoot baking, and Penpot bridge via UniGateway",
   "version": "0.1.4",
   "publisher": "union",
   "repository": {
@@ -77,12 +77,12 @@
       },
       {
         "command": "unidesign.setServerUrl",
-        "title": "UniDesign: Configure UniEngine Server URL",
+        "title": "UniDesign: Configure UniGateway URL",
         "icon": "$(cloud)"
       },
       {
         "command": "unidesign.checkServer",
-        "title": "UniDesign: Reconnect UniEngine Server",
+        "title": "UniDesign: Reconnect UniGateway",
         "icon": "$(plug)"
       }
     ],
@@ -131,7 +131,7 @@
         "unidesign.serverUrl": {
           "type": "string",
           "default": "auto",
-          "markdownDescription": "UniEngine Server URL (`POST /rpc` + `WS /ws`). Defaults to `auto` (falls back through `unidesign.serverUrl` -> `unimap.serverUrl` -> active server discovery `~/.union/active-server.json` -> `http://127.0.0.1:47290`)."
+          "markdownDescription": "UniGateway URL (`POST /rpc` + `WS /ws`). Defaults to `auto` (falls back through `unidesign.serverUrl` -> `unimap.serverUrl` -> active server discovery `~/.union/active-server.json` -> `http://127.0.0.1:47290`)."
         }
       }
     }

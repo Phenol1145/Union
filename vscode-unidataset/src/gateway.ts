@@ -3,7 +3,7 @@ import * as vscode from 'vscode'
 import { GatewayClientError, GatewayRemoteClient, type GatewayServerEvent } from '@uni/gateway-client'
 
 /**
- * UniEngine Gateway 客户端装配（薄客户端核心）
+ * UniGateway 客户端装配（薄客户端核心）
  *
  * - 唯一配置入口：`unidataset.serverUrl`（显式 URL 优先；缺省/'auto' 时经
  *   discovery 自动发现活跃实例：UNI_SERVER_URL → ~/.union/active-server.json → 默认）
@@ -104,7 +104,7 @@ export async function pingServer(): Promise<ServerSummary> {
 export function gatewayErrorMessage(err: unknown): string {
     if (err instanceof GatewayClientError) {
         if (err.code === 'NETWORK_ERROR') {
-            return `${err.message}。请确认 UniEngine Server 已启动（uni server start，或显式配置 unidataset.serverUrl）`
+            return `${err.message}。请确认 UniGateway 已启动（uni server start，或显式配置 unidataset.serverUrl）`
         }
         return err.message
     }

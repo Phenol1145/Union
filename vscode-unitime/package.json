@@ -1,7 +1,7 @@
 {
   "name": "unitime",
   "displayName": "UniTime (Clock & Structured Activity Manager)",
-  "description": "UniTime thin-client VSCode extension for live focus clock, structured activity hierarchy, timetable presets, and UniEngine Gateway sync",
+  "description": "UniTime thin-client VSCode extension for live focus clock, structured activity hierarchy, timetable presets, and UniGateway sync",
   "version": "0.2.1",
   "publisher": "union",
   "license": "MIT",
@@ -238,7 +238,7 @@
         "unitime.serverUrl": {
           "type": "string",
           "default": "",
-          "markdownDescription": "UniEngine Gateway URL (`POST /rpc` + `WS /ws`). When empty, falls back to `unimap.serverUrl`, then `UNI_SERVER_URL`, then `~/.union/active-server.json`, then `http://127.0.0.1:47290`."
+          "markdownDescription": "UniGateway URL (`POST /rpc` + `WS /ws`). When empty, falls back to `unimap.serverUrl`, then `UNI_SERVER_URL`, then `~/.union/active-server.json`, then `http://127.0.0.1:47290`."
         },
         "unitime.timeZone": {
           "type": "string",

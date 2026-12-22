@@ -149,7 +149,7 @@ describe('UniMap 统一工作目录挂载选择器（folderMountPicker）', () =
                 false,
             ),
         ).toBe('工作目录: 架构图谱 · Vault: MainVault')
-        expect(formatActiveWorkingDirDescription(null, 'MainVault', true)).toBe('UniEngine 离线')
+        expect(formatActiveWorkingDirDescription(null, 'MainVault', true)).toBe('UniGateway 离线')
     })
 
     it('mapsView.ts 中 mountWorkingDirDialog 绝不调用 vault.switchVault，且反向登记 ownerPlugin=unimap', () => {

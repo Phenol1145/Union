@@ -1,7 +1,7 @@
 {
   "name": "unidata",
   "displayName": "UniData (UniOffice 数据库伴侣)",
-  "description": "UniData — UniOffice 结构化数据库伴侣：TableDB 多维表格、GraphDB 有向箭图与 SQL/openCypher 查询控制台（经 UniEngine Gateway 远端存取）",
+  "description": "UniData — UniOffice 结构化数据库伴侣：TableDB 多维表格、GraphDB 有向箭图与 SQL/openCypher 查询控制台（经 UniGateway 远端存取）",
   "version": "0.3.2",
   "publisher": "union",
   "repository": {
@@ -92,12 +92,12 @@
       },
       {
         "command": "unidataset.checkServer",
-        "title": "UniData: 重连 UniEngine Server",
+        "title": "UniData: 重连 UniGateway",
         "icon": "$(plug)"
       },
       {
         "command": "unidataset.setServerUrl",
-        "title": "UniData: 配置 UniEngine Server 地址",
+        "title": "UniData: 配置 UniGateway 地址",
         "icon": "$(cloud)"
       },
       {
@@ -345,12 +345,12 @@
         "unidataset.serverUrl": {
           "type": "string",
           "default": "auto",
-          "markdownDescription": "UniEngine Server 地址（`POST /rpc` + `WS /ws`）。默认 `auto`：自动发现活跃实例（环境变量 `UNI_SERVER_URL` → `~/.union/active-server.json` 健康探活自愈 → `http://127.0.0.1:47290` 兜底），`uni server use` 切换实例后免重连迁移；也可显式填写远端地址（如 `http://192.168.1.20:47290`）跨机访问同一数据集库。服务端启动方式：`uni server start`（或 `packages/uniengine` 下执行 `npm run serve`）。"
+          "markdownDescription": "UniGateway 地址（`POST /rpc` + `WS /ws`）。默认 `auto`：自动发现活跃实例（环境变量 `UNI_SERVER_URL` → `~/.union/active-server.json` 健康探活自愈 → `http://127.0.0.1:47290` 兜底），`uni server use` 切换实例后免重连迁移；也可显式填写远端地址（如 `http://192.168.1.20:47290`）跨机访问同一数据集库。服务端启动方式：`uni server start`（或 `packages/uniengine` 下执行 `npm run serve`）。"
         },
         "unidataset.autoSync": {
           "type": "boolean",
           "default": true,
-          "description": "编辑多维表格、图谱及动力学参数时，自动防抖同步到远端 UniEngine Server。"
+          "description": "编辑多维表格、图谱及动力学参数时，自动防抖同步到远端 UniGateway。"
         },
         "unidataset.autoSyncDelayMs": {
           "type": "number",

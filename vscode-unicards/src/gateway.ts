@@ -3,7 +3,7 @@ import * as vscode from 'vscode'
 import { GatewayClientError, GatewayRemoteClient, type GatewayServerEvent } from '@uni/gateway-client'
 
 /**
- * UniEngine Gateway 客户端装配（薄客户端核心，模式与 vscode-unidataset 一致）
+ * UniGateway 客户端装配（薄客户端核心，模式与 vscode-unidataset 一致）
  *
  * - 配置入口：`unianki.serverUrl`（依次回落 `unicards.serverUrl` -> `unimap.serverUrl` -> `'auto'` 经 discovery 自动发现）
  * - 全部记忆卡操作经 GatewayRemoteClient（标准 fetch / WebSocket，零本地引擎依赖）
@@ -96,7 +96,7 @@ export async function pingServer(): Promise<ServerSummary> {
 export function gatewayErrorMessage(err: unknown): string {
     if (err instanceof GatewayClientError) {
         if (err.code === 'NETWORK_ERROR') {
-            return `${err.message}。请确认 UniEngine Server 已启动（uni server start，或显式配置 unianki.serverUrl）`
+            return `${err.message}。请确认 UniGateway 已启动（uni server start，或显式配置 unianki.serverUrl）`
         }
         return err.message
     }

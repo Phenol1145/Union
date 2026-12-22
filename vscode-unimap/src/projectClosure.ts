@@ -279,7 +279,7 @@ function extractStoredReadonlyRefs(doc: StoredClosureUsvDoc | null): StoredClosu
 }
 
 /**
- * 本地回退解析 `.union/unimap.usv`（当 UniEngine daemon 尚未重启或暂不支持 `storage.closure.resolve` 时使用）。
+ * 本地回退解析 `.union/unimap.usv`（当 UniDataEngine daemon 尚未重启或暂不支持 `storage.closure.resolve` 时使用）。
  */
 export function resolveLocalClosureFallback(projectDir: string): ActiveProjectClosure | null {
     if (!hasLocalUnionClosure(projectDir)) return null

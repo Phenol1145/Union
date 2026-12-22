@@ -298,7 +298,7 @@ export function activate(context: vscode.ExtensionContext) {
                     return
                 }
             }
-            vscode.window.showInformationMessage('该资源尚未在当前 Vault 或 UniEngine KernelDatasetStore 中找到。')
+            vscode.window.showInformationMessage('该资源尚未在当前 Vault 或 UniDataEngine KernelDatasetStore 中找到。')
         }),
 
         vscode.commands.registerCommand('unidoc.switchVault', async () => {

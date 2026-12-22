@@ -1,7 +1,7 @@
 {
   "name": "unisearch",
   "displayName": "UniSearch",
-  "description": "UniSearch thin-client VSCode extension for in-editor research browsing, safe reader view, Materials clipping, and live Agent web retrieval observation via UniEngine Gateway",
+  "description": "UniSearch thin-client VSCode extension for in-editor research browsing, safe reader view, Materials clipping, and live Agent web retrieval observation via UniGateway",
   "version": "0.3.3",
   "publisher": "union",
   "repository": {
@@ -103,12 +103,12 @@
       },
       {
         "command": "unisearch.setServerUrl",
-        "title": "UniSearch: 配置 UniEngine Server 地址",
+        "title": "UniSearch: 配置 UniGateway 地址",
         "icon": "$(cloud)"
       },
       {
         "command": "unisearch.checkServer",
-        "title": "UniSearch: 重连 UniEngine Server",
+        "title": "UniSearch: 重连 UniGateway",
         "icon": "$(plug)"
       }
     ],
@@ -152,7 +152,7 @@
         "unisearch.serverUrl": {
           "type": "string",
           "default": "auto",
-          "markdownDescription": "UniEngine Server URL (`POST /rpc` + `WS /ws`). Defaults to `auto` (falls back through `unisearch.serverUrl` -> `unimap.serverUrl` -> active server discovery `~/.union/active-server.json` -> `http://127.0.0.1:47290`)."
+          "markdownDescription": "UniGateway URL (`POST /rpc` + `WS /ws`). Defaults to `auto` (falls back through `unisearch.serverUrl` -> `unimap.serverUrl` -> active server discovery `~/.union/active-server.json` -> `http://127.0.0.1:47290`)."
         }
       }
     }

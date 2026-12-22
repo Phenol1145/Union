@@ -98,7 +98,7 @@ import {
  * UniStorage VSCode 扩展（三域统一存储薄客户端）
  *
  * - 零本地业务存储：统筹 Materials (M_dir)、Workspace (W)、Product (P) 三域，
- *   所有操作均通过 @uni/gateway-client 调用 UniEngine materials.* / vault.* / product.* / pointer.* RPC。
+ *   所有操作均通过 @uni/gateway-client 调用 UniDataEngine materials.* / vault.* / product.* / pointer.* RPC。
  * - 状态栏实时展示 M:<n> W:<n> P:<n>，WS 事件监听 materials / vault / product / vault-switched 跨端自动刷新。
  */
 
@@ -129,7 +129,7 @@ async function refreshServerStatus(silent = false): Promise<void> {
         const pCount = summary.productInfo?.artifactCount ?? 0
         statusBarItem.text = `$(database) UniStorage · M:${mCount} W:${wCount} P:${pCount}`
         statusBarItem.tooltip = [
-            'UniEngine Server 已连接',
+            'UniGateway 已连接',
             `地址：${summary.serverUrl}`,
             `materialsRoot (M)：${summary.materialsRoot || '(未配置)'} [${mCount}]`,
             `workspaceRoot (W)：${summary.vaultRoot} [${wCount}]`,
@@ -140,13 +140,13 @@ async function refreshServerStatus(silent = false): Promise<void> {
         statusBarItem.command = 'unistorage.openWorkbench'
     } catch (err) {
         statusBarItem.text = '$(plug) UniStorage Server 离线'
-        statusBarItem.tooltip = `无法连接 UniEngine Server (${gatewayClient().currentServerUrl})\n${gatewayErrorMessage(err)}\n点击重连`
+        statusBarItem.tooltip = `无法连接 UniGateway (${gatewayClient().currentServerUrl})\n${gatewayErrorMessage(err)}\n点击重连`
         statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground')
         statusBarItem.command = 'unistorage.checkServer'
         if (!silent) {
             void vscode.window
                 .showWarningMessage(
-                    `UniStorage：无法连接 UniEngine Server（${gatewayClient().currentServerUrl}）。`,
+                    `UniStorage：无法连接 UniGateway（${gatewayClient().currentServerUrl}）。`,
                     '配置服务端',
                 )
                 .then((picked) => {
@@ -1067,7 +1067,7 @@ async function migrateLegacyDatasetsCommand(): Promise<void> {
 async function setServerUrlCommand(): Promise<void> {
     const current = serverUrlFromConfig()
     const value = await vscode.window.showInputBox({
-        prompt: 'UniEngine Server 地址（POST /rpc + WS /ws）',
+        prompt: 'UniGateway 地址（POST /rpc + WS /ws）',
         value: current,
         placeHolder: 'auto 或 http://127.0.0.1:47290',
         validateInput: (val) => {

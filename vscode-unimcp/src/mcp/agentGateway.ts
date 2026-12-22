@@ -9,11 +9,11 @@ import {
 } from '@uni/gateway-client';
 
 /**
- * UniEngine Gateway 远端代理适配器（VSCode IDE Companion 薄客户端）
+ * UniGateway 远端代理适配器（VSCode IDE Companion 薄客户端）
  *
- * - uniagents_dispatch / uniagents_status：代理至 UniEngine Server `agents.*` 命名空间；
+ * - uniagents_dispatch / uniagents_status：代理至 UniGateway `agents.*` 命名空间；
  *   pointer 契约保持 `unisess://agent_task/<taskId>`。
- * - unimcp_ptc_execute / unimcp_ptc_health：严格代理至 UniEngine Server `ptc.*` 命名空间，
+ * - unimcp_ptc_execute / unimcp_ptc_health：严格代理至 UniGateway `ptc.*` 命名空间，
  *   不再在 VSCode 扩展宿主进程内本地裸跑 shell/python/node。
  * - 独立外部 Agent 接入完整工作台能力请使用纯协议包 `@uni/uni-mcp`。
  */
@@ -71,7 +71,7 @@ export interface PtcProxyHealthResponse {
 }
 
 export const UNIENGINE_START_HINT =
-  '请先执行 `uni server start` 启动 UniEngine Server（或检查 VSCode 设置 `unimcp.serverUrl` / `unimap.serverUrl`）；外部独立 Agent 接入完整工作台能力请使用 `@uni/uni-mcp`。';
+  '请先执行 `uni server start` 启动 UniGateway（或检查 VSCode 设置 `unimcp.serverUrl` / `unimap.serverUrl`）；外部独立 Agent 接入完整工作台能力请使用 `@uni/uni-mcp`。';
 
 const WORKER_TYPE_NAMES: Record<WorkerType, string> = {
   coding: 'CodingWorker',
@@ -155,7 +155,7 @@ function isGatewayOfflineError(err: unknown): boolean {
 
 function buildOfflineGuidance(method: string, serverUrl: string | undefined, reason: string): string {
   const target = serverUrl ? ` (${serverUrl})` : '';
-  return `UniEngine Server 不可达${target}，无法代理 ${method}：${reason}。PTC 执行已收口至 UniEngine Gateway，不再在 VSCode 扩展宿主进程本地裸跑。${UNIENGINE_START_HINT}`;
+  return `UniGateway 不可达${target}，无法代理 ${method}：${reason}。PTC 执行已收口至 UniGateway，不再在 VSCode 扩展宿主进程本地裸跑。${UNIENGINE_START_HINT}`;
 }
 
 export async function dispatchPtcExecute(
@@ -276,7 +276,7 @@ export class RemoteAgentCoordinator {
         pointer: `unisess://agent_task/${res.taskId}`,
         request: { worker, objective: request.objective, blocking: request.blocking },
         status: res.status === 'BUSY' ? 'RUNNING' : (res.status as RemoteTaskRecord['status']),
-        summary: `已代理至 UniEngine Server：${res.displayName}（${res.agentId}）`,
+        summary: `已代理至 UniGateway：${res.displayName}（${res.agentId}）`,
         outputPointers: [`uniengine://agents/${res.agentId}`],
         createdAt: Date.now(),
         startedAt: Date.now(),
@@ -289,7 +289,7 @@ export class RemoteAgentCoordinator {
         pointer: `unisess://agent_task/err_${Date.now().toString(36)}`,
         request: { worker, objective: request.objective, blocking: request.blocking },
         status: 'FAILED',
-        summary: 'UniEngine Server 不可达',
+        summary: 'UniGateway 不可达',
         outputPointers: [],
         createdAt: Date.now(),
         error: err instanceof Error ? err.message : String(err),

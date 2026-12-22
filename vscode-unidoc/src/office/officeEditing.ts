@@ -3,7 +3,7 @@
  *
  * 双轨编辑之 A 轨（Webview 页面内直接编辑与保存）：
  * - 文档类（.docx / .odt）：Webview contenteditable 富文本 → 组装完整 HTML →
- *   UniEngine office.convert（headless soffice HTML→OOXML/ODF）→ 原子写回原文件；
+ *   UniDataEngine office.convert（headless soffice HTML→OOXML/ODF）→ 原子写回原文件；
  * - 电子表格类（.xlsx）：Webview 单元格编辑后的多工作表 → 本地多工作表 OOXML 打包 → 原子写回
  *   （保留全部工作表，避免 HTML→xlsx 链路塌缩为单表）；
  * - .ods：本地多工作表 xlsx → office.convert(xlsx→ods) → 原子写回；

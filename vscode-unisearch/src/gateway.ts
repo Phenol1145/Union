@@ -28,7 +28,7 @@ import {
 } from './searchHelpers'
 
 /**
- * UniEngine Gateway client wiring for UniSearch (thin-client core).
+ * UniGateway client wiring for UniSearch (thin-client core).
  *
  * - Config fallback: `unisearch.serverUrl` -> `unimap.serverUrl` -> `'auto'`
  * - Calls `search` namespace via generic `client.call('search', ...)` so UniSearch
@@ -119,7 +119,7 @@ export function onGatewayEvent(handler: EventHandler): vscode.Disposable {
 export function gatewayErrorMessage(err: unknown): string {
     if (err instanceof GatewayClientError) {
         if (err.code === 'NETWORK_ERROR') {
-            return `无法连接 UniEngine Server（${err.message}），请确认服务已启动或检查 unisearch.serverUrl 配置`
+            return `无法连接 UniGateway（${err.message}），请确认服务已启动或检查 unisearch.serverUrl 配置`
         }
         return err.message
     }

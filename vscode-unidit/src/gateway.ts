@@ -59,7 +59,7 @@ export type {
 }
 
 /**
- * UniEngine Gateway 访问（薄客户端）
+ * UniGateway 访问（薄客户端）
  *
  * 配置由扩展宿主（extension.ts）在激活时注入：unidit.serverUrl -> unimap.serverUrl 回落；
  * 均未显式配置时传 'auto'，经 discovery 自动发现活跃实例（~/.union/active-server.json）。
@@ -360,7 +360,7 @@ export function normalizeUniditServerEvent(ev: GatewayServerEvent): UniditSubscr
 }
 
 /**
- * 订阅 UniEngine Gateway WS 实时事件：
+ * 订阅 UniGateway WS 实时事件：
  * `unidit.binding.stale` / `unidit.binding.synced` / `unidit.shelf.updated` / `vault.write` / `vault-switched`
  */
 export function subscribeUniditEvents(

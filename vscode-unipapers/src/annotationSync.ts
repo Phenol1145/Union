@@ -302,7 +302,7 @@ export class AnnotationSyncService {
       const rel = normalizePosixPath(trimmed.replace(/^materials:\/\/(?:file\/)?/i, ''));
       const info = await this.getInfoSafe();
       if (!info?.materialsRoot) {
-        throw new Error('无法解析 materials:// 路径：UniEngine Server 未返回 materialsRoot');
+        throw new Error('无法解析 materials:// 路径：UniGateway 未返回 materialsRoot');
       }
       return path.resolve(info.materialsRoot, rel);
     }
@@ -311,7 +311,7 @@ export class AnnotationSyncService {
       const info = await this.getInfoSafe();
       const base = info?.workspaceRoot;
       if (!base) {
-        throw new Error('无法解析 vault:// 路径：UniEngine Server 未返回 workspaceRoot');
+        throw new Error('无法解析 vault:// 路径：UniGateway 未返回 workspaceRoot');
       }
       return path.resolve(base, rel);
     }

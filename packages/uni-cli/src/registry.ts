@@ -1,5 +1,5 @@
 /**
- * Uni Server 实例注册中心（Registry Core）
+ * UniDataEngine 实例注册中心（Registry Core）
  *
  * 状态存储布局（Spec §3.1，目录权限 0700）：
  * ```

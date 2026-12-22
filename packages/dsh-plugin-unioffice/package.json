@@ -1,7 +1,7 @@
 {
   "name": "@union/dsh-plugin-unioffice",
   "version": "0.1.0",
-  "description": "Native DSH Cordis tool plugin exposing UniOffice health checks, document inspection, and format conversion via UniEngine Gateway RPC.",
+  "description": "Native DSH Cordis tool plugin exposing UniOffice health checks, document inspection, and format conversion via UniGateway RPC.",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",

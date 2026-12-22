@@ -7,9 +7,10 @@
  */
 import * as os from 'node:os';
 import * as path from 'node:path';
+import type { GatewayIdentity } from '@uni/unidataengine/gateway';
 
 /** 实例状态描述（注册表线格式，字段增删需保持向后兼容） */
-export interface ServerInstanceMeta {
+export interface ServerInstanceMeta extends Partial<GatewayIdentity> {
   /** 唯一实例 ID（默认 inst_<port>_<pid>，可通过 --name 自定义） */
   id: string;
   /** 服务进程 PID（注册表文件即以 <pid>.json 命名） */
@@ -34,7 +35,7 @@ export interface ServerInstanceMeta {
   startedAt: string;
   /** 鉴权 Token（可选） */
   token?: string;
-  /** UniEngine 版本 */
+  /** UniDataEngine 版本 */
   version: string;
   /** 后台进程日志文件路径（可选，向后兼容） */
   logFile?: string;

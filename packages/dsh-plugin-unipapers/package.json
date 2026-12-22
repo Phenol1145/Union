@@ -1,7 +1,7 @@
 {
   "name": "@union/dsh-plugin-unipapers",
   "version": "0.1.0",
-  "description": "Native DSH Cordis tool plugin exposing UniPapers literature datasets, materials listing/search, and pointer search via UniEngine Gateway RPC.",
+  "description": "Native DSH Cordis tool plugin exposing UniPapers literature datasets, materials listing/search, and pointer search via UniGateway RPC.",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",

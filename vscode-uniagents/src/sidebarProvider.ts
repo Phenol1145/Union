@@ -83,7 +83,7 @@ export class ActiveSessionsProvider implements vscode.TreeDataProvider<SessionTr
       if (!element) {
         return Promise.resolve([
           new SessionTreeItem(
-            'UniEngine Server 离线',
+            'UniGateway 离线',
             vscode.TreeItemCollapsibleState.None,
             'offline',
             undefined,
