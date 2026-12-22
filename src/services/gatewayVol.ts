@@ -3,6 +3,34 @@ import type { AnyDocument, PolymorphicProjection } from '@/types'
 import { makeWrapper, parseOlook, type OLookFile } from './olookFile'
 import { createVolBackend, type VolBackend } from './volBackend'
 import { isDesktopStandalone } from './vscodeVol'
+import {
+    WorkbenchBusinessSession,
+    WorkbenchSessionError,
+    assertNoAdminOrManagementToken,
+    assertSafeBusinessGatewayUrl,
+    createWorkbenchBusinessSession,
+    rejectManagementSigning,
+    sanitizeWorkbenchData,
+    sanitizeWorkbenchText,
+    type BusinessEngineSnapshot,
+    type BusinessPermission,
+    type BusinessSessionDiagnosticsExport,
+    type BusinessSessionStatus,
+    type BusinessSessionViewSnapshot,
+    type BusinessTokenKind,
+    type StorageLike,
+} from './workbenchSession'
+
+export {
+    WorkbenchBusinessSession,
+    createWorkbenchBusinessSession,
+    type BusinessEngineSnapshot,
+    type BusinessPermission,
+    type BusinessSessionDiagnosticsExport,
+    type BusinessSessionStatus,
+    type BusinessSessionViewSnapshot,
+    type BusinessTokenKind,
+}
 
 /**
  * UniGateway 纯浏览器存储与 RPC 客户端（gatewayVol）
@@ -411,6 +439,13 @@ export interface GatewayResponseEnvelope {
 export interface GatewayConfigOptions {
     url?: string
     token?: string
+    tokenKind?: BusinessTokenKind | string
+    workspaceId?: string
+    userId?: string
+    moduleId?: string
+    taskId?: string
+    grants?: Record<string, readonly BusinessPermission[]> | readonly string[]
+    managementUrl?: string
     client?: string
     /** 是否写入 localStorage（默认 true） */
     persist?: boolean
@@ -476,57 +511,86 @@ function safeStorageSet(key: string, value: string): void {
     }
 }
 
-function readQueryConfig(): { url: string; token: string; hasExplicitUrl: boolean; hasExplicitToken: boolean } {
+function readQueryConfig(): { url: string; hasExplicitUrl: boolean; rejectedUrlToken: boolean } {
     try {
         if (typeof window === 'undefined' || !window.location?.search) {
-            return { url: '', token: '', hasExplicitUrl: false, hasExplicitToken: false }
+            return { url: '', hasExplicitUrl: false, rejectedUrlToken: false }
         }
         const params = new URLSearchParams(window.location.search)
         const rawUrl = params.get('gateway') ?? params.get('gatewayUrl') ?? params.get('serverUrl') ?? ''
-        const rawToken = params.get('token') ?? params.get('gatewayToken') ?? ''
-        const url = normalizeGatewayUrl(rawUrl)
-        const token = rawToken.trim()
-        return {
-            url,
-            token,
-            hasExplicitUrl: url.length > 0,
-            hasExplicitToken: params.has('token') || params.has('gatewayToken'),
+        const rejectedUrlToken = params.has('token') || params.has('gatewayToken')
+        if (!rawUrl.trim()) {
+            return { url: '', hasExplicitUrl: false, rejectedUrlToken }
+        }
+        try {
+            const safeUrl = assertSafeBusinessGatewayUrl(rawUrl)
+            return {
+                url: safeUrl,
+                hasExplicitUrl: safeUrl.length > 0,
+                rejectedUrlToken,
+            }
+        } catch {
+            return { url: '', hasExplicitUrl: false, rejectedUrlToken: true }
         }
     } catch {
-        return { url: '', token: '', hasExplicitUrl: false, hasExplicitToken: false }
+        return { url: '', hasExplicitUrl: false, rejectedUrlToken: false }
     }
 }
 
-function resolveInitialConfig(): { url: string; token: string; explicit: boolean } {
+const gatewayStorageAdapter: StorageLike = {
+    getItem: (k: string) => safeStorageGet(k) || null,
+    setItem: (k: string, v: string) => safeStorageSet(k, v),
+    removeItem: (k: string) => safeStorageSet(k, ''),
+}
+
+export const gatewayBusinessSession = new WorkbenchBusinessSession({
+    storage: gatewayStorageAdapter,
+})
+
+function resolveInitialConfig(): { url: string; token: string; explicit: boolean; rejectedUrlToken: boolean } {
     const query = readQueryConfig()
-    const storedUrl = normalizeGatewayUrl(safeStorageGet(GATEWAY_URL_STORAGE_KEY))
-    const storedToken = safeStorageGet(GATEWAY_TOKEN_STORAGE_KEY).trim()
+    const storedUrlRaw = safeStorageGet(GATEWAY_URL_STORAGE_KEY)
+    let storedUrl = ''
+    if (storedUrlRaw) {
+        try {
+            storedUrl = assertSafeBusinessGatewayUrl(storedUrlRaw)
+        } catch {
+            storedUrl = ''
+        }
+    }
 
     if (query.hasExplicitUrl) {
+        gatewayBusinessSession.configure({ url: query.url, persist: false })
         return {
             url: query.url,
-            token: query.hasExplicitToken ? query.token : storedToken,
+            token: gatewayBusinessSession.getActiveToken(),
             explicit: true,
+            rejectedUrlToken: query.rejectedUrlToken,
         }
     }
     if (storedUrl) {
+        gatewayBusinessSession.configure({ url: storedUrl, persist: false })
         return {
             url: storedUrl,
-            token: query.hasExplicitToken ? query.token : storedToken,
+            token: gatewayBusinessSession.getActiveToken(),
             explicit: true,
+            rejectedUrlToken: query.rejectedUrlToken,
         }
     }
     if (isDesktopStandalone()) {
+        gatewayBusinessSession.configure({ url: DEFAULT_GATEWAY_URL, persist: false })
         return {
             url: DEFAULT_GATEWAY_URL,
-            token: query.hasExplicitToken ? query.token : storedToken,
+            token: gatewayBusinessSession.getActiveToken(),
             explicit: false,
+            rejectedUrlToken: query.rejectedUrlToken,
         }
     }
     return {
         url: '',
-        token: query.hasExplicitToken ? query.token : storedToken,
+        token: '',
         explicit: false,
+        rejectedUrlToken: query.rejectedUrlToken,
     }
 }
 
@@ -534,14 +598,23 @@ const initial = resolveInitialConfig()
 
 /** 当前配置的 Gateway HTTP 基址（响应式，供工作台状态栏展示） */
 export const gatewayUrl = ref<string>(initial.url || DEFAULT_GATEWAY_URL)
-/** 当前配置的 Bearer Token */
+/** 当前配置的受限业务 Bearer Token（仅内存与按实例/工作区隔离的存储持有，严禁外泄至视图/URL/日志） */
 export const gatewayToken = ref<string>(initial.token)
 /** Gateway 是否在线激活 */
 export const gatewayConnected = ref<boolean>(false)
-/** 最近一次 /health 返回的元数据（含活跃 Vault 名称与路径） */
+/** 当前业务会话状态 */
+export const gatewaySessionState = ref<BusinessSessionStatus>('disconnected')
+/** 当前双引擎独立健康快照 */
+export const gatewayEngineHealth = ref<{
+    unidataengine: BusinessEngineSnapshot
+    uniflowengine: BusinessEngineSnapshot
+}>(gatewayBusinessSession.toViewSnapshot().engines)
+/** 最近一次 /health 返回的元数据（含活跃 Vault 路径与名称） */
 export const gatewayHealth = ref<GatewayHealthInfo | null>(null)
-/** 最近一次连接或探测错误信息 */
-export const gatewayLastError = ref<string | null>(null)
+/** 最近一次连接或探测错误信息（已脱敏） */
+export const gatewayLastError = ref<string | null>(
+    initial.rejectedUrlToken ? '安全策略禁止从 URL 查询参数读取业务授权令牌，已忽略 URL 中的 token' : null,
+)
 
 let configuredExplicitly = initial.explicit
 let currentClientId = 'union-desktop'
@@ -572,23 +645,46 @@ export function isGatewayConfigured(): boolean {
     return normalizeGatewayUrl(safeStorageGet(GATEWAY_URL_STORAGE_KEY)).length > 0
 }
 
-/** 更新 Gateway 地址与鉴权令牌；自动重置探测缓存 */
+function syncReactiveSessionRefs(): void {
+    const snap = gatewayBusinessSession.toViewSnapshot()
+    gatewaySessionState.value = snap.status
+    gatewayEngineHealth.value = snap.engines
+    gatewayToken.value = gatewayBusinessSession.getActiveToken()
+}
+
+function wrapSessionError(err: unknown): never {
+    if (err instanceof WorkbenchSessionError) {
+        throw new GatewayRpcError(err.code, err.message, err.status, err.details)
+    }
+    throw err
+}
+
+/** 更新 Gateway 地址与受限业务令牌；按实例/工作区隔离凭据，禁止管理令牌与 URL 传参 */
 export function configureGateway(options: GatewayConfigOptions): void {
     const persist = options.persist !== false
-    if (options.url !== undefined) {
-        const normalized = normalizeGatewayUrl(options.url)
-        gatewayUrl.value = normalized || DEFAULT_GATEWAY_URL
-        configuredExplicitly = normalized.length > 0
-        if (persist) {
-            safeStorageSet(GATEWAY_URL_STORAGE_KEY, normalized)
+    try {
+        const res = gatewayBusinessSession.configure({
+            ...options,
+            persist,
+        })
+        if (options.url !== undefined) {
+            gatewayUrl.value = res.baseUrl || DEFAULT_GATEWAY_URL
+            configuredExplicitly = res.baseUrl.length > 0
+            if (persist) {
+                safeStorageSet(GATEWAY_URL_STORAGE_KEY, res.baseUrl)
+            }
+            if (res.urlChanged) {
+                active = false
+                gatewayConnected.value = false
+                gatewayHealth.value = null
+            }
         }
-    }
-    if (options.token !== undefined) {
-        const cleanToken = options.token.trim()
-        gatewayToken.value = cleanToken
-        if (persist) {
-            safeStorageSet(GATEWAY_TOKEN_STORAGE_KEY, cleanToken)
+        // Clear any legacy un-scoped global token key to prevent cross-instance token bleed
+        if (persist && options.token !== undefined) {
+            safeStorageSet(GATEWAY_TOKEN_STORAGE_KEY, '')
         }
+    } catch (err) {
+        wrapSessionError(err)
     }
     if (options.client !== undefined && options.client.trim()) {
         currentClientId = options.client.trim()
@@ -596,17 +692,33 @@ export function configureGateway(options: GatewayConfigOptions): void {
     if (options.fetchFn !== undefined) {
         customFetchFn = options.fetchFn
     }
+    syncReactiveSessionRefs()
     probing = null
     backend.invalidateIndex()
 }
 
 function effectiveBaseUrl(overrideUrl?: string): string {
-    if (overrideUrl !== undefined) return normalizeGatewayUrl(overrideUrl)
+    if (overrideUrl !== undefined) {
+        try {
+            return assertSafeBusinessGatewayUrl(overrideUrl)
+        } catch (err) {
+            wrapSessionError(err)
+        }
+    }
     const query = readQueryConfig()
+    let rejectedUrlToken = query.rejectedUrlToken
+    if (query.rejectedUrlToken) {
+        gatewayLastError.value = '安全策略禁止从 URL 查询参数读取业务授权令牌，已忽略 URL 中的 token'
+    }
     if (!configuredExplicitly && query.hasExplicitUrl) {
         gatewayUrl.value = query.url
-        if (query.hasExplicitToken) gatewayToken.value = query.token
+        gatewayBusinessSession.configure({ url: query.url, persist: false })
         configuredExplicitly = true
+        syncReactiveSessionRefs()
+    }
+    if (rejectedUrlToken) {
+        // Keep warning visible even after /health succeeds
+        gatewayLastError.value = '安全策略禁止从 URL 查询参数读取业务授权令牌，已忽略 URL 中的 token'
     }
     return normalizeGatewayUrl(gatewayUrl.value) || DEFAULT_GATEWAY_URL
 }
@@ -616,10 +728,17 @@ export async function probeGatewayHealth(
     overrideUrl?: string,
     timeoutMs = DEFAULT_PROBE_TIMEOUT_MS,
 ): Promise<GatewayHealthInfo | null> {
-    const baseUrl = effectiveBaseUrl(overrideUrl)
+    let baseUrl = ''
+    try {
+        baseUrl = effectiveBaseUrl(overrideUrl)
+    } catch (err) {
+        gatewayLastError.value = err instanceof Error ? err.message : String(err)
+        return null
+    }
     if (!baseUrl) return null
 
     const controller = new AbortController()
+    const untrack = gatewayBusinessSession.trackAbortController(controller)
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     try {
         const res = await getFetch()(`${baseUrl}/health`, {
@@ -629,24 +748,40 @@ export async function probeGatewayHealth(
         })
         if (!res.ok) {
             gatewayLastError.value = `Gateway /health 返回 HTTP ${res.status}`
+            gatewayBusinessSession.updateHealthFromGateway(null)
+            syncReactiveSessionRefs()
             return null
         }
         const data = (await res.json()) as GatewayHealthInfo
         if (data?.ok === true) {
             gatewayHealth.value = data
-            gatewayLastError.value = null
+            if (!readQueryConfig().rejectedUrlToken) {
+                gatewayLastError.value = null
+            }
+            gatewayBusinessSession.updateHealthFromGateway(data as unknown as Record<string, unknown>)
+            syncReactiveSessionRefs()
             return data
         }
         gatewayLastError.value = 'Gateway /health 响应状态异常'
+        gatewayBusinessSession.updateHealthFromGateway(null)
+        syncReactiveSessionRefs()
         return null
     } catch (err) {
-        const reason = err instanceof Error ? err.message : String(err)
-        gatewayLastError.value = /abort/i.test(reason)
+        const rawReason = err instanceof Error ? err.message : String(err)
+        const reason = sanitizeWorkbenchText(
+            rawReason,
+            gatewayBusinessSession.getSecretsForRedaction(),
+            gatewayBusinessSession.getPersonalPathsForRedaction(),
+        )
+        gatewayLastError.value = /abort/i.test(rawReason)
             ? `连接 Gateway 超时 (${baseUrl})`
             : `无法连接 Gateway (${baseUrl}): ${reason}`
+        gatewayBusinessSession.updateHealthFromGateway(null)
+        syncReactiveSessionRefs()
         return null
     } finally {
         clearTimeout(timer)
+        untrack()
     }
 }
 
@@ -655,11 +790,23 @@ export async function gatewayRpc<T = unknown>(
     ns: string,
     method: string,
     params: Record<string, unknown> = {},
-    options: { timeoutMs?: number; url?: string; token?: string } = {},
+    options: { timeoutMs?: number; url?: string; token?: string; operationId?: string } = {},
 ): Promise<T> {
-    const baseUrl = effectiveBaseUrl(options.url)
+    const operationId = options.operationId ?? `${ns}.${method}`
+    let baseUrl = ''
+    try {
+        baseUrl = effectiveBaseUrl(options.url)
+        if (options.token !== undefined) {
+            assertNoAdminOrManagementToken(options.token, 'business-session', gatewayBusinessSession.getSecretsForRedaction())
+        }
+        gatewayBusinessSession.assertOperationPermitted(operationId)
+    } catch (err) {
+        wrapSessionError(err)
+    }
+
     const token = options.token !== undefined ? options.token.trim() : gatewayToken.value.trim()
     const timeoutMs = options.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS
+    const startGeneration = gatewayBusinessSession.getGeneration()
 
     const payload: GatewayRequestEnvelope = {
         id: nextRequestId(),
@@ -682,6 +829,7 @@ export async function gatewayRpc<T = unknown>(
     }
 
     const controller = new AbortController()
+    const untrack = gatewayBusinessSession.trackAbortController(controller)
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     let res: Response
     try {
@@ -693,11 +841,39 @@ export async function gatewayRpc<T = unknown>(
         })
     } catch (err) {
         clearTimeout(timer)
-        const reason = err instanceof Error ? err.message : String(err)
-        const code = /abort/i.test(reason) ? 'TIMEOUT' : 'NETWORK_ERROR'
+        untrack()
+        const sessStatus = gatewayBusinessSession.getStatus()
+        if (gatewayBusinessSession.getGeneration() !== startGeneration) {
+            if (sessStatus === 'revoked') {
+                throw new GatewayRpcError('SESSION_REVOKED', '业务会话授权已撤销，在途请求已终止')
+            }
+            if (sessStatus === 'switched') {
+                throw new GatewayRpcError('WORKSPACE_SWITCHED', '工作区或连接实例已切换，旧会话请求已中止')
+            }
+            throw new GatewayRpcError('DISCONNECTED', '连接已断开，旧请求已中止')
+        }
+        const rawReason = err instanceof Error ? err.message : String(err)
+        const reason = sanitizeWorkbenchText(
+            rawReason,
+            [...gatewayBusinessSession.getSecretsForRedaction(), token],
+            gatewayBusinessSession.getPersonalPathsForRedaction(),
+        )
+        const code = /abort/i.test(rawReason) ? 'TIMEOUT' : 'NETWORK_ERROR'
         throw new GatewayRpcError(code, `Gateway RPC 连接失败 (${ns}.${method}): ${reason}`)
     }
     clearTimeout(timer)
+    untrack()
+
+    if (gatewayBusinessSession.getGeneration() !== startGeneration) {
+        const sessStatus = gatewayBusinessSession.getStatus()
+        if (sessStatus === 'revoked') {
+            throw new GatewayRpcError('SESSION_REVOKED', '请求返回前会话授权已被撤销')
+        }
+        if (sessStatus === 'switched') {
+            throw new GatewayRpcError('WORKSPACE_SWITCHED', '请求返回前工作区或连接实例已切换')
+        }
+        throw new GatewayRpcError('DISCONNECTED', '请求返回前连接已断开')
+    }
 
     let body: GatewayResponseEnvelope | null = null
     try {
@@ -708,7 +884,20 @@ export async function gatewayRpc<T = unknown>(
 
     if (!res.ok) {
         const errCode = body?.error?.code ?? (res.status === 401 ? 'UNAUTHORIZED' : 'NETWORK_ERROR')
-        const errMsg = body?.error?.message ?? `Gateway HTTP ${res.status} (${ns}.${method})`
+        const rawMsg = body?.error?.message ?? `Gateway HTTP ${res.status} (${ns}.${method})`
+        const errMsg = sanitizeWorkbenchText(
+            rawMsg,
+            [...gatewayBusinessSession.getSecretsForRedaction(), token],
+            gatewayBusinessSession.getPersonalPathsForRedaction(),
+        )
+        if (res.status === 401 || errCode === 'UNAUTHORIZED') {
+            if (token) {
+                gatewayBusinessSession.revoke('服务端拒绝当前业务会话令牌 (401 UNAUTHORIZED)')
+                active = false
+                gatewayConnected.value = false
+                syncReactiveSessionRefs()
+            }
+        }
         throw new GatewayRpcError(errCode, errMsg, res.status, body?.error?.details)
     }
 
@@ -717,12 +906,19 @@ export async function gatewayRpc<T = unknown>(
     }
 
     if (!body.ok) {
-        throw new GatewayRpcError(
-            body.error?.code ?? 'INTERNAL',
+        const code = body.error?.code ?? 'INTERNAL'
+        const errMsg = sanitizeWorkbenchText(
             body.error?.message ?? `Gateway 调用失败 (${ns}.${method})`,
-            res.status,
-            body.error?.details,
+            [...gatewayBusinessSession.getSecretsForRedaction(), token],
+            gatewayBusinessSession.getPersonalPathsForRedaction(),
         )
+        if (code === 'UNAUTHORIZED' && token) {
+            gatewayBusinessSession.revoke('服务端撤销业务会话授权')
+            active = false
+            gatewayConnected.value = false
+            syncReactiveSessionRefs()
+        }
+        throw new GatewayRpcError(code, errMsg, res.status, body.error?.details)
     }
 
     return body.result as T
@@ -778,7 +974,7 @@ export interface GatewayVolBackend extends VolBackend {
         ns: string,
         method: string,
         params?: Record<string, unknown>,
-        options?: { timeoutMs?: number },
+        options?: { timeoutMs?: number; operationId?: string },
     ): Promise<T>
     /** 探测健康状态（永不抛错） */
     probeHealth(overrideUrl?: string, timeoutMs?: number): Promise<GatewayHealthInfo | null>
@@ -786,6 +982,26 @@ export interface GatewayVolBackend extends VolBackend {
     connect(options?: GatewayConfigOptions & { timeoutMs?: number }): Promise<boolean>
     /** 断开 Gateway 连接并回退离线模式 */
     disconnect(): void
+    /** 撤销当前业务会话授权并中止在途请求与订阅 */
+    revokeSession(reason?: string): void
+    /** 撤销单个操作授权 */
+    revokeGrant(operationId: string, reason?: string): boolean
+    /** 切换工作区（按实例+工作区隔离令牌，失效旧会话） */
+    switchWorkspace(next: {
+        workspaceId: string
+        url?: string
+        token?: string
+        tokenKind?: BusinessTokenKind | string
+        grants?: Record<string, readonly BusinessPermission[]> | readonly string[]
+        moduleId?: string
+        persist?: boolean
+    }): { generation: number; instanceKey: string; workspaceId: string }
+    /** 获取面向视图的脱敏会话快照（绝不含凭据或个人路径） */
+    getSessionSnapshot(): BusinessSessionViewSnapshot
+    /** 导出脱敏诊断快照与日志 */
+    exportDiagnostics(): BusinessSessionDiagnosticsExport
+    /** 明确拒绝管理端代签 */
+    requestManagementSigning(action?: string): never
     // ---------- Vault 导图直连接口 ----------
     listMaps(dir?: string): Promise<string[]>
     readMap(file: string): Promise<OLookFile>
@@ -845,7 +1061,72 @@ export const gatewayVol: GatewayVolBackend = {
         probing = Promise.resolve(false)
         gatewayConnected.value = false
         gatewayHealth.value = null
+        gatewayBusinessSession.disconnect()
+        syncReactiveSessionRefs()
         backend.invalidateIndex()
+    },
+
+    revokeSession(reason = '业务会话授权已被撤销'): void {
+        active = false
+        probing = Promise.resolve(false)
+        gatewayConnected.value = false
+        gatewayHealth.value = null
+        gatewayBusinessSession.revoke(reason)
+        syncReactiveSessionRefs()
+        backend.invalidateIndex()
+    },
+
+    revokeGrant(operationId: string, reason?: string): boolean {
+        const removed = gatewayBusinessSession.revokeGrant(operationId, reason)
+        syncReactiveSessionRefs()
+        return removed
+    },
+
+    switchWorkspace(next: {
+        workspaceId: string
+        url?: string
+        token?: string
+        tokenKind?: BusinessTokenKind | string
+        grants?: Record<string, readonly BusinessPermission[]> | readonly string[]
+        moduleId?: string
+        persist?: boolean
+    }): { generation: number; instanceKey: string; workspaceId: string } {
+        let switched: { generation: number; scope: { workspaceId: string }; instanceKey: string }
+        try {
+            switched = gatewayBusinessSession.switchWorkspace(next)
+        } catch (err) {
+            wrapSessionError(err)
+        }
+        active = false
+        probing = null
+        gatewayConnected.value = false
+        gatewayHealth.value = null
+        if (next.url !== undefined) {
+            gatewayUrl.value = gatewayBusinessSession.getBaseUrl() || DEFAULT_GATEWAY_URL
+        }
+        syncReactiveSessionRefs()
+        backend.invalidateIndex()
+        return {
+            generation: switched.generation,
+            instanceKey: switched.instanceKey,
+            workspaceId: switched.scope.workspaceId,
+        }
+    },
+
+    getSessionSnapshot(): BusinessSessionViewSnapshot {
+        return gatewayBusinessSession.toViewSnapshot()
+    },
+
+    exportDiagnostics(): BusinessSessionDiagnosticsExport {
+        return gatewayBusinessSession.exportDiagnostics()
+    },
+
+    requestManagementSigning(action = 'signManagementToken'): never {
+        try {
+            rejectManagementSigning(action)
+        } catch (err) {
+            wrapSessionError(err)
+        }
     },
 
     async write(doc: AnyDocument): Promise<string> {
@@ -1089,7 +1370,7 @@ export async function uniditClearShelfRpc(input?: UniditClearShelfInput): Promis
     )
 }
 
-/** 订阅 Gateway WebSocket 服务端推送事件（浏览器 / Desktop 独立模式用） */
+/** 订阅 Gateway WebSocket 服务端推送事件（浏览器 / Desktop 独立模式用；绝不在 WS URL 拼接 token） */
 export function subscribeGatewayEvents(
     onEvent: (ev: { type: string; payload?: unknown; [key: string]: unknown }) => void,
     options?: { url?: string; token?: string },
@@ -1097,37 +1378,30 @@ export function subscribeGatewayEvents(
     if (typeof WebSocket !== 'function') {
         return () => undefined
     }
-    const baseUrl = effectiveBaseUrl(options?.url)
-    if (!baseUrl) {
-        return () => undefined
-    }
-    const wsBase = baseUrl.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:')
-    const token = options?.token !== undefined ? options.token.trim() : gatewayToken.value.trim()
-    const wsUrl = token
-        ? `${wsBase}/ws?token=${encodeURIComponent(token)}`
-        : `${wsBase}/ws`
-
-    let closed = false
-    let ws: WebSocket | null = null
+    let baseUrl = ''
     try {
-        ws = new WebSocket(wsUrl)
-        ws.addEventListener('message', (msgEv: MessageEvent) => {
-            if (closed || typeof msgEv.data !== 'string') return
-            try {
-                const parsed = JSON.parse(msgEv.data) as { type?: unknown; payload?: unknown; [key: string]: unknown }
-                if (parsed && typeof parsed.type === 'string') {
-                    onEvent(parsed as { type: string; payload?: unknown; [key: string]: unknown })
-                }
-            } catch {
-                // 忽略非 JSON 消息
-            }
-        })
+        baseUrl = effectiveBaseUrl(options?.url)
+        if (options?.token !== undefined) {
+            assertNoAdminOrManagementToken(options.token, 'business-session', gatewayBusinessSession.getSecretsForRedaction())
+        }
     } catch {
         return () => undefined
     }
+    if (!baseUrl) {
+        return () => undefined
+    }
+    const wsUrl = gatewayBusinessSession.buildCleanWebSocketUrl(baseUrl)
+    const startGeneration = gatewayBusinessSession.getGeneration()
+    const currentWorkspaceId = gatewayBusinessSession.getScope().workspaceId
 
-    return () => {
+    let closed = false
+    let ws: WebSocket | null = null
+    let untrackWs: () => void = () => undefined
+
+    const dispose = () => {
+        if (closed) return
         closed = true
+        untrackWs()
         try {
             ws?.close()
         } catch {
@@ -1135,6 +1409,47 @@ export function subscribeGatewayEvents(
         }
         ws = null
     }
+
+    try {
+        ws = new WebSocket(wsUrl)
+        untrackWs = gatewayBusinessSession.registerWsDisposer(dispose)
+        ws.addEventListener('message', (msgEv: MessageEvent) => {
+            if (closed || typeof msgEv.data !== 'string') return
+            if (gatewayBusinessSession.getGeneration() !== startGeneration) {
+                dispose()
+                return
+            }
+            try {
+                const parsed = JSON.parse(msgEv.data) as { type?: unknown; payload?: unknown; [key: string]: unknown }
+                if (parsed && typeof parsed.type === 'string') {
+                    const payloadObj =
+                        parsed.payload && typeof parsed.payload === 'object'
+                            ? (parsed.payload as Record<string, unknown>)
+                            : null
+                    if (
+                        payloadObj &&
+                        typeof payloadObj.workspaceId === 'string' &&
+                        payloadObj.workspaceId !== currentWorkspaceId
+                    ) {
+                        return
+                    }
+                    const sanitized = sanitizeWorkbenchData(
+                        parsed,
+                        gatewayBusinessSession.getSecretsForRedaction(),
+                        gatewayBusinessSession.getPersonalPathsForRedaction(),
+                    ) as { type: string; payload?: unknown; [key: string]: unknown }
+                    onEvent(sanitized)
+                }
+            } catch {
+                // 忽略非 JSON 消息
+            }
+        })
+    } catch {
+        untrackWs()
+        return () => undefined
+    }
+
+    return dispose
 }
 
 /** 仅供单元测试重置模块状态 */
@@ -1145,9 +1460,12 @@ export function _resetGatewayStateForTest(): void {
     currentClientId = 'union-desktop'
     customFetchFn = null
     reqCounter = 0
+    gatewayBusinessSession.resetForTest()
     gatewayUrl.value = DEFAULT_GATEWAY_URL
     gatewayToken.value = ''
     gatewayConnected.value = false
+    gatewaySessionState.value = 'disconnected'
+    gatewayEngineHealth.value = gatewayBusinessSession.toViewSnapshot().engines
     gatewayHealth.value = null
     gatewayLastError.value = null
     backend.invalidateIndex()
