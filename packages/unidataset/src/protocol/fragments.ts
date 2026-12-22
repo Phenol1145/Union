@@ -31,9 +31,12 @@ export function parseFragment(rawFragment: string): FragmentSelector {
 
   // #cell=<rowId>:<colKey>
   if (clean.startsWith('cell=')) {
-    const val = decodeURIComponent(clean.slice(5));
-    const [rowId, colKey] = val.split(':');
-    return { type: 'table-cell', rowId: rowId || '', colKey: colKey || '' };
+    const raw = clean.slice(5);
+    // The older gateway encoded the entire coordinate, including its separator.
+    // Otherwise split first: an escaped colon belongs to the individual ID.
+    const parts = raw.includes(':') ? raw.split(':').map(decodeURIComponent) : decodeURIComponent(raw).split(':');
+    if (parts.length !== 2 || !parts[0] || !parts[1]) throw new SelectionError('UNSUPPORTED_RANGE');
+    return { type: 'table-cell', rowId: parts[0], colKey: parts[1] };
   }
 
   // #view=<viewId>

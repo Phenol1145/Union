@@ -10,3 +10,4 @@ export * from './watcher/index.js';
 export * from './shelf/index.js';
 export * from './pointer/index.js';
 export * from './medium/index.js';
+export * from './abstract/tensor.js';

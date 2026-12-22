@@ -11,7 +11,7 @@ import type { DatasetCategory, DatasetItem, TableColumn } from '../core/types.js
 import { IVaultFileSystem, VAULT_PATHS } from '../fs/types.js';
 import type { Pin, Source } from '../medium/types.js';
 import { parseFragment, parseStrictFragment, SelectionError } from '../protocol/fragments.js';
-import { resolveReferenceSlice } from '../protocol/resolver.js';
+import { resolveReferenceSlice, resolveTableCell, type TableCellSource } from '../protocol/resolver.js';
 import { ResolvedPointerTarget, UniPointer } from './types.js';
 import { parsePointerUri } from './uri.js';
 
@@ -54,23 +54,42 @@ async function resolveDatasetPointer(
   if (raw === null) {
     return snapshotFallback(pointer, `dataset file not found in vault: ${containerId}`);
   }
-  let item: DatasetItem;
+  type FlatTable = TableCellSource & { id: string; name?: string };
+  let item: DatasetItem | FlatTable;
   try {
-    item = JSON.parse(raw) as DatasetItem;
+    item = JSON.parse(raw);
   } catch {
     return snapshotFallback(pointer, `dataset file is not valid JSON: ${containerId}`);
   }
   const parsed = parsePointerUri(pointer.uri);
-  const selector = parsed?.fragment ? parseFragment(parsed.fragment) : undefined;
-  const result = resolveReferenceSlice(item, selector);
+  let selector;
+  try {
+    selector = parsed?.fragment ? parseFragment(parsed.fragment) : undefined;
+  } catch {
+    return { status: 'broken', source: 'vault', error: 'invalid dataset anchor' };
+  }
+  // The VS Code editor and UniMap share flat TableDB records. Do not synthesize a
+  // schema or revision for those records, or feed them to the pinned Medium adapter.
+  if (!item || typeof item !== 'object') return { status: 'broken', source: 'vault' };
+  let meta, result;
+  if ('payload' in item) {
+    meta = { ...item.meta };
+    result = resolveReferenceSlice(item, selector);
+  } else if (category === 'tables' && selector?.type === 'table-cell' && item.id === containerId) {
+    meta = { id: item.id, title: item.name, category };
+    result = resolveTableCell(item, selector, 'id');
+  } else {
+    return { status: 'broken', source: 'vault', error: 'invalid dataset target' };
+  }
   if (result.status === 'resolved') {
-    return { status: 'resolved', source: 'vault', data: result.slice, meta: { ...item.meta } };
+    const { slice: data, cellType } = result;
+    return { status: 'resolved', source: 'vault', data, meta, ...(cellType && { cellType }) };
   }
   // 数据集存在但锚点失效：优先快照兜底，其次报告 broken
   if (pointer.snapshot) {
     return { status: 'offline', source: 'snapshot', data: pointer.snapshot, error: 'anchor broken in live dataset' };
   }
-  return { status: 'broken', source: 'vault', meta: { ...item.meta }, error: 'anchor broken in live dataset' };
+  return { status: 'broken', source: 'vault', meta, error: 'anchor broken in live dataset' };
 }
 
 /** 解析文档类指针（unimap 节点/树、unidoc 活块）：anchor.file 存在则读源文件 */

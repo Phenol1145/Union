@@ -13,6 +13,11 @@ function decodeEntities(input: string): string {
         .replace(/&amp;/g, '&')
 }
 
+// A failed formula is still user-authored text inside an HTML container.
+function escapeFormula(raw: string): string {
+    return raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
 export interface LatexRenderOptions {
     /**
      * KaTeX 输出形态：
@@ -41,7 +46,7 @@ export function renderLatex(text: string, options: LatexRenderOptions = {}): str
                 : rendered
             return `<span class="katex-block">${wrapped}</span>`
         } catch {
-            return `<span class="katex-error">$$${formula}$$</span>`
+            return `<span class="katex-error">$$${escapeFormula(formula)}$$</span>`
         }
     })
 
@@ -57,7 +62,7 @@ export function renderLatex(text: string, options: LatexRenderOptions = {}): str
                 ? `<span class="katex-mathml-node">${rendered}</span>`
                 : rendered
         } catch {
-            return `<span class="katex-error">$${formula}$</span>`
+            return `<span class="katex-error">$${escapeFormula(formula)}$</span>`
         }
     })
 
@@ -79,7 +84,7 @@ export function renderMathSpan(raw: string, options: LatexRenderOptions = {}): s
                 output
             })}</span>`
         } catch {
-            return `<span class="katex-error">${raw}</span>`
+            return `<span class="katex-error">${escapeFormula(raw)}</span>`
         }
     }
     const inline = /^\$([\s\S]+?)\$$/.exec(raw)
@@ -91,10 +96,10 @@ export function renderMathSpan(raw: string, options: LatexRenderOptions = {}): s
                 output
             })
         } catch {
-            return `<span class="katex-error">${raw}</span>`
+            return `<span class="katex-error">${escapeFormula(raw)}</span>`
         }
     }
-    return raw
+    return escapeFormula(raw)
 }
 
 /**
@@ -140,6 +145,6 @@ export function renderDisplayMath(raw: string, options: LatexRenderOptions = {})
             : rendered
         return `<div class="math-node-katex">${wrapped}</div>`
     } catch {
-        return `<div class="math-node-katex"><span class="katex-error">${formula}</span></div>`
+        return `<div class="math-node-katex"><span class="katex-error">${escapeFormula(formula)}</span></div>`
     }
 }

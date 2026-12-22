@@ -87,7 +87,7 @@ export interface TableQuery {
 export interface TableQueryResult {
   meta: { id: string; title: string; version: number; updatedAt: number };
   columns: Array<{ id: string; key: string; label: string; type: string }>;
-  rows: Array<{ id: string; cells: Record<string, unknown> }>;
+  rows: TableRow[];
   total: number;
 }
 
@@ -169,7 +169,7 @@ export interface MakeTableItemInput {
   id: string;
   title: string;
   columns: Array<{ id?: string; key: string; label: string; type?: TableColumn['type'] }>;
-  rows: Array<{ id: string; cells: Record<string, unknown> }>;
+  rows: TableRow[];
   tags?: string[];
 }
 
@@ -469,6 +469,9 @@ export class UniDatabase {
       projectedRows = rows.map((r) => ({
         id: r.id,
         cells: Object.fromEntries(Object.entries(r.cells).filter(([k]) => allow.has(k))),
+        ...(r.cellTypes && {
+          cellTypes: Object.fromEntries(Object.entries(r.cellTypes).filter(([k]) => allow.has(k))),
+        }),
       }));
     }
 

@@ -12,6 +12,7 @@
  *   - 每个虚拟文件夹注册为 `kind = 'dataset.folder'`（别名 `unidataset://folder/<folderId>`），
  *     并通过 `PointerKernel.compose` 将归属其中的 dataset Pointer 组合进去（增删归属项同步刷新 `compose` 成员）。
  */
+import { TensorStore } from './tensorStore.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type {
   FileStat,
@@ -231,9 +232,11 @@ interface RawFolderRow {
 
 export class KernelDatasetStore {
   private migratedChecked = false;
+  public readonly tensors: TensorStore;
 
   constructor(public readonly kernels: EngineKernels) {
     this.ensureSchema();
+    this.tensors = new TensorStore(kernels.db, () => this.ensureMigrated());
   }
 
   private ensureSchema(): void {
@@ -449,6 +452,10 @@ export class KernelDatasetStore {
   private saveDatasetInternal(category: string, id: string, data: unknown): SaveDatasetResult {
     const { name, updatedAt } = extractDatasetMeta(id, data);
     const jsonStr = JSON.stringify(data);
+    if (category === 'tables') {
+      this.tensors.sync(id);
+      this.tensors.record(id, jsonStr);
+    }
     this.kernels.db.sqlExec(
       `INSERT INTO datasets (category, id, name, json, updated_at)
        VALUES (?, ?, ?, ?, ?)
@@ -641,6 +648,10 @@ export class KernelDatasetStore {
     assertCategory(category);
     const cleanId = sanitizeDatasetId(id);
     const result = this.kernels.db.transaction(() => {
+      if (category === 'tables') {
+        this.tensors.sync(cleanId);
+        this.tensors.record(cleanId, null);
+      }
       const res = this.kernels.db.sqlExec(
         'DELETE FROM datasets WHERE category = ? AND id = ?',
         [category, cleanId]
@@ -656,6 +667,19 @@ export class KernelDatasetStore {
       deleteDatasetDbFile(this.kernels.vault, category, cleanId);
     }
     return result;
+  }
+
+  public restoreTable(id: string, revision: number, expected: number): SaveDatasetResult {
+    const key = sanitizeDatasetId(id);
+    this.ensureMigrated();
+    const { saved, data } = this.kernels.db.transaction(() => {
+      const data = this.tensors.original(key, revision, expected);
+      return { saved: this.save('tables', key, data, { skipFileMirror: true }), data };
+    });
+    writeDatasetDbFile(this.kernels.vault, {
+      category: 'tables', id: key, name: saved.name, data, updatedAt: saved.updatedAt,
+    });
+    return saved;
   }
 
   // ---------- 虚拟文件夹管理 ----------

@@ -3,8 +3,10 @@ import { test } from 'node:test'
 import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import { tableRendererDefines } from '../scripts/tableRenderer.mjs'
 
 const { outputFiles } = await build({
+  define: await tableRendererDefines(),
   entryPoints: [fileURLToPath(new URL('../src/datasets/editorHtml.ts', import.meta.url))],
   bundle: true, format: 'cjs', write: false,
 })
@@ -14,7 +16,7 @@ const html = module.exports.buildEditorHtml('table', 'tables', 'TableDB', 'test'
 const script = new vm.Script(/<script nonce="test">([\s\S]*?)<\/script>/.exec(html)[1])
 
 // Exercise the Webview's own keyboard listeners and save messages on a two-by-two table.
-function table() {
+function table(initialRows) {
   const messages = []
   class Element {
     children = []
@@ -53,10 +55,11 @@ function table() {
   script.runInNewContext({ window, document, acquireVsCodeApi: () => ({ postMessage: m => messages.push(structuredClone(m)) }) })
   window.onmessage({ data: { type: 'init', autoSync: false, data: {
     columns: [{ id: 'a', name: 'One' }, { id: 'b', name: 'Two' }],
-    rows: [{ id: 'x', cells: { a: '1', b: '2' } }, { id: 'y', cells: { a: '3', b: '4' } }],
+    rows: initialRows ?? [{ id: 'x', cells: { a: '1', b: '2' } }, { id: 'y', cells: { a: '3', b: '4' } }],
   } } })
   return {
     find: selector => elements.body.querySelector(selector),
+    messages,
     get focused() { return document.activeElement },
     press(key, shiftKey) {
       const target = document.activeElement
@@ -93,16 +96,71 @@ test('live math follows the draft, hides on Tab and saves only the original sour
   cell.oninput()
   assert.equal(preview.hidden, false)
   assert.ok(body.innerHTML.includes('&lt;img&gt;'))
-  assert.ok(body.innerHTML.includes('<sup>2</sup>'))
+  assert.ok(body.innerHTML.includes('katex-html'))
   const formula = '$$\\frac{a}{b}$$'
   cell.value = formula
   cell.oninput()
-  assert.ok(body.innerHTML.includes('cm-frac'))
-  assert.ok(!body.innerHTML.includes('<sup>2</sup>'))
+  assert.ok(body.innerHTML.includes('mfrac'))
+  assert.ok(!body.innerHTML.includes('&lt;img&gt;'))
   assert.ok(grid.focused === cell)
   grid.press('Tab', false)
   assert.equal(grid.find('.ds-math-preview').hidden, true)
   assert.equal(grid.save().rows[0].cells.b, formula)
+})
+
+test('formula cells accept unwrapped matrices and match the offline preview', () => {
+  const source = String.raw`\begin{pmatrix}1&2\\3&4\end{pmatrix}`
+  const grid = table([{ id: 'x', cells: { a: source, b: 'B' }, cellTypes: { a: { kind: 'formula' } } }])
+  const cell = grid.find('.cell[data-r="x"][data-c="a"]')
+  const rendered = cell.parentElement.querySelector('.cell-math-display').innerHTML
+  assert.match(rendered ?? '', /katex-html/)
+  assert.match(rendered, /mtable/)
+  cell.focus()
+  grid.press('F2', false)
+  assert.equal(grid.find('.ds-preview-body').innerHTML, rendered)
+  grid.press('Enter', false)
+  const { rows } = grid.save()
+  assert.equal(rows[0].cells.a, source)
+  assert.deepEqual(rows[0].cellTypes, { a: { kind: 'formula' } })
+  assert.ok(!rows[1].cellTypes)
+})
+
+test('code cell type, language and source follow IDs through swaps; no formula parsing in code', () => {
+  const source = 'const text = "$x^2$";\n  console.log("<img>", text)'
+  const grid = table([
+    { id: 'x', cells: { a: source, b: 'B' }, cellTypes: { a: { kind: 'code', language: 'javascript' } } },
+    { id: 'y', cells: { a: '', b: '' } },
+  ])
+  const cell = grid.find('.cell[data-r="x"][data-c="a"]')
+  assert.equal(cell.tagName, 'TEXTAREA')
+  const rendered = cell.parentElement.querySelector('.cell-math-display').innerHTML
+  assert.match(rendered, /hljs-keyword/)
+  assert.doesNotMatch(rendered, /katex|<img>/)
+  cell.focus()
+  grid.press('ArrowRight', true)
+  grid.press('ArrowDown', true)
+  grid.press('F2', false)
+  assert.equal(grid.focused.value, source)
+  assert.equal(grid.find('.ds-math-preview').hidden, true)
+  grid.press('Tab', true)
+  const { rows } = grid.save()
+  assert.equal(rows[1].cells.a, source)
+  assert.deepEqual(rows[1].cellTypes, { a: { kind: 'code', language: 'javascript' } })
+  assert.ok(!rows[0].cellTypes)
+})
+
+test('changing types keeps raw text and switching back clears the override', () => {
+  const grid = table()
+  grid.find('.cell[data-r="x"][data-c="a"]').focus()
+  for (const kind of ['code', 'formula', 'text']) {
+    const select = grid.find('.ds-cell-kind')
+    assert.ok(select)
+    select.value = kind
+    select.onchange()
+    assert.equal(grid.focused.value, '1')
+    assert.equal(grid.focused.getAttribute('data-kind'), kind)
+  }
+  assert.ok(!grid.save().rows[0].cellTypes)
 })
 
 for (const [left, edit] of [[true, true], [false, true], [true, false], [false, false]]) {
@@ -185,3 +243,12 @@ for (const [key, cell, header] of [
     })
   }
 }
+
+test('reordering the table preserves booleans, zero, explicit null, absent cells and graph references', () => {
+  const ref = {v:1,kind:'ref',target:{id:'g',workspace:'w',revision:'7'},selection:{kind:'object'}}
+  const rows = [{id:'x',cells:{a:0,b:false}}, {id:'y',cells:{a:null,b:ref}}, {id:'z',cells:{a:''}}]
+  const grid = table(rows)
+  grid.find('input.cell[data-r="x"][data-c="a"]').focus()
+  grid.press('ArrowDown',true)
+  assert.deepEqual(grid.save().rows,[rows[1],rows[0],rows[2]])
+})

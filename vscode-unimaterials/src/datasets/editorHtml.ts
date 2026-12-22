@@ -18,7 +18,9 @@
  * - 其余分类：JSON 结构化编辑回退
  */
 
-import { CELL_MATH_INLINE_JS } from './cellMath'
+// esbuild embeds the UniMap renderer and fonts only in the TableDB Webview.
+declare const __TABLE_RENDERER_JS__: string
+declare const __TABLE_RENDERER_CSS__: string
 
 export type EditorKind = 'table' | 'literature' | 'graph' | 'json'
 
@@ -40,6 +42,7 @@ export function buildEditorHtml(kind: EditorKind, category: string, categoryLabe
         "default-src 'none'",
         "style-src 'unsafe-inline'",
         `script-src 'nonce-${nonce}'`,
+        ...(kind === 'table' ? ['font-src data:'] : []),
     ].join('; ')
 
     return `<!DOCTYPE html>
@@ -48,6 +51,7 @@ export function buildEditorHtml(kind: EditorKind, category: string, categoryLabe
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <style>
+  ${kind === 'table' ? __TABLE_RENDERER_CSS__ : ''}
   :root { color-scheme: light dark; --accent: #3b82f6; }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
@@ -137,55 +141,62 @@ export function buildEditorHtml(kind: EditorKind, category: string, categoryLabe
     border: 1px solid var(--vscode-widget-border, rgba(128,128,128,.35));
     padding: 0; position: relative; min-width: 120px; max-width: 280px;
   }
-  .ds-grid input.cell {
+  .ds-grid .cell {
     width: 100%; border: none; background: transparent;
     padding: 7px 10px; font-size: 13px;
     color: var(--vscode-input-foreground);
     outline: none; box-sizing: border-box; font-family: inherit;
   }
-  .ds-grid input.cell:focus {
+  .ds-grid .cell:focus {
     background: color-mix(in srgb, var(--accent) 7%, transparent);
     box-shadow: inset 0 0 0 2px var(--vscode-widget-border, rgba(128,128,128,.5));
   }
-  .ds-grid input.cell[readonly]:focus {
+  .ds-grid .cell[readonly]:focus {
     box-shadow: inset 0 0 0 2px var(--vscode-widget-border, rgba(128,128,128,.5));
     background: var(--vscode-input-background);
   }
   /* 布局态只读格：默认光标 + 隐藏插入符（退出编辑态后视觉上立即回到布局态） */
-  .ds-grid input.cell[readonly] { cursor: default; caret-color: transparent; }
-  .ds-grid input.cell.editing {
+  .ds-grid .cell[readonly] { cursor: default; caret-color: transparent; }
+  .ds-grid .cell.editing {
     background: color-mix(in srgb, var(--accent) 12%, transparent);
     box-shadow: inset 0 0 0 2px var(--accent);
     cursor: text; caret-color: auto;
   }
-  /* 格内 LaTeX 公式渲染层（布局态透明隐藏 input 文本，保留焦点环与全部键鼠事件；编辑态自动切换回源码） */
-  .ds-grid td.has-math:not(.is-editing) input.cell {
-    color: transparent;
-    caret-color: transparent;
+  /* Rendered content sizes the row. Keep the original control over the entire cell for navigation. */
+  .ds-grid textarea.cell {
+    display: block; resize: none; tab-size: 4; line-height: 1.45;
+    font-family: var(--vscode-editor-font-family, monospace);
   }
-  .ds-grid td.has-math:not(.is-editing) input.cell::selection {
-    background: transparent;
-    color: transparent;
+  .ds-grid textarea.cell.editing { min-width: 210px; max-height: 36vh; }
+  .ds-grid td.has-rendering:not(.is-editing) .cell {
+    position: absolute; inset: 0; height: 100%; color: transparent; caret-color: transparent;
   }
+  .ds-grid td.has-rendering:not(.is-editing) .cell::selection { background: transparent; color: transparent; }
   .cell-math-display {
-    display: none;
-    position: absolute;
-    inset: 0;
-    padding: 7px 10px;
-    font-size: 13px;
-    line-height: 1.35;
-    color: var(--vscode-input-foreground);
-    pointer-events: none;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
+    display: none; position: relative; padding: 7px 10px; pointer-events: none;
+    font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; overflow: hidden;
   }
-  .ds-grid td.has-math:not(.is-editing) .cell-math-display {
-    display: block;
+  .ds-grid td.has-rendering:not(.is-editing) .cell-math-display { display: block; }
+  .ds-grid .cell[data-kind="code"] + .cell-math-display {
+    white-space: pre-wrap; font-family: var(--vscode-editor-font-family, monospace);
+    tab-size: 4; text-align: left !important; max-height: 15em;
   }
-  .ds-grid td.is-editing .cell-math-display {
-    display: none;
+  .cell-math-display .katex-display, .ds-preview-body .katex-display { margin: .18em 0; }
+  .ds-grid td:has(.katex-display), .ds-grid td:has([data-kind="code"]) { max-width: min(520px, 65vw); }
+  .ds-cell-controls {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 5px 12px 8px;
   }
+  .ds-cell-controls .ds-cell-address {
+    min-width: 3em; text-align: center; font: 12px var(--vscode-editor-font-family, monospace);
+    color: var(--vscode-textLink-foreground); font-weight: 600;
+  }
+  .ds-cell-controls select, .ds-cell-controls input {
+    min-height: 25px; max-width: 125px; padding: 2px 6px; font: inherit;
+    background: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground);
+    border: 1px solid var(--vscode-dropdown-border, transparent); border-radius: 4px;
+  }
+  .ds-cell-controls :disabled { opacity: .6; cursor: default; }
+  .ds-cell-controls .ds-editor-hint { min-width: 100px; }
   /* 预览放在底栏右侧，让滚动区在最后一行也为它留出空间。 */
   .ds-math-preview {
     margin-left: auto; min-width: 0; width: min(380px, 48vw);
@@ -203,9 +214,7 @@ export function buildEditorHtml(kind: EditorKind, category: string, categoryLabe
     font-size: 16px; line-height: 1.6; padding: 6px 0 2px; text-align: center;
     overflow: auto; max-height: min(180px, 22vh); overflow-wrap: anywhere;
   }
-  .ds-preview-body .cm-math { font-size: 1.2em; white-space: nowrap; }
-  .ds-preview-body .cm-display { display: block; }
-  .ds-preview-body .cm-frac { font-size: .94em; line-height: 1.25; }
+  .ds-preview-body .katex { font-size: 1.18em; }
   .ds-editor-footer .ds-editor-hint {
     display: flex; flex-wrap: wrap; gap: 5px 18px; line-height: 1.45;
   }
@@ -213,37 +222,6 @@ export function buildEditorHtml(kind: EditorKind, category: string, categoryLabe
   @media (max-width: 760px) {
     .ds-editor-footer:has(.ds-math-preview:not([hidden])) .ds-editor-hint { display: none; }
     .ds-math-preview { flex: 1; max-width: 380px; }
-  }
-  .cm-math {
-    font-family: 'Cambria Math', 'STIX Two Math', 'Latin Modern Math', Georgia, 'Times New Roman', serif;
-    font-size: 1.04em;
-    color: var(--vscode-foreground);
-  }
-  .cm-math.cm-display { font-weight: 500; }
-  .cm-frac {
-    display: inline-flex;
-    flex-direction: column;
-    align-items: center;
-    vertical-align: middle;
-    margin: 0 2px;
-    font-size: 0.85em;
-    line-height: 1.08;
-  }
-  .cm-num { padding: 0 2px; border-bottom: 1px solid currentColor; }
-  .cm-den { padding: 0 2px; }
-  .cm-sqrt { display: inline-flex; align-items: baseline; }
-  .cm-sqrt-sign { font-size: 1.08em; margin-right: 1px; }
-  .cm-sqrt-body { border-top: 1px solid currentColor; padding: 0 2px; line-height: 1.15; }
-  .cm-root-deg { font-size: 0.68em; margin-right: -2px; vertical-align: super; }
-  .cm-math sup, .cm-math sub { font-size: 0.74em; line-height: 0; }
-  .cm-fn, .cm-rm, .cm-text { font-family: var(--vscode-font-family); font-style: normal; }
-  .cm-bf { font-weight: 700; font-style: normal; }
-  .cm-it { font-style: italic; }
-  .cm-bar { border-top: 1px solid currentColor; padding-top: 1px; display: inline-block; line-height: 1.05; }
-  .cm-accent { position: relative; display: inline-block; }
-  .cm-accent-mark {
-    position: absolute; top: -0.52em; left: 50%; transform: translateX(-50%);
-    font-size: 0.72em; line-height: 1; pointer-events: none;
   }
   .ds-index-col {
     min-width: 46px !important; width: 46px;
@@ -625,12 +603,19 @@ export function buildEditorHtml(kind: EditorKind, category: string, categoryLabe
       ae.blur();
       return;
     }
-    if (kind !== 'table' || !ae || ae !== e.target || !ae.matches('input.cell')) return;
+    if (kind !== 'table' || !ae || ae !== e.target || !ae.matches('.cell')) return;
     if (editingCell && e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
       cancelEdit(true);
       clearSelection();
+      return;
+    }
+    if (editingCell && ae.tagName === 'TEXTAREA' && enterKey && e.altKey && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      ae.setRangeText('\\n', ae.selectionStart, ae.selectionEnd, 'end');
+      ae.dispatchEvent(new Event('input'));
       return;
     }
     if ((!enterKey && !tabKey) || e.ctrlKey || e.metaKey || (editingCell && e.altKey)) return;
@@ -753,7 +738,7 @@ export function buildEditorHtml(kind: EditorKind, category: string, categoryLabe
           for (var j = 0; j < cols.length && j < r.length; j++) row.cells[cols[j].id] = String(r[j] == null ? '' : r[j]);
         } else if (r && typeof r === 'object' && r.cells && typeof r.cells === 'object') {
           for (var k in r.cells) {
-            if (typeof r.cells[k] === 'string' || typeof r.cells[k] === 'number') row.cells[k] = String(r.cells[k]);
+            if (Object.prototype.hasOwnProperty.call(r.cells, k)) row.cells[k] = r.cells[k];
           }
         } else if (r && typeof r === 'object') {
           for (var c2 = 0; c2 < cols.length; c2++) {
@@ -764,6 +749,12 @@ export function buildEditorHtml(kind: EditorKind, category: string, categoryLabe
           }
         }
         if (rowAlign) row.align = rowAlign;
+        if (r && r.cellTypes && typeof r.cellTypes === 'object') {
+          for (var field of cols) {
+            var type = r.cellTypes[field.id];
+            if (type && (type.kind === 'code' || type.kind === 'formula')) setCellType(row, field.id, type.kind, type.language);
+          }
+        }
         out.push(row);
       }
     }
@@ -799,48 +790,65 @@ export function buildEditorHtml(kind: EditorKind, category: string, categoryLabe
     }
   }
 
-  // ================= 格内 LaTeX 公式渲染（零依赖 CSP 安全） =================
-${CELL_MATH_INLINE_JS}
+  // ================= UniMap KaTeX / code rendering =================
+${kind === 'table' ? __TABLE_RENDERER_JS__ : ''}
 
-  function syncCellMathDisplay(td, input, text, align) {
-    if (!td) return;
+  function setCellType(row, colId, kind, language) {
+    if (kind === 'text') {
+      if (row.cellTypes) delete row.cellTypes[colId];
+      return;
+    }
+    if (!row.cellTypes) row.cellTypes = Object.create(null);
+    row.cellTypes[colId] = kind === 'code'
+      ? { kind: 'code', language: typeof language === 'string' && language.trim() || 'plaintext' }
+      : { kind: 'formula' };
+  }
+
+  function mathMarkup(input, text) {
+    if (!text) return '';
+    var kind = input.getAttribute('data-kind');
+    if (kind === 'code') return '';
+    if (kind === 'formula') return UniTableRenderer.renderCellFormula(text);
+    return UniTableRenderer.hasCellMath(text) ? UniTableRenderer.renderCellMathHtml(text) : '';
+  }
+
+  function syncCellDisplay(td, input, text, align) {
     var displayEl = td.querySelector('.cell-math-display');
-    if (!displayEl) return;
-    if (align) displayEl.style.textAlign = align;
-    var str = text == null ? '' : String(text);
-    if (!td.classList.contains('is-editing') && hasCellMath(str)) {
-      displayEl.innerHTML = renderCellMathHtml(str);
-      td.classList.add('has-math');
+    displayEl.style.textAlign = align;
+    var html = text && input.getAttribute('data-kind') === 'code'
+      ? UniTableRenderer.renderCode(text, input.getAttribute('data-language'))
+      : mathMarkup(input, text);
+    if (html) {
+      displayEl.innerHTML = html;
+      td.classList.add('has-rendering');
     } else {
       displayEl.textContent = '';
-      td.classList.remove('has-math');
+      td.classList.remove('has-rendering');
     }
   }
 
-  // 预览与格内共用公式分段、HTML 转义和离线排版，保留原始草稿。
   var mathPreview, previewCell, previewBody;
   function updateMathPreview(input) {
-    var text = input ? input.value : '';
-    if (!hasCellMath(text)) {
+    var html = input && mathMarkup(input, input.value);
+    if (!html) {
       mathPreview.hidden = true;
       previewBody.textContent = '';
       return;
     }
-    previewBody.innerHTML = renderCellMathHtml(text);
+    previewBody.innerHTML = html;
     mathPreview.hidden = false;
     input.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   // ================= 表格编辑器（DatasetEditorPanel 移植） =================
 
-  function cellKey(rowId, colId) { return rowId + ':' + colId; }
-
+  function attrId(id) { return typeof CSS === 'undefined' ? id : CSS.escape(id); }
   function cellInput(rowId, colId) {
-    return bodyEl.querySelector('input.cell[data-r="' + rowId + '"][data-c="' + colId + '"]');
+    return bodyEl.querySelector('.cell[data-r="' + attrId(rowId) + '"][data-c="' + attrId(colId) + '"]');
   }
 
-  function rowHeadEl(rowId) { return bodyEl.querySelector('td.ds-index-col[data-row-head="' + rowId + '"]'); }
-  function colHeadEl(colId) { return bodyEl.querySelector('.ds-col-head[data-col-head="' + colId + '"]'); }
+  function rowHeadEl(rowId) { return bodyEl.querySelector('td.ds-index-col[data-row-head="' + attrId(rowId) + '"]'); }
+  function colHeadEl(colId) { return bodyEl.querySelector('.ds-col-head[data-col-head="' + attrId(colId) + '"]'); }
   function focusRowHeader(rowId) { var td = rowHeadEl(rowId); if (td) td.focus(); }
   function focusColHeader(colId) { var th = colHeadEl(colId); if (th) th.focus(); }
 
@@ -851,9 +859,15 @@ ${CELL_MATH_INLINE_JS}
     if (select) input.select();
   }
 
+  // Format for the text control only. Moving rows must never coerce stored values.
+  function displayValue(value) {
+    if (value == null) return '';
+    return typeof value === 'object' ? JSON.stringify(value) : String(value);
+  }
+
   function cellValue(rowId, colId) {
     for (var i = 0; i < rows.length; i++) {
-      if (rows[i].id === rowId) return rows[i].cells[colId] == null ? '' : rows[i].cells[colId];
+      if (rows[i].id === rowId) return displayValue(rows[i].cells[colId]);
     }
     return '';
   }
@@ -882,19 +896,20 @@ ${CELL_MATH_INLINE_JS}
     focusCell(row.id, col.id, false);
   }
 
-  function isEditing(rowId, colId) { return editingCell === cellKey(rowId, colId); }
+  function isEditing(rowId, colId) { return editingCell && editingCell.rowId === rowId && editingCell.colId === colId; }
 
   function startEdit(rowId, colId) {
     if (editingCell) commitEdit(false);
     var input = cellInput(rowId, colId);
     if (!input) return;
     draft = cellValue(rowId, colId);
-    editingCell = cellKey(rowId, colId);
+    editingCell = { rowId: rowId, colId: colId };
     var td = input.parentElement;
     if (td) td.classList.add('is-editing');
     input.readOnly = false;
     input.classList.add('editing');
     input.value = draft;
+    if (input.tagName === 'TEXTAREA') input.rows = Math.max(3, Math.min(12, draft.split('\\n').length + 1));
     input.focus();
     input.select();
     var pos = findCellCoords(rowId, colId);
@@ -910,19 +925,19 @@ ${CELL_MATH_INLINE_JS}
       input.readOnly = true;
       input.classList.remove('editing');
       input.value = val;
+      if (input.tagName === 'TEXTAREA') input.rows = 1;
       var td = input.parentElement;
       if (td) {
         td.classList.remove('is-editing');
-        syncCellMathDisplay(td, input, val, input.style.textAlign || 'left');
+        syncCellDisplay(td, input, val, input.style.textAlign || 'left');
       }
     }
   }
 
   function commitEdit(markDirty) {
     if (!editingCell) return;
-    var parts = editingCell.split(':');
-    var rowId = parts[0];
-    var colId = parts.slice(1).join(':');
+    var rowId = editingCell.rowId;
+    var colId = editingCell.colId;
     if (cellValue(rowId, colId) !== draft) {
       for (var i = 0; i < rows.length; i++) {
         if (rows[i].id === rowId) { rows[i].cells[colId] = draft; break; }
@@ -935,9 +950,8 @@ ${CELL_MATH_INLINE_JS}
 
   function cancelEdit(refocus) {
     if (!editingCell) return;
-    var parts = editingCell.split(':');
-    var rowId = parts[0];
-    var colId = parts.slice(1).join(':');
+    var rowId = editingCell.rowId;
+    var colId = editingCell.colId;
     editingCell = null;
     endEditDom(rowId, colId);
     if (refocus) {
@@ -987,7 +1001,7 @@ ${CELL_MATH_INLINE_JS}
         var inp = cellInput(rowId, colId);
         if (inp) {
           inp.value = '';
-          syncCellMathDisplay(inp.parentElement, inp, '', cellAlign(rowIndex, colIndex));
+          syncCellDisplay(inp.parentElement, inp, '', cellAlign(rowIndex, colIndex));
         }
         markEdited();
       }
@@ -1106,7 +1120,10 @@ ${CELL_MATH_INLINE_JS}
   function removeColumn(idx) {
     var key = cols[idx].id;
     cols.splice(idx, 1);
-    for (var i = 0; i < rows.length; i++) delete rows[i].cells[key];
+    for (var i = 0; i < rows.length; i++) {
+      delete rows[i].cells[key];
+      setCellType(rows[i], key, 'text');
+    }
     setDirty(true);
     renderTableView();
   }
@@ -1149,12 +1166,84 @@ ${CELL_MATH_INLINE_JS}
     renderTableView();
   }
 
+  // 每次重绘重新绑定，工具栏始终针对最后聚焦的有效格，不依赖屏幕坐标。
+  function buildCellControls() {
+    var controls = el('div', 'ds-cell-controls');
+    var address = el('span', 'ds-cell-address', '—');
+    var kind = el('select', 'ds-cell-kind');
+    kind.setAttribute('aria-label', '单元格类型');
+    kind.disabled = true;
+    for (var pair of [['text', '文本'], ['formula', '公式'], ['code', '代码']]) {
+      var option = el('option', null, pair[1]);
+      option.value = pair[0];
+      kind.appendChild(option);
+    }
+    var language = el('input', 'ds-cell-language');
+    language.setAttribute('aria-label', '代码语言');
+    language.setAttribute('list', 'ds-languages');
+    language.spellcheck = false;
+    language.hidden = true;
+    var list = el('datalist');
+    list.id = 'ds-languages';
+    for (var name of ['plaintext', 'python', 'javascript', 'typescript', 'json', 'sql', 'bash', 'rust', 'cpp', 'java', 'go', 'html', 'css', 'yaml']) {
+      var lang = el('option');
+      lang.value = name;
+      list.appendChild(lang);
+    }
+    var copy = el('button', 'act secondary ds-cell-copy', '复制单元格引用');
+    copy.title = '复制后在 UniMap 选中父节点并粘贴';
+    copy.disabled = true;
+    var hint = el('span', 'ds-editor-hint', '选中单元格后可设置类型或复制引用');
+    for (var part of [address, kind, language, list, copy, hint]) controls.appendChild(part);
+    bodyEl.appendChild(controls);
+    var row, col;
+    kind.addEventListener('change', function () {
+      if (!row || !col) return;
+      setCellType(row, col.id, kind.value, language.value);
+      markEdited();
+      renderTableView();
+      focusCell(row.id, col.id, false);
+    });
+    language.addEventListener('change', function () {
+      if (!row || !col || kind.value !== 'code') return;
+      setCellType(row, col.id, 'code', language.value);
+      language.value = row.cellTypes[col.id].language;
+      var input = cellInput(row.id, col.id);
+      input.setAttribute('data-language', language.value);
+      syncCellDisplay(input.parentElement, input, input.value, input.style.textAlign);
+      markEdited();
+    });
+    language.addEventListener('keydown', function (e) {
+      if (!e.isComposing && e.key === 'Enter') {
+        e.preventDefault();
+        focusCell(row.id, col.id, false);
+      }
+    });
+    copy.addEventListener('click', function () {
+      if (!row || !col || !datasetId) return;
+      post({ type: 'copy-cell-ref', rowId: row.id, colId: col.id });
+    });
+    return function (r, c) {
+      row = rows[r];
+      col = cols[c];
+      var type = row.cellTypes && row.cellTypes[col.id];
+      address.textContent = colLabel(c) + (r + 1);
+      kind.disabled = false;
+      kind.value = type ? type.kind : 'text';
+      language.hidden = kind.value !== 'code';
+      language.value = language.hidden ? '' : type.language;
+      copy.disabled = !datasetId;
+      hint.textContent = kind.value === 'code' ? '粘贴多行源码 · Alt+Enter 换行 · 仅高亮'
+        : kind.value === 'formula' ? '直接输入 LaTeX · Alt+Enter 换行' : '支持 $行内公式$ 和 $$块级公式$$';
+    };
+  }
+
   function renderTableView() {
     cancelEdit(false);
     bodyEl.textContent = '';
 
     var bar = el('div', 'ds-editor-bar');
-    var mdHint = el('span', 'ds-editor-hint', 'Markdown · $公式$');
+    var mdHint = el('span', 'ds-editor-hint', 'TableDB');
     mdHint.title = '单元格支持 Markdown 与 $公式$';
     bar.appendChild(mdHint);
     var companion = el('div', 'ds-office-companion');
@@ -1180,6 +1269,7 @@ ${CELL_MATH_INLINE_JS}
     bar.appendChild(companion);
     bodyEl.appendChild(bar);
 
+    var selectCell = buildCellControls();
     var wrap = el('div', 'ds-grid-wrap');
     var table = el('table', 'ds-grid');
 
@@ -1261,14 +1351,21 @@ ${CELL_MATH_INLINE_JS}
             (function (colIdx) {
               var colId = cols[colIdx].id;
               var td = document.createElement('td');
-              var input = document.createElement('input');
-              input.type = 'text';
+              var type = rows[rowIdx].cellTypes && rows[rowIdx].cellTypes[colId];
+              var source = displayValue(rows[rowIdx].cells[colId]);
+              var multiline = type || source.indexOf('\\n') >= 0;
+              var input = document.createElement(multiline ? 'textarea' : 'input');
+              if (multiline) input.rows = 1;
+              else input.type = 'text';
+              input.setAttribute('data-kind', type ? type.kind : 'text');
+              if (type && type.kind === 'code') input.setAttribute('data-language', type.language);
+              input.addEventListener('focus', function () { selectCell(rowIdx, colIdx); });
               input.className = 'cell';
               input.spellcheck = false;
               input.readOnly = true;
               input.setAttribute('data-r', rowId);
               input.setAttribute('data-c', colId);
-              input.value = cellValue(rowId, colId);
+              input.value = source;
               input.style.textAlign = cellAlign(rowIdx, colIdx);
               input.addEventListener('input', function () {
                 if (isEditing(rowId, colId)) {
@@ -1284,7 +1381,7 @@ ${CELL_MATH_INLINE_JS}
               td.appendChild(input);
               var mathDisplay = el('div', 'cell-math-display');
               td.appendChild(mathDisplay);
-              syncCellMathDisplay(td, input, input.value, cellAlign(rowIdx, colIdx));
+              syncCellDisplay(td, input, input.value, cellAlign(rowIdx, colIdx));
               tr.appendChild(td);
             })(c);
           }
@@ -1340,6 +1437,7 @@ ${CELL_MATH_INLINE_JS}
       var cells = {};
       for (var k in r.cells) cells[k] = r.cells[k];
       var o = { id: r.id, cells: cells };
+      if (r.cellTypes && Object.keys(r.cellTypes).length) o.cellTypes = Object.assign(Object.create(null), r.cellTypes);
       if (r.align === 'center' || r.align === 'right') o.align = r.align;
       return o;
     });
@@ -1357,11 +1455,10 @@ ${CELL_MATH_INLINE_JS}
       data.columns = tableColumnsPayload();
       data.rows = tableRowsPayload();
       if (editingCell) {
-        var parts = editingCell.split(':');
-        var rowId = parts[0];
-        var colId = parts.slice(1).join(':');
+        var rowId = editingCell.rowId;
+        var colId = editingCell.colId;
         for (var i = 0; i < data.rows.length; i++) {
-          if (data.rows[i].id === rowId) { data.rows[i].cells[colId] = draft; break; }
+          if (data.rows[i].id === rowId && cellValue(rowId, colId) !== draft) { data.rows[i].cells[colId] = draft; break; }
         }
       }
       return data;

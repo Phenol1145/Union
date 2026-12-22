@@ -90,6 +90,8 @@ export interface ResolvedPointerTarget {
   source: 'vault' | 'snapshot';
   /** 解析出的负载数据（status resolved/offline 时有值） */
   data?: unknown;
+  /** Live table-cell formatting. The original scalar remains in data. */
+  cellType?: import('../core/types.js').TableCellFormat;
   /** 容器元信息（来自数据集 meta 等） */
   meta?: Record<string, unknown>;
   /** 失败原因说明 */

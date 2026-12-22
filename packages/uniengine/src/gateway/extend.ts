@@ -1475,6 +1475,21 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
     return { ...(data as Record<string, unknown>), filePath };
   };
 
+  // Transport-only metadata. Never persist these client hints as part of a TableDB payload.
+  const tensorBinding = (id: string) => {
+    const tensor = datasetStoreFor().tensors.read(id);
+    return tensor ? {
+      revision: tensor.revision,
+      elements: tensor.toJSON().cells.map(({ id: elementId, at: [rowId, columnId] }) =>
+        ({ elementId, rowId, columnId })),
+    } : null;
+  };
+  const presentDataset = (entry: {id:string; category:string; data:unknown; filePath?:string}, include:unknown) => {
+    const data = attachDatasetFilePath(entry.data, entry.filePath);
+    if (include !== true || entry.category !== 'tables' || !data || typeof data !== 'object' || Array.isArray(data)) return data;
+    return { ...data, tensorBinding: tensorBinding(entry.id) };
+  };
+
   gateway.registerNamespace('dataset', {
     list: async (p) => {
       try {
@@ -1485,11 +1500,11 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
           }
           return datasetStoreFor()
             .listEntries(category)
-            .map((entry) => attachDatasetFilePath(entry.data, entry.filePath));
+            .map((entry) => presentDataset(entry, p.includeTensor));
         }
         return datasetStoreFor()
           .listEntries()
-          .map((entry) => attachDatasetFilePath(entry.data, entry.filePath));
+          .map((entry) => presentDataset(entry, p.includeTensor));
       } catch (e) {
         throw mapDatasetError(e);
       }
@@ -1506,7 +1521,7 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
         if (entry === null) {
           throw GatewayError.notFound(`数据集不存在: ${category}/${id}`);
         }
-        return attachDatasetFilePath(entry.data, entry.filePath);
+        return presentDataset(entry, p.includeTensor);
       } catch (e) {
         throw mapDatasetError(e);
       }
@@ -1523,7 +1538,7 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
         if (entry === null) {
           throw GatewayError.notFound(`数据集不存在: ${category}/${id}`);
         }
-        return attachDatasetFilePath(entry.data, entry.filePath);
+        return presentDataset(entry, p.includeTensor);
       } catch (e) {
         throw mapDatasetError(e);
       }
@@ -1541,6 +1556,7 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
         return {
           id: saved.id,
           pointerId: saved.pointerId,
+          ...(category === 'tables' && p.includeTensor === true ? { tensorBinding: tensorBinding(id) } : {}),
           ...(saved.filePath ? { filePath: saved.filePath } : {}),
         };
       } catch (e) {

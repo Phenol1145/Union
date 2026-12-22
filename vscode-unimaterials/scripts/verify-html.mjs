@@ -6,6 +6,7 @@ import vm from 'node:vm'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import { tableRendererDefines } from '../scripts/tableRenderer.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unistorage-verify-html-'))
@@ -23,6 +24,7 @@ function check(name, cond) {
 
 try {
   await build({
+    define: await tableRendererDefines(),
     entryPoints: [
       path.join(root, 'src', 'workbenchHtml.ts'),
       path.join(root, 'src', 'inspectorHtml.ts'),

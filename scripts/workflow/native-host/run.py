@@ -212,13 +212,21 @@ def check_table_rows_and_preview(page, find):
     expect(preview).to_be_visible()
     expect(preview.locator('.ds-preview-cell')).to_have_text('F1')
     expect(preview.locator('img')).to_have_count(0)
-    expect(preview.locator('sup')).to_have_text('2')
-    expect(preview.locator('sub')).to_have_text('1')
+    # KaTeX draws scripts with positioned spans. Check the actual baselines.
+    expect(preview.locator('.msupsub')).to_be_visible()
+    assert preview.evaluate('''el => {
+        const at = ch => [...el.querySelectorAll('.katex-html span')].find(s =>
+          !s.children.length && s.textContent === ch).getBoundingClientRect().top
+        return at("2") < at("x") && at("x") < at("1")
+    }''')
     formula = r'能量 $$\frac{E}{mc^2}$$'
     cell(0, 5).fill(formula)
-    expect(preview.locator('.cm-num')).to_have_text('E')
-    expect(preview.locator('.cm-den')).to_have_text('mc2')
-    expect(preview.locator('sub')).to_have_count(0)
+    expect(preview.locator('.mfrac')).to_contain_text('E')
+    assert preview.evaluate('''el => {
+        const at = ch => [...el.querySelectorAll('.mfrac span')].find(s =>
+          !s.children.length && s.textContent === ch).getBoundingClientRect().top
+        return at("E") < at("m") && at("E") < at("c") && at("2") < at("c")
+    }''')
     expect(cell(0, 5)).to_be_focused()
     assert preview.evaluate("""el => {
         const box = el.getBoundingClientRect()
@@ -237,7 +245,7 @@ def check_table_rows_and_preview(page, find):
     page.keyboard.press('ArrowUp')
     expect(cell(0, 5)).to_be_focused()
     page.keyboard.press('F2')
-    expect(preview.locator('.cm-num')).to_have_text('E')
+    expect(preview.locator('.mfrac')).to_contain_text('E')
     cell(0, 5).fill('plain')
     expect(preview).to_be_hidden()
     page.keyboard.press('Escape')
@@ -271,7 +279,7 @@ def check_table_rows_and_preview(page, find):
     cell(4, 1).fill('$z^9$')
     expect(find('#status')).to_contain_text('已自动同步')
     expect(preview.locator('.ds-preview-cell')).to_have_text('B5')
-    expect(preview.locator('sup')).to_have_text('9')
+    expect(preview.locator('.msupsub')).to_contain_text('9')
     page.keyboard.press('Escape')
     expect(preview).to_be_hidden()
     expect(cell(4, 1)).to_have_value('$a^2$')

@@ -7,3 +7,5 @@ export * from './store.js';
 export * from './dbFiles.js';
 export * from './zoteroAdapter.js';
 export * from './vaultIndex.js';
+export * from './tensorStore.js';
+export * from './tensorPlugin.js';

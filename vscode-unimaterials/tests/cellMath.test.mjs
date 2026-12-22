@@ -7,6 +7,7 @@ import vm from 'node:vm'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import { tableRendererDefines } from '../scripts/tableRenderer.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(import.meta.url)
@@ -18,17 +19,19 @@ let editorHtml
 before(async () => {
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unistorage-cellmath-'))
   await build({
+    define: await tableRendererDefines(),
     entryPoints: [
-      path.join(root, 'src', 'datasets', 'cellMath.ts'),
+      path.join(root, '..', 'src', 'utils', 'tableCell.ts'),
       path.join(root, 'src', 'datasets', 'editorHtml.ts'),
     ],
     bundle: true,
     platform: 'node',
     format: 'cjs',
+    entryNames: '[name]',
     outdir: tempDir,
     logLevel: 'silent',
   })
-  cellMath = require(path.join(tempDir, 'cellMath.js'))
+  cellMath = require(path.join(tempDir, 'tableCell.js'))
   editorHtml = require(path.join(tempDir, 'editorHtml.js'))
 })
 
@@ -53,31 +56,16 @@ describe('hasCellMath', () => {
 })
 
 describe('renderCellMathHtml', () => {
-  it('renders superscripts, fractions, Greek letters, operators, and roots', () => {
-    const emc2 = cellMath.renderCellMathHtml('$E = mc^2$')
-    assert.ok(emc2.includes('cm-math'))
-    assert.ok(emc2.includes('<sup>2</sup>'))
-
-    const frac = cellMath.renderCellMathHtml('$\\frac{a+b}{c}$')
-    assert.ok(frac.includes('cm-frac'))
-    assert.ok(frac.includes('<span class="cm-num">a+b</span>'))
-    assert.ok(frac.includes('<span class="cm-den">c</span>'))
-
-    const greek = cellMath.renderCellMathHtml('$\\alpha + \\beta \\le \\infty$')
-    assert.ok(greek.includes('\u03B1'))
-    assert.ok(greek.includes('\u03B2'))
-    assert.ok(greek.includes('\u2264'))
-    assert.ok(greek.includes('\u221E'))
-
-    const rootHtml = cellMath.renderCellMathHtml('$\\sqrt{x_1}$')
-    assert.ok(rootHtml.includes('cm-sqrt'))
-    assert.ok(rootHtml.includes('<sub>1</sub>'))
-
-    const styled = cellMath.renderCellMathHtml('$\\mathbf{x} + \\hat{y} + \\bar{z} + \\text{ok}$')
-    assert.ok(styled.includes('cm-bf'))
-    assert.ok(styled.includes('cm-accent'))
-    assert.ok(styled.includes('cm-bar'))
-    assert.ok(styled.includes('cm-text'))
+  it('renders text with multiple formulas and accepts bare display expressions', () => {
+    const rendered = cellMath.renderCellMathHtml('Energy $E=mc^2$ and $$\\frac{a}{b}$$')
+    assert.match(rendered, /Energy <span class="katex"/)
+    assert.match(rendered, /katex-display/)
+    assert.match(rendered, /mfrac/)
+    const source = String.raw`\sqrt{x_1}+\alpha`
+    const bare = cellMath.renderCellFormula(source)
+    for (const enclosed of ['$' + source + '$', '$$' + source + '$$', '\\[' + source + '\\]']) {
+      assert.equal(cellMath.renderCellFormula(enclosed), bare)
+    }
   })
 
   it('strictly escapes XSS payloads in both text and math tokens', () => {
@@ -90,25 +78,7 @@ describe('renderCellMathHtml', () => {
     assert.ok(!mixedEscaped.includes('<img'))
     assert.ok(!mixedEscaped.includes('<script>'))
     assert.ok(mixedEscaped.includes('&lt;img onerror=alert(1)&gt;'))
-    assert.ok(mixedEscaped.includes('&lt;script&gt;evil()&lt;/script&gt;'))
-  })
-
-  it('inline webview script matches TypeScript renderer output', () => {
-    const sandbox = {}
-    vm.createContext(sandbox)
-    vm.runInContext(cellMath.CELL_MATH_INLINE_JS, sandbox)
-    const samples = [
-      '$E = mc^2$',
-      '$$\\frac{a+b}{c}$$',
-      '$\\alpha + \\beta \\le \\infty$',
-      '$\\sqrt{x_1}$',
-      '\\$100',
-      '<img onerror=alert(1)> $x^2$',
-    ]
-    for (const sample of samples) {
-      assert.equal(sandbox.hasCellMath(sample), cellMath.hasCellMath(sample))
-      assert.equal(sandbox.renderCellMathHtml(sample), cellMath.renderCellMathHtml(sample))
-    }
+    assert.match(mixedEscaped, /katex/)
   })
 })
 
@@ -122,7 +92,10 @@ describe('buildEditorHtml table navigation & math integration', () => {
     assert.ok(!html.includes('unsafe-eval'))
     assert.ok(!/\son[a-z]+\s*=/i.test(markupOnly))
     assert.ok(html.includes('cell-math-display'))
-    assert.ok(html.includes('syncCellMathDisplay'))
+    assert.match(html, /font-src data:/)
+    assert.match(html, /data:font\/woff2;base64,/)
+    const graph = editorHtml.buildEditorHtml('graph', 'graphs', 'GraphDB', nonce)
+    assert.doesNotMatch(graph, /data:font\/woff2|font-src data:/)
     const scriptMatch = new RegExp(`<script nonce="${nonce}">\\s*([\\s\\S]*?)\\s*<\\/script>`).exec(html)
     assert.ok(scriptMatch && scriptMatch[1], 'inline script should exist')
     const scriptSrc = scriptMatch[1]

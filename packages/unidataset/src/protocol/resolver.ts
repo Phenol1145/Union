@@ -1,4 +1,7 @@
-import { DatasetItem, TableDatasetPayload, GraphDatasetPayload, CodeSliceDatasetPayload, LiteratureDatasetPayload, DocDatasetPayload, MaterialDatasetPayload } from '../core/types.js';
+import type {
+  DatasetItem, TableDatasetPayload, GraphDatasetPayload, CodeSliceDatasetPayload,
+  LiteratureDatasetPayload, DocDatasetPayload, MaterialDatasetPayload, TableCellFormat, TableRow,
+} from '../core/types.js';
 import { readSnapshot, readOrigin, type MediumSelection, type Pin, type Snapshot } from '../medium/index.js';
 import { FragmentSelector, SelectionError } from './fragments.js';
 
@@ -8,7 +11,36 @@ export interface ResolvedSliceResult {
   status: ResolutionStatus;
   selector?: FragmentSelector;
   slice?: unknown;
+  cellType?: TableCellFormat;
   meta: DatasetItem['meta'];
+}
+
+/** TableDB stores cells by column ID. The legacy DatasetItem envelope uses column keys. */
+export interface TableCellSource {
+  columns: { id: string; key?: string }[];
+  rows: TableRow[];
+}
+
+export function resolveTableCell(
+  table: TableCellSource,
+  selector: Extract<FragmentSelector, { type: 'table-cell' }>,
+  columnField: 'id' | 'key',
+): { status: 'broken' } | { status: 'resolved'; slice: unknown; cellType?: TableCellFormat } {
+  const { rowId, colKey } = selector;
+  if (!Array.isArray(table?.columns) || !Array.isArray(table?.rows) ||
+      table.columns.filter(c => c?.[columnField] === colKey).length !== 1) return { status: 'broken' };
+  const rows = table.rows.filter(r => r?.id === rowId);
+  const row = rows[0];
+  if (rows.length !== 1 || !row.cells || !Object.prototype.hasOwnProperty.call(row.cells, colKey)) return { status: 'broken' };
+  const slice = row.cells[colKey];
+  const type = row.cellTypes?.[colKey];
+  if (typeof slice === 'string' && type?.kind === 'formula') {
+    return { status: 'resolved', slice, cellType: { kind: 'formula' } };
+  }
+  if (typeof slice === 'string' && type?.kind === 'code' && typeof type.language === 'string') {
+    return { status: 'resolved', slice, cellType: { kind: 'code', language: type.language } };
+  }
+  return { status: 'resolved', slice };
 }
 
 /**
@@ -38,11 +70,7 @@ export function resolveReferenceSlice(
         : { status: 'broken', selector, meta: item.meta };
     }
     if (selector.type === 'table-cell') {
-      const row = payload.rows.find((r) => r.id === selector.rowId);
-      if (row && selector.colKey in row.cells) {
-        return { status: 'resolved', selector, slice: row.cells[selector.colKey], meta: item.meta };
-      }
-      return { status: 'broken', selector, meta: item.meta };
+      return { ...resolveTableCell(payload, selector, 'key'), selector, meta: item.meta };
     }
     if (selector.type === 'table-view') {
       const view = payload.views?.find((v) => v.id === selector.viewId);

@@ -95,7 +95,7 @@ export async function listDatasets(category: DatasetCategory): Promise<Array<Rec
 
 /** 最小单项读取与列表接口（便于单元测试注入验证 O(1) read 与旧版服务端降级） */
 export interface DatasetReadListApi {
-    read?(params: { category: string; id: string }): Promise<unknown>
+    read?(params: { category: string; id: string; includeTensor?: boolean }): Promise<unknown>
     list(params: { category: string }): Promise<unknown[]>
 }
 
@@ -110,10 +110,11 @@ export async function loadDatasetFromApi(
     api: DatasetReadListApi,
     category: DatasetCategory,
     id: string,
+    includeTensor = false,
 ): Promise<Record<string, unknown> | undefined> {
     if (typeof api.read === 'function') {
         try {
-            const raw = await api.read({ category, id })
+            const raw = await api.read({ category, id, ...(includeTensor && {includeTensor:true}) })
             if (raw && typeof raw === 'object') {
                 return raw as Record<string, unknown>
             }

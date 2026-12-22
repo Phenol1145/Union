@@ -13,6 +13,7 @@ const distExtension = path.join(projectRoot, 'dist', 'extension.js')
 const MOCK_VSCODE_SOURCE = [
   "'use strict'",
   'const registeredCommands = new Map()',
+  'const editors = new Map(), clipboard = []',
   'const registeredTreeViews = []',
   'const registeredWebviewViews = []',
   'const shownStatusBars = []',
@@ -38,7 +39,7 @@ const MOCK_VSCODE_SOURCE = [
   'const window = {',
   '  createTreeView: (id, opts) => { registeredTreeViews.push({ id, opts }); return new Disposable() },',
   '  registerWebviewViewProvider: (id, provider, opts) => { registeredWebviewViews.push({ id, provider, opts }); return new Disposable() },',
-  '  registerCustomEditorProvider: () => new Disposable(),',
+  '  registerCustomEditorProvider: (id, provider) => { editors.set(id, provider); return new Disposable() },',
   '  onDidChangeActiveTextEditor: () => new Disposable(),',
   '  tabGroups: { onDidChangeTabs: () => new Disposable() },',
   '  createStatusBarItem: () => ({ name: "", text: "", tooltip: "", command: undefined, backgroundColor: undefined, show() { shownStatusBars.push(this) }, hide() {}, dispose() {} }),',
@@ -74,7 +75,7 @@ const MOCK_VSCODE_SOURCE = [
   '  onDidSaveTextDocument: (cb) => { saveDocListeners.push(cb); return new Disposable() },',
   '  registerTextDocumentContentProvider: () => new Disposable(),',
   '}',
-  'const env = { clipboard: { writeText: async () => undefined } }',
+  'const env = { clipboard: { writeText: async text => { clipboard.push(text) } } }',
   'module.exports = {',
   '  Disposable, EventEmitter, ThemeIcon, ThemeColor, TreeItem, Uri,',
   '  TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },',
@@ -83,7 +84,7 @@ const MOCK_VSCODE_SOURCE = [
   '  ProgressLocation: { Notification: 15 },',
   '  ViewColumn: { One: 1 },',
   '  commands, window, workspace, env,',
-  '  __hooks: { registeredCommands, registeredTreeViews, registeredWebviewViews, shownStatusBars, createdPanels, saveDocListeners, configValues },',
+  '  __hooks: { editors, clipboard, registeredCommands, registeredTreeViews, registeredWebviewViews, shownStatusBars, createdPanels, saveDocListeners, configValues },',
   '}',
 ].join('\n')
 
@@ -129,6 +130,14 @@ describe('UniStorage bundle activation & wiring smoke test', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'))
     const declared = pkg.contributes.commands.map((c) => c.command)
 
+    const provider = hooks.editors.get('unidataset.dataset-editor')
+    let receive
+    await provider.resolveCustomTextEditor({ uri: { path: '/tables/demo.unidataset', query: 'id=t%231' } }, {
+      onDidChangeViewState() {}, onDidDispose() {},
+      webview: { onDidReceiveMessage(handler) { receive = handler }, postMessage: async () => true },
+    })
+    receive({ type: 'copy-cell-ref', id: 'not-the-active-table', rowId: 'r:1', colId: 'col A/1' })
+    assert.deepEqual(hooks.clipboard, ['unidataset://tables/t%231#cell=r%3A1:col%20A%2F1'])
     assert.equal(declared.length, 44)
     const missing = declared.filter((id) => !hooks.registeredCommands.has(id))
     assert.deepEqual(missing, [], `missing commands: ${missing.join(', ')}`)

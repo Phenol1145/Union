@@ -7,6 +7,7 @@ import {
     LEGACY_BUCKET_CATEGORIES,
     isDatasetCategory,
     loadDataset,
+    loadDatasetFromApi,
     newDatasetPayload,
     saveDataset,
     type DatasetCategory,
@@ -109,6 +110,30 @@ interface EditorSession {
     name: string
     panel: vscode.WebviewPanel
     dirty: boolean
+    binding?: {elements: {rowId:string;columnId:string;elementId:string}[]} | null
+}
+
+async function readEditor(session: EditorSession) {
+    const data = await loadDatasetFromApi(gatewayClient().dataset, session.category, session.id, session.category === 'tables')
+    if (session.category === 'tables') {
+        session.binding = data?.tensorBinding as EditorSession['binding']
+        if (data) delete data.tensorBinding
+    }
+    return data
+}
+
+function copyCell(session: EditorSession, row: unknown, column: unknown) {
+    if (session.category !== 'tables' || !session.id || typeof row !== 'string' || !row.trim() ||
+        typeof column !== 'string' || !column.trim()) return
+    const element = session.binding?.elements.find(cell => cell.rowId === row && cell.columnId === column)
+    if (session.binding !== undefined && !element) {
+        void vscode.window.showWarningMessage('该单元格尚未保存或引用已失效，请先保存并检查来源。')
+        return
+    }
+    const uri = 'unidataset://tables/' + encodeURIComponent(session.id) + '#cell=' +
+        encodeURIComponent(row) + ':' + encodeURIComponent(column) +
+        (element ? '&element=' + encodeURIComponent(element.elementId) : '')
+    void vscode.env.clipboard.writeText(uri).then(undefined, () => vscode.window.showErrorMessage('复制单元格引用失败'))
 }
 
 const sessions = new Set<EditorSession>()
@@ -144,7 +169,7 @@ export function notifyExternalChange(
         } else {
             void (async () => {
                 try {
-                    const fresh = await loadDataset(session.category, session.id)
+                    const fresh = await readEditor(session)
                     if (!fresh) {
                         void session.panel.webview.postMessage({ type: 'external-change', kind: 'deleted' })
                         return
@@ -175,7 +200,7 @@ export function requestActiveEditorReload(): boolean {
 /** 从远端拉取最新载荷并热重载会话（删除 → deleted 横幅；失败 → 错误横幅） */
 async function reloadSession(session: EditorSession): Promise<void> {
     try {
-        const fresh = session.id ? await loadDataset(session.category, session.id) : undefined
+        const fresh = session.id ? await readEditor(session) : undefined
         if (!fresh) {
             void session.panel.webview.postMessage({ type: 'external-change', kind: 'deleted' })
             return
@@ -344,6 +369,9 @@ export class DatasetEditorProvider implements vscode.CustomTextEditorProvider {
                         void openDynamicsView(session.id, session.name)
                     }
                     break
+                case 'copy-cell-ref':
+                    copyCell(session, msg.rowId, msg.colId)
+                    break
                 case 'copy-live-ref':
                     void copyTableLiveRef(
                         String(msg.id || session.id),
@@ -388,7 +416,7 @@ export class DatasetEditorProvider implements vscode.CustomTextEditorProvider {
         const readonlyLegacy = LEGACY_BUCKET_CATEGORIES.includes(session.category)
         let data: Record<string, unknown> | undefined
         try {
-            data = session.id ? await loadDataset(session.category, session.id) : undefined
+            data = session.id ? await readEditor(session) : undefined
         } catch (err) {
             void session.panel.webview.postMessage({
                 type: 'init',
@@ -428,7 +456,12 @@ export class DatasetEditorProvider implements vscode.CustomTextEditorProvider {
                 name: name || session.name,
                 updatedAt: Date.now(),
             }
-            await saveDataset(session.category, session.id, payload)
+            if (session.category === 'tables') {
+                const result = await gatewayClient().call<{tensorBinding?:EditorSession['binding']}>('dataset', 'save', {
+                    category: session.category, id: session.id, data: payload, includeTensor: true,
+                })
+                session.binding = result.tensorBinding
+            } else await saveDataset(session.category, session.id, payload)
             session.dirty = false
             mutationListener?.()
             // 图谱表格编辑器保存 → 打开中的动力学模拟视图热刷新（洁净时静默重载）
@@ -456,7 +489,7 @@ export class DatasetEditorProvider implements vscode.CustomTextEditorProvider {
             let fresh: Record<string, unknown> | null = null
             try {
                 if (session.id) {
-                    const loaded = await loadDataset(session.category, session.id)
+                    const loaded = await readEditor(session)
                     if (loaded) fresh = loaded
                 }
             } catch {
