@@ -18,7 +18,7 @@ import {
   removeUi,
   rollbackUi,
   setUiEnabled,
-} from '../../gateway-packages/src/uiInstall.mjs'
+} from '@uni/gateway-packages/ui'
 import {
   acquireStateLock,
   readPrivateDiscovery,

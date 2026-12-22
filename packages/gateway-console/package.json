@@ -6,7 +6,7 @@
   "engines": { "node": ">=24" },
   "exports": "./src/index.mjs",
   "bin": { "unigateway-console": "bin/console.mjs" },
-  "files": ["bin", "src", "public"],
+  "files": ["bin", "src", "public", "dist-ui"],
   "scripts": {
     "build": "node --check src/index.mjs && node --check bin/console.mjs",
     "test": "node --test test/*.test.mjs"

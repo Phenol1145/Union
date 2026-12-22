@@ -6,7 +6,8 @@
   "engines": { "node": ">=24" },
   "exports": {
     ".": "./src/index.mjs",
-    "./update": "./src/update.mjs"
+    "./update": "./src/update.mjs",
+    "./ui": "./src/uiInstall.mjs"
   },
   "files": ["src"],
   "scripts": {
