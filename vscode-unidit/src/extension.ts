@@ -215,9 +215,19 @@ async function openBindingTarget(
     }
 }
 
-// Only delegate when both extensions can see the same versioned workspace.
+function isSharedTypeHostAvailable(): boolean {
+    const singleHost = vscode.extensions.getExtension('union.union') as
+        | { isActive?: boolean; exports?: { isModuleEnabled?: (id: string) => boolean } }
+        | undefined
+    if (singleHost?.isActive && typeof singleHost.exports?.isModuleEnabled === 'function') {
+        return singleHost.exports.isModuleEnabled('unimap')
+    }
+    return Boolean(vscode.extensions.getExtension('union.unimap'))
+}
+
+// Only delegate when both host modules/extensions can see the same versioned workspace.
 async function sharedCatalog() {
-    if (!vscode.extensions.getExtension('union.unimap')) return
+    if (!isSharedTypeHostAvailable()) return
     try {
         return await gatewayClient().call<{ workspace: string; config: { types: UnionTypeSchema[] } }>(
             'unidit.editor', 'get', {})
