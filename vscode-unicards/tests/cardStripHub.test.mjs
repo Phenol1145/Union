@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
@@ -8,13 +10,16 @@ import { build } from 'esbuild'
 const require = createRequire(import.meta.url)
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
+const outdir = fs.mkdtempSync(path.join(tmpdir(), 'unicards-test-'))
+test.after(() => fs.rmSync(outdir, { recursive: true, force: true }))
+
 await build({
     entryPoints: [path.join(root, 'src/cardStripHub.ts')],
     bundle: true,
     platform: 'node',
     format: 'cjs',
     external: ['vscode'],
-    outfile: '/tmp/unicards-test-hub/cardStripHub.cjs',
+    outfile: path.join(outdir, 'cardStripHub.cjs'),
     logLevel: 'silent',
 })
 
@@ -25,7 +30,7 @@ const {
     computeCardPositionText,
     toCardStripRows,
     CardStripHub,
-} = require('/tmp/unicards-test-hub/cardStripHub.cjs')
+} = require(path.join(outdir, 'cardStripHub.cjs'))
 
 test('computeSteppedIndex: handles empty, draft, clamping, and normal stepping', () => {
     assert.equal(computeSteppedIndex(0, 0, 1), -1)

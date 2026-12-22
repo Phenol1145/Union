@@ -1,6 +1,7 @@
 import { describe, expect, it, beforeAll, afterAll, beforeEach, vi } from 'vitest'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { isDirectoryCycle } from '../packages/uniengine/src/kernels/vault/moveGuard'
 import { setActivePinia, createPinia } from 'pinia'
 
 // Mock vscode module before importing vscode extension modules
@@ -298,6 +299,16 @@ describe('缺陷一与缺陷二：导图文件重命名与 root 节点名称双�
 })
 
 describe('vault.renameEntry：文件夹与条目重命名（纯大小写放行 / 同名冲突拒绝）', () => {
+    it('Windows 同目录只改大小写时允许通过，嵌套目标及原路径仍受保护', () => {
+        const src = 'C:/vault/tools'
+        expect(isDirectoryCycle(src, 'C:/vault/Tools', path.win32)).toBe(false)
+        expect(isDirectoryCycle(src, src, path.win32)).toBe(true)
+        expect(isDirectoryCycle(src, 'C:/vault/Tools/child', path.win32)).toBe(true)
+        expect(isDirectoryCycle(src, 'C:/vault/tools/..cache', path.win32)).toBe(true)
+        expect(isDirectoryCycle('/vault/tools', '/vault/tools/..cache', path.posix)).toBe(true)
+        expect(isDirectoryCycle('/vault/tools', '/vault/tools2', path.posix)).toBe(false)
+    })
+
     it('文件夹纯大小写重命名 tools → Tools 成功且目录项大小写更新', async () => {
         const root = harnessState.current!.vaultRoot
         await fs.promises.mkdir(path.join(root, 'tools'), { recursive: true })

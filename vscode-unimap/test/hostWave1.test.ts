@@ -958,7 +958,7 @@ describe('3. 严格文件隔离与双通道真源同步：绝不丢未保存编�
         }
     })
 
-    it('导入外部格式只选择一次，转换后写入独立文件，同名原件与当前画布均不被替换', async () => {
+    it.each(['native', 'windows'])('导入外部格式只选择一次，转换后写入独立文件，同名原件与当前画布均不被替换 (%s)', async (style) => {
         const raw = 'mindmap\n  root((样例))'
         state.files.set('sample.um', raw)
         state.files.set('SAMPLE(1).um', '同名文件')
@@ -969,7 +969,8 @@ describe('3. 严格文件隔离与双通道真源同步：绝不丢未保存编�
         await panel.emitMessage({ __onelookState: true, state: { dirty: true } })
         const file = path.join(tmpExtRoot, 'sample.opml')
         fs.writeFileSync(file, '<opml/>')
-        vscode.window.showOpenDialog.mockResolvedValueOnce([{ path: file, fsPath: file }])
+        const uriPath = style === 'windows' ? path.win32.join('D:\\临时 目录', 'sample.opml') : file
+        vscode.window.showOpenDialog.mockResolvedValueOnce([{ path: uriPath, fsPath: file }])
         const task = state.commands.get('unimap.importMap')!()
         await vi.waitFor(() => expect(panel.messages.some((m: any) => m.action === 'convert-import')).toBe(true))
         const { payload } = panel.messages.find((m: any) => m.action === 'convert-import')

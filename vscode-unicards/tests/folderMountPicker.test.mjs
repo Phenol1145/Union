@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
@@ -9,12 +10,15 @@ import { build } from 'esbuild'
 const require = createRequire(import.meta.url)
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
+const outdir = fs.mkdtempSync(path.join(tmpdir(), 'unicards-test-'))
+test.after(() => fs.rmSync(outdir, { recursive: true, force: true }))
+
 await build({
     entryPoints: [path.join(root, 'src/folderMountPicker.ts')],
     bundle: true,
     platform: 'node',
     format: 'cjs',
-    outdir: '/tmp/unicards-test-folder-picker',
+    outdir,
     logLevel: 'silent',
 })
 
@@ -26,7 +30,7 @@ const {
     isUniStorageInstalled,
     registerWorkingDirMount,
     resolveUniStorageMountQuery,
-} = require('/tmp/unicards-test-folder-picker/folderMountPicker.js')
+} = require(path.join(outdir, 'folderMountPicker.js'))
 
 test('folderMountPicker: isUniStorageInstalled detects union.unistorage and union.unimaterials', () => {
     assert.equal(isUniStorageInstalled(id => (id === 'union.unistorage' ? { id } : undefined)), true)

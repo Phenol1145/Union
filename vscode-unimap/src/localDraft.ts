@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 interface RecordOnDisk {
     version: string
@@ -12,7 +12,12 @@ function load(file: string): RecordOnDisk | undefined {
     try {
         text = fs.readFileSync(file, 'utf8')
     } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+            // Windows reports a file blocking the directory as ENOENT, where Unix reports ENOTDIR.
+            const parent = fs.lstatSync(dirname(file), { throwIfNoEntry: false })
+            if (parent && !parent.isDirectory()) throw new Error('恢复草稿目录无效')
+            return undefined
+        }
         throw error
     }
     const data = JSON.parse(text)

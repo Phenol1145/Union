@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { lstatSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve, win32 } from 'node:path'
 import { promisify } from 'node:util'
 import {
   PlatformContractError,
@@ -38,10 +38,21 @@ export function parseWhoamiCsvOutput(stdout) {
   }
 }
 
+// Git for Windows also ships a POSIX whoami.exe. Never resolve ACL tools
+// through PATH when the extension host or a CI step was started by Git Bash.
+function systemTool(name, platform, root = process.env.SystemRoot || process.env.windir) {
+  if (platform !== 'win32') return win32.basename(name)
+  if (!root || !/^[a-z]:[\\/]/i.test(root)) {
+    throw new WindowsAclError('IDENTITY_UNAVAILABLE', 'Windows 系统目录不可用')
+  }
+  return win32.join(root, 'System32', name)
+}
+
 export async function getCurrentWindowsIdentity({
   platform = process.platform,
   execFileImpl = execFileAsync,
   mockIdentity,
+  systemRoot,
 } = {}) {
   if (mockIdentity) {
     return {
@@ -57,7 +68,7 @@ export async function getCurrentWindowsIdentity({
       { platform },
     )
   }
-  const { stdout } = await execFileImpl('whoami.exe', ['/user', '/fo', 'csv', '/nh'], { windowsHide: true })
+  const { stdout } = await execFileImpl(systemTool('whoami.exe', platform, systemRoot), ['/user', '/fo', 'csv', '/nh'], { windowsHide: true })
   return {
     ...parseWhoamiCsvOutput(stdout),
     executionMode: 'native-win32',
@@ -179,7 +190,7 @@ export async function inspectWindowsAcl(targetPath, {
   // Avoid parsing an absolute directory printed in the system's OEM code page.
   const native = platform === 'win32' && execFileImpl === execFileAsync
   const displayPath = native ? basename(targetPath) : targetPath
-  const { stdout } = await execFileImpl('icacls.exe', [displayPath], {
+  const { stdout } = await execFileImpl(systemTool('icacls.exe', platform), [displayPath], {
     windowsHide: true, ...(native ? { cwd: dirname(targetPath) } : {}),
   })
   const parsed = parseIcaclsOutput(stdout, {
@@ -193,7 +204,7 @@ export async function inspectWindowsAcl(targetPath, {
     if (platform === 'win32') {
       const psCmd = `(Get-Acl -LiteralPath '${targetPath.replaceAll("'", "''")}').Owner`
       const ownerRes = await execFileImpl(
-        'powershell.exe',
+        systemTool('WindowsPowerShell/v1.0/powershell.exe', platform),
         ['-NoProfile', '-NonInteractive', '-Command', psCmd],
         { windowsHide: true },
       )
@@ -253,14 +264,18 @@ export async function lockDownWindowsPath(targetPath, {
   }).catch(() => null)
 
   const removePrincipals = initialInspect
-    ? [...new Set(initialInspect.foreignPrincipals.map(f => f.principal))]
+    ? [...new Set(initialInspect.foreignPrincipals.filter(f => !f.inherited).map(f => f.principal))]
     : ['BUILTIN\\Users', 'Everyone', 'NT AUTHORITY\\Authenticated Users']
 
+  if (platform === 'win32' && resolvedIdentity.sid && !initialInspect?.ownerMatchesCurrentUser) {
+    // Elevated accounts may create files owned by the Administrators group.
+    await execFileImpl(systemTool('icacls.exe', platform), [targetPath, '/setowner', principalArg], { windowsHide: true })
+  }
   const args = buildIcaclsLockdownArgs(targetPath, principalArg, {
     isDirectory,
     removePrincipals,
   })
-  await execFileImpl('icacls.exe', args, { windowsHide: true })
+  await execFileImpl(systemTool('icacls.exe', platform), args, { windowsHide: true })
 
   const verified = await inspectWindowsAcl(targetPath, {
     platform,

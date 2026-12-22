@@ -104,6 +104,15 @@ describe('本机恢复草稿', () => {
         expect(() => draft.write('新')).toThrow()
     })
 
+    it('Windows 将父目录被文件占用报告为 ENOENT 时仍应上报错误', () => {
+        fs.writeFileSync(dir, '占用路径')
+        vi.spyOn(fs, 'readFileSync').mockImplementationOnce(() => {
+            throw Object.assign(new Error('找不到路径'), { code: 'ENOENT' })
+        })
+        expect(() => draft.read()).toThrow('恢复草稿目录无效')
+        expect(fs.readFileSync(dir, 'utf8')).toBe('占用路径')
+    })
+
     it('改名后旧实例不再拥有新路径，目标实例可在保存后清理', () => {
         const next = new LocalDraft(storage, '新路径')
         expect(draft.moveTo(next)).toBe(false)

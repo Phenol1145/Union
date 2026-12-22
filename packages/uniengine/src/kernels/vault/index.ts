@@ -9,6 +9,7 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { isDirectoryCycle } from './moveGuard.js';
 import type {
   ComposeInternalEdgeSpec,
   DecomposeResult,
@@ -300,11 +301,8 @@ export class VaultKernel {
       return { from: fromNorm, to: toNorm };
     }
     const fromStat = fs.statSync(fromAbs);
-    if (fromStat.isDirectory()) {
-      const rel = path.relative(fromAbs, toAbs);
-      if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) {
-        throw new Error(`VaultKernel 安全错误：不能将目录移入自身或其子目录下 (${fromNorm} -> ${toNorm})`);
-      }
+    if (fromStat.isDirectory() && isDirectoryCycle(fromAbs, toAbs)) {
+      throw new Error(`VaultKernel 安全错误：不能将目录移入自身或其子目录下 (${fromNorm} -> ${toNorm})`);
     }
     if (!options.overwrite && fs.existsSync(toAbs)) {
       let samePhysical = false;

@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import vm from 'node:vm'
 import { createRequire } from 'node:module'
@@ -9,6 +11,9 @@ import { build } from 'esbuild'
 const require = createRequire(import.meta.url)
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
+const outdir = fs.mkdtempSync(path.join(tmpdir(), 'unicards-test-'))
+test.after(() => fs.rmSync(outdir, { recursive: true, force: true }))
+
 await build({
     entryPoints: [
         path.join(root, 'src/artifactsHelpers.ts'),
@@ -17,7 +22,7 @@ await build({
     bundle: true,
     platform: 'node',
     format: 'cjs',
-    outdir: '/tmp/unicards-test-v5',
+    outdir,
     logLevel: 'silent',
 })
 
@@ -32,9 +37,9 @@ const {
     parseTagsInput,
     validatePresetArtifact,
     validateTemplateArtifact,
-} = require('/tmp/unicards-test-v5/artifactsHelpers.js')
+} = require(path.join(outdir, 'artifactsHelpers.js'))
 
-const { renderTemplateStudioHtml } = require('/tmp/unicards-test-v5/templateStudioHtml.js')
+const { renderTemplateStudioHtml } = require(path.join(outdir, 'templateStudioHtml.js'))
 
 test('artifactsHelpers: normalizeTemplateArtifact handles both qfmt/afmt and legacy front/back schemas', () => {
     const fromLegacy = normalizeTemplateArtifact({

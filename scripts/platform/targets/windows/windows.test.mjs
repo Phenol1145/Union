@@ -337,6 +337,16 @@ test('Windows ACL protection model: mocked icacls lockdown, isolated account den
   const mock = createMockWindowsAclRunner({ currentUser })
   const secretPath = join(dir, 'console.json')
 
+  const identity = await getCurrentWindowsIdentity({
+    platform: 'win32', systemRoot: 'D:\\Windows',
+    execFileImpl: async (file, args) => {
+      assert.equal(file, 'D:\\Windows\\System32\\whoami.exe')
+      assert.deepEqual(args, ['/user', '/fo', 'csv', '/nh'])
+      return mock.execFileMock('whoami.exe', args)
+    },
+  })
+  assert.equal(identity.sid, currentUser.sid)
+
   const protectedRes = await protectCredentialFileWindows(secretPath, JSON.stringify({ secret: 'ephemeral-test-only' }), {
     platform: 'win32-mock',
     execFileImpl: mock.execFileMock,

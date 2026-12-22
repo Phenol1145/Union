@@ -1333,7 +1333,8 @@ async function convertImport(file: vscode.Uri, name: string): Promise<UmFile> {
 
 /** 导入文件一律写入新路径，不切换现有画布的文档。 */
 async function importLocalFileToVault(fileUri: vscode.Uri): Promise<void> {
-    const fileName = baseName(fileUri.path || fileUri.fsPath)
+    // Accept either URI separators or Windows filesystem separators without sending the parent path to the webview.
+    const fileName = path.win32.basename(fileUri.path || fileUri.fsPath)
     const stem = cleanVaultStem(fileName)
     let wrapper: UmFile
     if (/\.(xmind|mm|opml)$/i.test(fileName)) {

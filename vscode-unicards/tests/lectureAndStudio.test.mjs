@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
@@ -7,6 +9,9 @@ import { build } from 'esbuild'
 
 const require = createRequire(import.meta.url)
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+const outdir = fs.mkdtempSync(path.join(tmpdir(), 'unicards-test-'))
+test.after(() => fs.rmSync(outdir, { recursive: true, force: true }))
 
 await build({
     entryPoints: [
@@ -16,11 +21,11 @@ await build({
     bundle: true,
     platform: 'node',
     format: 'cjs',
-    outdir: '/tmp/unicards-test-v4',
+    outdir,
     logLevel: 'silent',
 })
 
-const { buildLectureTree } = require('/tmp/unicards-test-v4/deckTree.js')
+const { buildLectureTree } = require(path.join(outdir, 'deckTree.js'))
 const {
     AUTO_SAVE_DEBOUNCE_MS,
     TEMPLATE_PRESETS,
@@ -32,7 +37,7 @@ const {
     renderTemplateSamplePreview,
     sanitizeFieldName,
     shouldTriggerAutoSave,
-} = require('/tmp/unicards-test-v4/editorHelpers.js')
+} = require(path.join(outdir, 'editorHelpers.js'))
 
 test('buildLectureTree: constructs Course::Lecture hierarchy and clamps M:N shared counts non-negatively', () => {
     const mkLec = (id, name, n, l, d, t, noteCount) => ({
