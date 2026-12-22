@@ -751,6 +751,12 @@ export function removeWorkbench({ stateDir } = {}) {
   }
 }
 
+export function fetchNoKeepAlive(url, init = {}) {
+  const headers = new Headers(init.headers ?? {})
+  if (!headers.has('connection')) headers.set('connection', 'close')
+  return fetch(url, { ...init, headers })
+}
+
 export async function startWorkbenchStaticServer({ stateDir, hostCompat = {} } = {}) {
   const server = createServer((req, res) => {
     res.setHeader('Cache-Control', 'no-store')
@@ -791,12 +797,19 @@ export async function startWorkbenchStaticServer({ stateDir, hostCompat = {} } =
     }
   })
 
+  server.keepAliveTimeout = 60_000
+  server.headersTimeout = 65_000
+
   await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen))
   const port = server.address().port
   return {
     origin: `http://127.0.0.1:${port}`,
     port,
-    close: () => new Promise(resolveClose => server.close(resolveClose)),
+    close: () =>
+      new Promise(resolveClose => {
+        server.close(resolveClose)
+        server.closeAllConnections?.()
+      }),
   }
 }
 
@@ -1245,7 +1258,7 @@ export function startPlaywrightSession() {
 }
 
 async function callRpc(client, ns, method, params, idempotencyKey) {
-  const res = await fetch(client.url + '/rpc', {
+  const res = await fetchNoKeepAlive(client.url + '/rpc', {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
@@ -1478,7 +1491,7 @@ export async function runSplitUiWorkbenchLifecycleRehearsal({
     const linkV210 = await runShellCli(cliBin, ['link'], { cwd: work, env })
     const unusedLinkV210 = await runShellCli(cliBin, ['link'], { cwd: work, env })
     const mgmtOrigin = new URL(linkV210.json.url).origin
-    const sessV210Resp = await fetch(mgmtOrigin + '/session', {
+    const sessV210Resp = await fetchNoKeepAlive(mgmtOrigin + '/session', {
       method: 'POST',
       headers: { authorization: 'Bearer ' + new URL(linkV210.json.url).hash.slice(1), origin: mgmtOrigin },
     })
@@ -1497,7 +1510,7 @@ export async function runSplitUiWorkbenchLifecycleRehearsal({
 
     // Verify Management UI v2.1.0 session was NOT invalidated by Workbench installation
     assert.equal(
-      (await fetch(mgmtOrigin + '/manage', {
+      (await fetchNoKeepAlive(mgmtOrigin + '/manage', {
         method: 'POST',
         headers: { authorization: 'Bearer ' + mgmtSessV210, origin: mgmtOrigin, 'content-type': 'application/json' },
         body: JSON.stringify({ action: 'status', args: [] }),
@@ -1523,7 +1536,7 @@ export async function runSplitUiWorkbenchLifecycleRehearsal({
 
     // Old Management UI session & unused nonce MUST be invalidated
     assert.equal(
-      (await fetch(mgmtOrigin + '/manage', {
+      (await fetchNoKeepAlive(mgmtOrigin + '/manage', {
         method: 'POST',
         headers: { authorization: 'Bearer ' + mgmtSessV210, origin: mgmtOrigin, 'content-type': 'application/json' },
         body: JSON.stringify({ action: 'status', args: [] }),
@@ -1531,7 +1544,7 @@ export async function runSplitUiWorkbenchLifecycleRehearsal({
       401,
     )
     assert.equal(
-      (await fetch(mgmtOrigin + '/session', {
+      (await fetchNoKeepAlive(mgmtOrigin + '/session', {
         method: 'POST',
         headers: { authorization: 'Bearer ' + new URL(unusedLinkV210.json.url).hash.slice(1), origin: mgmtOrigin },
       })).status,
@@ -1568,12 +1581,12 @@ export async function runSplitUiWorkbenchLifecycleRehearsal({
 
     const linkV211 = await runShellCli(cliBin, ['link'], { cwd: work, env })
     const { token: mgmtSessV211 } = await (
-      await fetch(mgmtOrigin + '/session', {
+      await fetchNoKeepAlive(mgmtOrigin + '/session', {
         method: 'POST',
         headers: { authorization: 'Bearer ' + new URL(linkV211.json.url).hash.slice(1), origin: mgmtOrigin },
       })
     ).json()
-    const browserEscalateResp = await fetch(mgmtOrigin + '/manage', {
+    const browserEscalateResp = await fetchNoKeepAlive(mgmtOrigin + '/manage', {
       method: 'POST',
       headers: { authorization: 'Bearer ' + mgmtSessV211, origin: mgmtOrigin, 'content-type': 'application/json' },
       body: JSON.stringify({ action: 'ui.rollback', args: [{ confirm: true }], apiVersion: 1, callerSurface: 'browser-ui' }),
@@ -1607,14 +1620,14 @@ export async function runSplitUiWorkbenchLifecycleRehearsal({
       assert.equal(corruptCheck.healthUiReason, 'DIGEST_MISMATCH')
       evidence.playwright.checks.mgmtCorruptedFallback = corruptCheck
     } else {
-      const rAsset = await fetch(mgmtOrigin + '/app.js')
+      const rAsset = await fetchNoKeepAlive(mgmtOrigin + '/app.js')
       assert.equal(rAsset.status, 403)
       assert.equal((await rAsset.json()).error, 'DIGEST_MISMATCH')
-      assert.equal((await fetch(mgmtOrigin + '/')).status, 404)
+      assert.equal((await fetchNoKeepAlive(mgmtOrigin + '/')).status, 404)
     }
     // Invalidated v2.1.1 session stays rejected after corruption detach
     assert.equal(
-      (await fetch(mgmtOrigin + '/manage', {
+      (await fetchNoKeepAlive(mgmtOrigin + '/manage', {
         method: 'POST',
         headers: { authorization: 'Bearer ' + mgmtSessV211, origin: mgmtOrigin, 'content-type': 'application/json' },
         body: JSON.stringify({ action: 'status', args: [] }),
@@ -1648,7 +1661,7 @@ export async function runSplitUiWorkbenchLifecycleRehearsal({
     // 7. Upgrade ONLY Union Workbench (2.1.0 -> 2.1.1) while Management UI stays at 2.1.0
     const linkStayV210 = await runShellCli(cliBin, ['link'], { cwd: work, env })
     const { token: mgmtStaySess } = await (
-      await fetch(mgmtOrigin + '/session', {
+      await fetchNoKeepAlive(mgmtOrigin + '/session', {
         method: 'POST',
         headers: { authorization: 'Bearer ' + new URL(linkStayV210.json.url).hash.slice(1), origin: mgmtOrigin },
       })
@@ -1667,7 +1680,7 @@ export async function runSplitUiWorkbenchLifecycleRehearsal({
     assert.equal((await runShellCli(cliBin, ['ui', 'status'], { cwd: work, env })).json.version, '2.1.0')
     // Management UI session MUST remain alive when only Workbench upgrades
     assert.equal(
-      (await fetch(mgmtOrigin + '/manage', {
+      (await fetchNoKeepAlive(mgmtOrigin + '/manage', {
         method: 'POST',
         headers: { authorization: 'Bearer ' + mgmtStaySess, origin: mgmtOrigin, 'content-type': 'application/json' },
         body: JSON.stringify({ action: 'status', args: [] }),
@@ -1708,7 +1721,7 @@ export async function runSplitUiWorkbenchLifecycleRehearsal({
       err => err.code === 'OWNERSHIP_VIOLATION',
     )
     // Channel isolation: Workbench business token cannot access /manage
-    const bizManageReject = await fetch(mgmtOrigin + '/manage', {
+    const bizManageReject = await fetchNoKeepAlive(mgmtOrigin + '/manage', {
       method: 'POST',
       headers: { authorization: 'Bearer ' + aliceClient.token, origin: mgmtOrigin, 'content-type': 'application/json' },
       body: JSON.stringify({ action: 'status', args: [] }),
@@ -1748,7 +1761,7 @@ export async function runSplitUiWorkbenchLifecycleRehearsal({
       assert.equal(wbCorrupt.body.error, 'DIGEST_MISMATCH')
       evidence.playwright.checks.workbenchCorrupted = wbCorrupt
     } else {
-      const rWbBad = await fetch(wbServer.origin + '/index.html')
+      const rWbBad = await fetchNoKeepAlive(wbServer.origin + '/index.html')
       assert.equal(rWbBad.status, 403)
       assert.equal((await rWbBad.json()).error, 'DIGEST_MISMATCH')
     }
@@ -1772,9 +1785,9 @@ export async function runSplitUiWorkbenchLifecycleRehearsal({
     assert.equal(uiRemove.code, 0, uiRemove.stderr)
     assert.equal(uiRemove.json.installed, false)
     assert.equal(uiRemove.json.uiAttached, false)
-    assert.equal((await fetch(mgmtOrigin + '/')).status, 404)
+    assert.equal((await fetchNoKeepAlive(mgmtOrigin + '/')).status, 404)
     assert.equal(
-      (await fetch(mgmtOrigin + '/manage', {
+      (await fetchNoKeepAlive(mgmtOrigin + '/manage', {
         method: 'POST',
         headers: { authorization: 'Bearer ' + mgmtStaySess, origin: mgmtOrigin, 'content-type': 'application/json' },
         body: JSON.stringify({ action: 'status', args: [] }),
@@ -1810,7 +1823,7 @@ export async function runSplitUiWorkbenchLifecycleRehearsal({
       assert.equal(wbRemovedResp.status, 404)
       assert.equal(wbRemovedResp.body.error, 'WORKBENCH_NOT_INSTALLED')
     } else {
-      assert.equal((await fetch(wbServer.origin + '/index.html')).status, 404)
+      assert.equal((await fetchNoKeepAlive(wbServer.origin + '/index.html')).status, 404)
     }
     await assertEnginesUninterrupted('after-workbench-removed')
     await assertGrantsInvariant('after-workbench-removed')
