@@ -589,6 +589,13 @@ export async function startConsole({
           args[0] === 'ui-remove' ||
           (args[0] === 'ui' && (args[1] === 'install' || args[1] === 'remove'))
         if (uiTarget) {
+          if (tokenKind === 'management-browser') {
+            throw new ManagementContractError(
+              'LOCAL_CLI_ONLY',
+              'action',
+              '管理 UI 安装与卸载计划仅限本机 CLI 发起',
+            )
+          }
           const isRemove =
             structuredParams?.mode === 'remove' || args[0] === 'ui-remove' || args[1] === 'remove'
           if (isRemove) {

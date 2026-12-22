@@ -483,19 +483,11 @@ async function readBundleCatalogItems(bundlePath, config = {}, uiSourceDir) {
     }
     const keys = config?.keys ?? {}
     let catalogPayload
-    if (Object.keys(keys).length > 0) {
-      try {
-        const verified = verifySignedBundleBytes(rawBytes, keys)
-        catalogPayload = { packages: verified.packages }
-      } catch (err) {
-        throw mapErrorToOnboardingError(err, 'UNVERIFIED_ARTIFACT', 'bundlePath')
-      }
-    } else {
-      try {
-        catalogPayload = JSON.parse(parsed.catalog.payload)
-      } catch {
-        throw new OnboardingContractError('UNVERIFIED_ARTIFACT', 'bundlePath', '离线清单载荷损坏')
-      }
+    try {
+      const verified = verifySignedBundleBytes(rawBytes, keys)
+      catalogPayload = { packages: verified.packages }
+    } catch (err) {
+      throw mapErrorToOnboardingError(err, 'UNVERIFIED_ARTIFACT', 'bundlePath')
     }
 
     const packages = Array.isArray(catalogPayload?.packages) ? catalogPayload.packages : []

@@ -9,6 +9,7 @@ import {
   openSync,
   readFileSync,
   renameSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -32,10 +33,22 @@ export function statePaths(stateDir) {
 }
 
 export function ensurePrivateDir(dir) {
+  const existing = lstatSync(dir, { throwIfNoEntry: false })
+  if (existing) {
+    check(existing.isDirectory() && !existing.isSymbolicLink(), 'UNSAFE_STATE')
+    const st = statSync(dir)
+    if (process.platform !== 'win32') {
+      check(st.uid === process.getuid() && (st.mode & 0o077) === 0, 'UNSAFE_STATE')
+    }
+    return
+  }
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const stat = lstatSync(dir)
-  check(stat.isDirectory() && !stat.isSymbolicLink(), 'UNSAFE_STATE')
-  if (process.platform !== 'win32') check(stat.uid === process.getuid(), 'UNSAFE_STATE')
+  const lstat = lstatSync(dir)
+  check(lstat.isDirectory() && !lstat.isSymbolicLink(), 'UNSAFE_STATE')
+  const st = statSync(dir)
+  if (process.platform !== 'win32') {
+    check(st.uid === process.getuid() && (st.mode & 0o077) === 0, 'UNSAFE_STATE')
+  }
 }
 
 export function isPidAlive(pid) {

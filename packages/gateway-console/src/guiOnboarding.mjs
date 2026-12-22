@@ -315,23 +315,33 @@ function parseAndVerifyBundleInMemory(rawBytes, keys = {}) {
     throw new OnboardingContractError('UNVERIFIED_ARTIFACT', 'bundle', '离线包签名信封结构不完整')
   }
 
-  if (Object.keys(keys).length > 0) {
-    const keyInput = keys[envelope.publisher]
-    if (!keyInput) {
-      throw new OnboardingContractError('UNVERIFIED_ARTIFACT', 'bundle.publisher', '离线包发布者不在受信列表')
-    }
-    const pubKey =
+  if (!keys || typeof keys !== 'object' || Array.isArray(keys) || Object.keys(keys).length === 0) {
+    throw new OnboardingContractError('UNVERIFIED_ARTIFACT', 'bundle.keys', '未配置受信发布者公钥，拒绝加载未验签离线包')
+  }
+  const keyInput = keys[envelope.publisher]
+  if (!keyInput) {
+    throw new OnboardingContractError('UNVERIFIED_ARTIFACT', 'bundle.publisher', '离线包发布者不在受信列表')
+  }
+  let pubKey
+  try {
+    pubKey =
       typeof keyInput === 'string' && keyInput.startsWith('-----BEGIN PUBLIC KEY-----')
         ? createPublicKey(keyInput)
         : keyInput
-    const sigBytes = Buffer.from(envelope.signature, 'base64')
-    if (
-      sigBytes.toString('base64') !== envelope.signature ||
-      !verifySignature(null, Buffer.from(envelope.payload), pubKey, sigBytes)
-    ) {
-      throw new OnboardingContractError('UNVERIFIED_ARTIFACT', 'bundle.signature', '离线包 Ed25519 签名验证失败')
-    }
+  } catch {
+    throw new OnboardingContractError('UNVERIFIED_ARTIFACT', 'bundle.keys', '受信发布者公钥格式无效')
   }
+  if (pubKey?.type !== 'public' || pubKey.asymmetricKeyType !== 'ed25519') {
+    throw new OnboardingContractError('UNVERIFIED_ARTIFACT', 'bundle.keys', '受信发布者公钥必须为 Ed25519 公钥')
+  }
+  const sigBytes = Buffer.from(envelope.signature, 'base64')
+  if (
+    sigBytes.toString('base64') !== envelope.signature ||
+    !verifySignature(null, Buffer.from(envelope.payload), pubKey, sigBytes)
+  ) {
+    throw new OnboardingContractError('UNVERIFIED_ARTIFACT', 'bundle.signature', '离线包 Ed25519 签名验证失败')
+  }
+  const signatureVerified = true
 
   let catalogPayload
   try {
@@ -366,7 +376,7 @@ function parseAndVerifyBundleInMemory(rawBytes, keys = {}) {
       version: manifest.version ?? '2.1.0',
       publisher: envelope.publisher,
       sha256: sha256Hex(JSON.stringify(files)),
-      signatureVerified: true,
+      signatureVerified,
       sourceType: 'bundled-offline',
       downloadBytes: 0,
       diskRequiredBytes: Math.max(totalBytes, 1024),
@@ -397,16 +407,29 @@ export async function startWorkbenchStaticServer({
     throw new OnboardingContractError('UNVERIFIED_ARTIFACT', 'workbenchDir', '未找到已构建的 Union 工作台产物 (index.html)')
   }
 
+  const hostHeader = host.includes(':') ? `[${host}]` : host
+  let expectedHost = ''
+  let expectedOrigin = ''
+
   const server = createServer((req, res) => {
     setSecurityHeaders(res, { allowScriptEval: true })
-    if (!req.headers.host || !req.headers.host.startsWith(`${host}:`)) {
+    if (
+      !expectedHost ||
+      req.headers.host !== expectedHost ||
+      (req.headers.origin !== undefined && req.headers.origin !== expectedOrigin)
+    ) {
       return sendJson(res, 403, { error: 'FORBIDDEN' })
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       return sendJson(res, 405, { error: 'METHOD_NOT_ALLOWED' })
     }
-    const url = new URL(req.url, `http://${req.headers.host}`)
-    let relPath = decodeURIComponent(url.pathname)
+    let relPath
+    try {
+      const url = new URL(req.url, expectedOrigin)
+      relPath = decodeURIComponent(url.pathname)
+    } catch {
+      return sendJson(res, 400, { error: 'INVALID_REQUEST' })
+    }
     if (relPath === '/' || relPath === '') relPath = '/index.html'
     const resolvedFile = resolve(root, `.${relPath}`)
     const relCheck = relative(root, resolvedFile)
@@ -429,7 +452,9 @@ export async function startWorkbenchStaticServer({
     server.listen(port, host, resolveListen)
   })
   const addr = server.address()
-  const origin = `http://${host}:${addr.port}`
+  expectedHost = `${hostHeader}:${addr.port}`
+  expectedOrigin = `http://${expectedHost}`
+  const origin = expectedOrigin
   return {
     origin,
     url: `${origin}/index.html`,
