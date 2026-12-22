@@ -41,6 +41,9 @@ const {
   clampDeviceScaleFactor,
   normalizeArtifactsResponse,
   computeRetinaCanvasSize,
+  assertNoDirectNetworkBypass,
+  validateSafeSearchUrl,
+  queryOfflineIndex,
 } = require(path.join(tempDir, 'searchHelpers.js'))
 
 test.after(() => {
@@ -288,4 +291,53 @@ test('normalizeArtifactsResponse safely normalizes .uswl collections, snapshots,
   assert.equal(normalized.snapshots[0].name, 'page.snap.md')
   assert.equal(normalized.extracts.length, 1)
   assert.equal(normalized.extracts[0].name, 'paper.extract.md')
+})
+
+test('controlled search helpers block direct network bypass, validate URLs, and query offline index', () => {
+  assert.doesNotThrow(() => assertNoDirectNetworkBypass({ query: 'flash attention', limit: 5 }))
+  assert.doesNotThrow(() => assertNoDirectNetworkBypass({ bypassFlowEngine: false }))
+  for (const key of ['bypassFlowEngine', 'directFetch', 'rawFetch', 'fetchFn', 'externalUrl', 'unproxied', 'directNetwork']) {
+    assert.throws(
+      () => assertNoDirectNetworkBypass({ query: 'x', [key]: true }),
+      (err) => err?.code === 'DIRECT_NETWORK_BYPASS_FORBIDDEN',
+    )
+  }
+
+  assert.equal(validateSafeSearchUrl('https://arxiv.org/abs/2307.08691'), 'https://arxiv.org/abs/2307.08691')
+  assert.throws(() => validateSafeSearchUrl('file:///etc/passwd'), (err) => err?.code === 'INVALID_INPUT')
+  assert.throws(() => validateSafeSearchUrl('https://user:secret@example.com'), (err) => err?.code === 'INVALID_INPUT')
+
+  const hits = queryOfflineIndex(
+    [
+      {
+        id: 'idx-1',
+        origin: 'offline-index',
+        docId: 'paper-attn',
+        title: 'Attention Mechanism Snapshot',
+        authors: ['Vaswani'],
+        page: 2,
+        anchor: 'p=2;char=0-20',
+        snippet: 'Scaled dot-product attention uses queries and keys.',
+        digest: 'abc',
+        tags: ['transformer'],
+        indexedAt: 1000,
+      },
+      {
+        id: 'idx-2',
+        origin: 'offline-index',
+        docId: 'paper-chem',
+        title: 'Perovskite Crystal Lattices',
+        authors: ['Pauling'],
+        page: 1,
+        anchor: 'p=1;char=0-15',
+        snippet: 'SrTiO3 cubic unit cell.',
+        digest: 'def',
+        tags: ['crystal'],
+        indexedAt: 2000,
+      },
+    ],
+    'attention',
+  )
+  assert.equal(hits.length, 1)
+  assert.equal(hits[0].docId, 'paper-attn')
 })

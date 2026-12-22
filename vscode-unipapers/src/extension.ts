@@ -421,11 +421,13 @@ export function activate(context: vscode.ExtensionContext): void {
 
     vscode.commands.registerCommand('unipapers.openUniMaterials', async () => {
       const allCommands = await vscode.commands.getCommands(true);
-      if (allCommands.includes('unimaterials.openWorkbench')) {
+      if (allCommands.includes('unistorage.openWorkbench')) {
+        await vscode.commands.executeCommand('unistorage.openWorkbench');
+      } else if (allCommands.includes('unimaterials.openWorkbench')) {
         await vscode.commands.executeCommand('unimaterials.openWorkbench');
       } else {
         vscode.window.showInformationMessage(
-          'UniMaterials 扩展尚未安装或未启用。文献库导入（DOI/arXiv/本地入库）、分类标签与 BibTeX 引文导出由 UniMaterials 统一负责。'
+          'UniStorage 扩展尚未安装或未启用。文献库导入（DOI/arXiv/本地入库）、分类标签与 BibTeX 引文导出由 UniStorage 统一负责；您仍可打开本地 PDF 进行批注。'
         );
       }
     }),
@@ -453,19 +455,24 @@ export function activate(context: vscode.ExtensionContext): void {
 
         if (selectedMode === 'unistorage') {
           const client = gatewayClient();
-          const [mountsRes, zonesRes] = await Promise.all([
-            client
-              .call<{ mounts?: UniStorageMountLike[] }>('storage', 'mounts.list', {
-                role: 'workspace',
-              })
-              .catch(() => ({ mounts: [] as UniStorageMountLike[] })),
-            client
-              .call<{ zones?: UniStorageZoneLike[] }>('storage', 'zones.list', {
-                space: 'workspace',
-              })
-              .catch(() => ({ zones: [] as UniStorageZoneLike[] })),
+          const [mountsRes, zonesRes] = await Promise.allSettled([
+            client.call<{ mounts?: UniStorageMountLike[] }>('storage', 'mounts.list', {
+              role: 'workspace',
+            }),
+            client.call<{ zones?: UniStorageZoneLike[] }>('storage', 'zones.list', {
+              space: 'workspace',
+            }),
           ]);
-          const candidates = buildManagedFolderCandidates(mountsRes?.mounts, zonesRes?.zones);
+          if (mountsRes.status === 'rejected' && zonesRes.status === 'rejected') {
+            const errReason = mountsRes.reason instanceof Error ? mountsRes.reason.message : String(mountsRes.reason);
+            vscode.window.showWarningMessage(
+              `UniPapers: 读取 UniStorage 受管目录失败（${errReason}），请检查授权或改用「挂载外部文件夹」。`
+            );
+            return;
+          }
+          const mounts = mountsRes.status === 'fulfilled' ? mountsRes.value?.mounts : [];
+          const zones = zonesRes.status === 'fulfilled' ? zonesRes.value?.zones : [];
+          const candidates = buildManagedFolderCandidates(mounts, zones);
           if (candidates.length === 0) {
             vscode.window.showWarningMessage(
               'UniPapers: 未找到可用的 UniStorage 受管文件夹，请确认 UniGateway 已启动或改用“挂载外部文件夹”。'
