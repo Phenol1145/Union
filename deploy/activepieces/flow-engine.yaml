@@ -1,0 +1,14 @@
+services:
+  adapter:
+    environment:
+      INGEST_FLOW: "${INGEST_FLOW:-}"
+      PRODUCE_FLOW: "${PRODUCE_FLOW:-}"
+      READ_FLOW: "${READ_FLOW:-}"
+      ISSUE_FLOW: "${ISSUE_FLOW:-}"
+    volumes:
+      - type: bind
+        source: "${FLOW_BUNDLE:?provide ephemeral worker bundle}"
+        target: /opt/union/sample.mjs
+        read_only: true
+        bind:
+          create_host_path: false

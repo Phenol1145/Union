@@ -1,0 +1,20 @@
+{
+  "name": "@uni/uniflowengine",
+  "version": "0.1.0",
+  "description": "Durable, scoped Union workflow jobs and receipt reconciliation",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "exports": "./src/index.mjs",
+  "files": ["src"],
+  "scripts": {
+    "build": "node --check src/index.mjs && node --check src/jobs.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@uni/platform-contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@uni/engine-host": "workspace:*"
+  },
+  "license": "MIT"
+}

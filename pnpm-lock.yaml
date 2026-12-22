@@ -317,6 +317,16 @@ importers:
         specifier: workspace:*
         version: link:../uniengine
 
+  packages/uniflowengine:
+    dependencies:
+      '@uni/platform-contracts':
+        specifier: workspace:*
+        version: link:../platform-contracts
+    devDependencies:
+      '@uni/engine-host':
+        specifier: workspace:*
+        version: link:../engine-host
+
   packages/unigateway:
     dependencies:
       '@uni/platform-contracts':

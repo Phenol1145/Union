@@ -201,13 +201,21 @@ export async function formsTemplate(direction) {
   return template
 }
 
-export async function provisionForms(baseUrl, email, password) {
+export async function provisionForms(baseUrl, email, password, {issues = false} = {}) {
   const {api,projectId} = await session(baseUrl,email,password,true)
   const ingest = await formsTemplate('ingest')
   await checkVersions(api,ingest.trigger)
   const ids = {
     ingest:await publish(api,projectId,ingest),
     produce:await publish(api,projectId,await formsTemplate('produce')),
+  }
+  if (issues) {
+    const template = JSON.parse(await readFile(new URL('./flow.json',import.meta.url),'utf8'))
+    ids.read = await publish(api,projectId,template)
+    template.displayName = 'Union – Run an approved issue submission'
+    template.trigger.nextAction.displayName = 'Commit the approved issue'
+    template.trigger.nextAction.settings.input.url = 'http://adapter:8787/v1/issues/create'
+    ids.issue = await publish(api,projectId,template)
   }
   async function completed(direction,expected) {
     const flowId = ids[direction]
