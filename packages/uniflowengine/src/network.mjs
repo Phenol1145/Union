@@ -30,8 +30,16 @@ function checked({origin,prefix},path) {
   if (typeof path!=='string' || !path.startsWith('/') || path.length>8192 || /[\\\s#]/.test(path)) reject()
   const url = new URL(path,origin)
   if (url.origin!==origin || url.username || url.password || !url.pathname.startsWith(prefix) ||
-      /%(?:2e|2f|5c|25|00)/i.test(url.pathname) ||
+      /%(?:2e|5c|25|00)/i.test(url.pathname) ||
       [...url.searchParams.keys()].some(k=>/^(?:api[_-]?key|token|access_token|password|secret)$/i.test(k))) reject()
+  // Crossref places the full percent-encoded DOI in one path segment.
+  // Verify the decoded structure without changing the request target.
+  if (/%2f/i.test(url.pathname)) {
+    const decoded = decodeURIComponent(url.pathname)
+    if (!/\/works\/10\.\d{4,9}\/[^/]+(?:\/[^/]+)*$/i.test(decoded) ||
+        /(?:^|\/)\.{1,2}(?:\/|$)|[?#\x00-\x1f]/.test(decoded) ||
+        !new URL(decoded,origin).pathname.startsWith(prefix)) reject()
+  }
   return url
 }
 

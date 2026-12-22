@@ -96,10 +96,13 @@ test('UniSearch captures only selected results, indexes once and reads locally w
 
 test('destination and credentials remain inside the executor, including redirects and response limits',async t=>{
   const f = await fixture(t)
-  for (const path of ['/web/foreign','/web/escape','/web/loop','/web/leak','/web/large','/other','/web/%2fother']) {
+  assert.equal((await f.get('/web/works/10.1234%2Fexample')).status,404)
+  for (const path of ['/web/foreign','/web/escape','/web/loop','/web/leak','/web/large','/other','/web/%2fother',
+    '/web/works/10.1234%2F..%2F..%2F..%2Fother','/web/works/10.1234%252F..','/web/a%2F%2Fother']) {
     await assert.rejects(f.get(path),error=>!JSON.stringify(error).includes(f.secret))
   }
   assert(!f.requests.includes('/other'))
+  assert(!f.requests.some(p=>p.includes('other')))
   const res = await f.get('/web/actual')
   assert.equal(res.headers.get('set-cookie'),null)
   const n = f.requests.length
