@@ -105,24 +105,6 @@ importers:
 
   apps/unimap-desktop: {}
 
-  packages/dsh-plugin-unianki: {}
-
-  packages/dsh-plugin-unidesign: {}
-
-  packages/dsh-plugin-unilab: {}
-
-  packages/dsh-plugin-unimanager: {}
-
-  packages/dsh-plugin-unimap: {}
-
-  packages/dsh-plugin-unioffice: {}
-
-  packages/dsh-plugin-unipapers: {}
-
-  packages/dsh-plugin-unisearch: {}
-
-  packages/dsh-plugin-unistorage: {}
-
   packages/agent-operations:
     dependencies:
       '@uni/operation-entries':
