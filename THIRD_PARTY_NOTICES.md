@@ -35,3 +35,7 @@
 [ws 8.23.4](https://github.com/websockets/ws) 由 Einar Otto Stangvik、Arnout Kazemier、Luigi Pinca 和贡献者按 MIT 许可发布。UniGateway 用它接收经过授权的事件订阅。包由 pnpm 安装，发行物应随附依赖的许可文本。
 
 [Cordis 4.0.0-rc.16](https://github.com/cordiverse/cordis/tree/main/packages/core) 由 Shigma 和贡献者按 MIT 许可发布。两个引擎通过独立上下文管理插件与服务。依赖由 pnpm 提供，版本固定在锁文件中。
+
+[Cordis 许可原文](THIRD_PARTY_NOTICES/cordis-LICENSE)取自[上游 LICENSE](https://github.com/cordiverse/cordis/blob/main/LICENSE)。[QuickJS Emscripten 0.31.0](https://github.com/justjake/quickjs-emscripten)用于受限 JavaScript 执行。发行包包含 QuickJS、封装和 WASM 构建的许可及署名。
+
+macOS 离线版随附 [Node.js 24.14.1](https://github.com/nodejs/node/tree/v24.14.1) 运行时以及该版本的 [LICENSE](https://github.com/nodejs/node/blob/v24.14.1/LICENSE)。发行目录的 licenses 文件夹还包含参与打包的依赖声明。Activepieces 社区版通过单独配置的镜像运行，仓库不包含其源码副本或镜像。

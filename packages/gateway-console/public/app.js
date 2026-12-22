@@ -83,7 +83,7 @@ function onboarding() {
     <article><div class="heading"><h2>选择用途</h2>${tools()}</div>
       <div class="choices">${cards}</div>
       ${optional ? `<div class="extras">可选前端　${optional}</div>` : ''}
-      <div class="heading bottom"><small>${state.catalog.length ? '已核验 ' + state.catalog.length + ' 个发行版本' : '先导入离线包或同步发行源。'}</small>
+      <div class="heading bottom"><small>${state.catalog.length ? '已核验 ' + state.catalog.length + ' 个发行包' : '先导入离线包或同步发行源。'}</small>
         ${button('profile', '查看安装计划', '', 'primary')}</div></article>
     <div class="subtle">已有远端服务？${button('page', '查看远端连接', '远端连接', 'link')}</div>`
 }
@@ -197,7 +197,7 @@ async function run(work) {
 async function preview(args) {
   const plan = await send('plan', args)
   const remove = args[0] === 'remove'
-  const starts = plan.changes.some(p => names[p.id])
+  const starts = plan.changes.some(p => state.engines.some(engine => engine.id === p.id))
   $('#dialog-title').textContent = remove ? '确认卸载' : '检查安装计划'
   $('#details').innerHTML = table(['组件', '当前版本', '目标版本', '依赖', '权限'], plan.changes.map(row => [
     code(row.id), code(row.from ?? '—'), code(row.to ?? '移除'),

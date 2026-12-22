@@ -1,4 +1,5 @@
 import { build } from 'esbuild'
+import { readPublisher } from './release-key.mjs'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
@@ -33,9 +34,8 @@ function collect(meta,notices) {
           const id=pkg.name+'@'+pkg.version
           if (notices.has(id)) break
           const license=readdirSync(dir).find(f=>/^licen[cs]e(\.md|\.txt)?$/i.test(f))
-          const author=typeof pkg.author==='string'?pkg.author:pkg.author?.name
           let text=license?readFileSync(join(dir,license),'utf8'):''
-          if (!text && pkg.license==='MIT' && author) text='Copyright '+author+'\n\n'+read('LICENSE').toString().split('Permission is hereby')[1]?.replace(/^/,'Permission is hereby')
+          if (!text && id==='cordis@4.0.0-rc.16') text=read('THIRD_PARTY_NOTICES/cordis-LICENSE').toString()
           if (!text) throw Error('Missing notice for '+id)
           notices.set(id,text)
           break
@@ -70,6 +70,12 @@ export async function packageGateway({base,nodeLicense,rehearsal=false,signingKe
   copyFileSync(join(root,'LICENSE'),join(base,'LICENSE'))
   cpSync(join(root,'packages/gateway-console/public'),join(base,'public'),{recursive:true})
   const put=(path,bytes,mode=0o644)=>writeFileSync(join(base,path),bytes,{mode,flag:'wx'})
+  put('README.md',read('scripts/platform/START-HERE.md'))
+  put('licenses/Upstream.md',read('THIRD_PARTY_NOTICES.md').toString()
+    .replace(/\]\((?!https?:)([^)]+)\)/g,'](https://github.com/Phenol1145/Union/blob/v'+release+'/$1)'))
+  put('licenses/KityMinder.txt',read('THIRD_PARTY_NOTICES/kityminder-LICENSE'))
+  put('licenses/Pi.txt',read('packages/pi-agent/LICENSE'))
+  put('licenses/TypeBox.txt',read('packages/pi-agent/THIRD_PARTY_NOTICES/typebox-LICENSE'))
   put('unigateway',bootstrap,0o755)
   put('UniGateway.command',bootstrap.replace(' "$@"',' serve --open'),0o755)
   put('bin/console.mjs',await bundle('packages/gateway-console/bin/console.mjs',notices))
@@ -134,5 +140,6 @@ export async function packageGateway({base,nodeLicense,rehearsal=false,signingKe
 
 if (import.meta.main) {
   if (!process.argv[2]) throw Error('Destination directory required')
-  await packageGateway({base:resolve(process.argv[2]),nodeLicense:process.env.UNION_NODE_LICENSE})
+  const signingKey=process.env.UNION_PUBLISHER_FILE?readPublisher(process.env.UNION_PUBLISHER_FILE):undefined
+  await packageGateway({base:resolve(process.argv[2]),nodeLicense:process.env.UNION_NODE_LICENSE,signingKey})
 }
