@@ -185,12 +185,16 @@ export async function createIsolatedMacosInstall({
   const dataEntryBytes = await bundleRuntimeEntry('scripts/platform/runtime/data.mjs')
 
   if (withUiAssets) {
-    const uiDir = join(installDir, 'public')
+    const srcUiDir = join(REPO_ROOT, 'packages/gateway-console/dist-ui')
+    const manifestPath = join(srcUiDir, 'manifest.json')
+    if (!existsSync(manifestPath)) {
+      throw Object.assign(new Error(`Missing dist-ui bundle at ${srcUiDir}`), { code: 'UI_ASSETS_MISSING' })
+    }
+    const uiDir = join(installDir, 'dist-ui')
     mkdirSync(uiDir, { recursive: true, mode: 0o755 })
-    for (const file of ['index.html', 'app.js', 'style.css']) {
-      const src = join(REPO_ROOT, 'packages/gateway-console/public', file)
-      if (existsSync(src)) {
-        copyFileSync(src, join(uiDir, file))
+    for (const entry of readdirSync(srcUiDir, { withFileTypes: true })) {
+      if (entry.isFile()) {
+        copyFileSync(join(srcUiDir, entry.name), join(uiDir, entry.name))
       }
     }
   }
@@ -364,9 +368,17 @@ export async function rehearseUserInstallAndNoTerminalReopen({ rootDir, arch = '
     const initialInstanceId = first.daemon.instanceId
     if (!isPidAlive(initialPid)) throw new Error('Detached daemon did not survive UniGateway.command exit')
 
-    // 2) Verify /health and POSIX 0600 permissions + zero secrets in logs.
+    // 2) Verify /health, served dist-ui index.html, POSIX 0600 permissions, and zero secrets in logs.
     const healthRes = await fetch(`${first.daemon.origin}/health`)
     const health = validateManagementStatusPayload(await healthRes.json())
+    if (!health.uiAttached || health.mode !== 'with-ui') {
+      throw new Error(`Expected with-ui health payload, got ${JSON.stringify(health)}`)
+    }
+    const uiRes = await fetch(`${first.daemon.origin}/`)
+    const uiHtml = await uiRes.text()
+    if (uiRes.status !== 200 || !uiHtml.includes('UniGateway')) {
+      throw new Error(`Expected 200 UniGateway dist-ui page, got status=${uiRes.status}`)
+    }
     const discoveryStat = statSync(join(stateDir, 'console.json'))
     validateMatrixPermissionAssertion(arch === 'x64' ? 'macos-x64' : 'macos-arm64', {
       kind: 'posix-mode',
