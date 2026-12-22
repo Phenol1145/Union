@@ -1,8 +1,13 @@
-# Union
+<h1 align="center">
+  <img src="docs/public/union.svg" width="112" height="112" alt=""><br>
+  Union
+</h1>
 
 Union 把资料检索、表格、思维导图、文献批注、间隔复习和计算笔记本带到同一个工作区。日常编辑可以使用 VS Code 扩展，UniMap 也能作为独立 Web 应用运行。
 
 [下载 2.0.0](https://github.com/Phenol1145/Union/releases/tag/v2.0.0) · [使用指南 Wiki](https://github.com/Phenol1145/Union/wiki) · [反馈问题或建议](https://github.com/Phenol1145/Union/issues/new/choose) · [协作守则](COLLABORATION.md)
+
+**写在前面**　我是个大学生，Union 是我和 AI 一起做的。平时靠课余时间慢慢改，写代码也还在摸索，所以请别期待频繁的更新或特别精巧的代码。[聊聊我和 AI 是怎么开发 Union 的](https://github.com/Phenol1145/Union/wiki/How-Union-Is-Built)。
 
 > **选择源码版本**　`main` 保留了早期 UniEngine 和聚合包 0.2.8 的源码。下方安装步骤和构建命令针对已发布的 [v2.0.0](https://github.com/Phenol1145/Union/tree/v2.0.0)。开发中的变更见 [release/union-2](https://github.com/Phenol1145/Union/tree/release/union-2)。
 
