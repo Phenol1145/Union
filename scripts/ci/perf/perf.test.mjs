@@ -27,6 +27,7 @@ const runPerfCli = join(perfDir, 'run-perf.mjs');
 const cliEnv = { ...process.env };
 delete cliEnv.UNION_PERF_BASELINE_ROOT;
 delete cliEnv.UNION_PERF_BASELINE_SHA;
+delete cliEnv.UNION_PERF_REQUIRE_BROWSER;
 const hardwareProfile = {
   cpuCount: os.cpus().length,
   totalMemMb: Math.round(os.totalmem() / (1024 * 1024)),
@@ -253,12 +254,41 @@ test('paired comparison rejects different browser coverage in either direction',
   wb.browserRender.status = 'passed';
   wb.metrics.browserColdBootMs = 120;
   wb.metrics.browserFirstViewRenderMs = 70;
+  for (const [baselineReport, report] of [[sample, sample], [sample, rendered], [rendered, sample], [rendered, rendered]]) {
+    const baselines = baselinesFromMeasurement(baselineReport, loadBaselines());
+    const result = await compareWithBaseline({ report, baselines, baselineReport, requireBrowser: true });
+    const complete = report === rendered && baselineReport === rendered;
+    assert.equal(result.passed, complete);
+    assert.equal(result.verdict, complete ? 'passed' : 'failed');
+    if (!complete) assert.match(result.baselineReason, /Chromium.*skipped/);
+  }
   for (const [baseline, report] of [[sample, rendered], [rendered, sample]]) {
     const baselines = baselinesFromMeasurement(baseline, loadBaselines());
     const result = await compareWithBaseline({ report, baselines });
     assert.equal(result.verdict, 'unjudged');
     assert.match(result.baselineReason, /browser/);
   }
+});
+
+test('required browser coverage fails in CLI exit, raw JSON and Markdown when absent', (t) => {
+  const dir = makeTempDir(t);
+  const { filePath } = makeTempBaselinesForCurrentPlatform(dir);
+  const out = join(dir, 'raw.json');
+  const md = join(dir, 'summary.md');
+  const result = spawnSync(process.execPath, [
+    runPerfCli, '--scenarios', 'single-host-lazy-load', '--baseline', filePath,
+    '--out', out, '--markdown-out', md, '--json',
+  ], { cwd: repoRoot, encoding: 'utf8', env: { ...cliEnv, UNION_PERF_REQUIRE_BROWSER: '1' } });
+  assert.equal(result.status, 1, result.stderr);
+  const report = JSON.parse(readFileSync(out, 'utf8'));
+  assert.deepEqual(report, JSON.parse(result.stdout));
+  assert.equal(report.reportSha256, computePerfReportDigest(report));
+  assert.equal(report.passed, false);
+  assert.equal(report.verdict, 'failed');
+  assert.match(report.baselineReason, /Chromium.*baseline.*candidate/);
+  const markdown = readFileSync(md, 'utf8');
+  assert.match(markdown, /Verdict.*failed/);
+  assert.ok(markdown.includes(report.baselineReason));
 });
 
 test('paired CLI rejects incomplete configuration and unverified reference SHA before sampling', () => {

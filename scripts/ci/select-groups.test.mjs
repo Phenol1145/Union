@@ -606,6 +606,7 @@ function runPerfFixture(dir, benchmark, extraEnv = {}) {
     const report = ${JSON.stringify(data)};
     writeFileSync(process.argv[process.argv.indexOf('--out') + 1], report);
     console.log(report);
+    console.error('SQLite experimental warning');
     if (JSON.parse(report).passed === false) process.exitCode = 1;`);
   const manifest = loadManifest();
   manifest.groups.performance.checks = [{ id: 'performance-runner', kind: 'perf-runner', files: [path] }];
@@ -837,4 +838,17 @@ test('multi-platform matrix preserves passing sibling evidence when one platform
   assert.deepEqual(res.implementedFailed.map(j => j.platform), ['windows-x64']);
   assert.equal(res.notApplicable.length, 1);
   assert.equal(res.notApplicable[0].checkId, 'gateway-console-posix');
+});
+
+test('a performance regression is visible even when Node emits SQLite warnings', t => {
+  const dir = makeTempDir(t);
+  const platform = detectCurrentPlatform();
+  const run = runPerfFixture(dir, {
+    platform, commitSha: TEST_SHA, verdict: 'failed', baselineStatus: 'established', passed: false,
+    scenarios: { 'uniflowengine-throughput': {} },
+    comparison: { regressions: [{metric: 'submitThroughputOpsPerSec', deltaPct: -95}] },
+  });
+  assert.equal(run.status, 1);
+  const report = JSON.parse(readFileSync(join(dir, `report-performance-${platform}.json`), 'utf8'));
+  assert.match(report.checks[0].outputExcerpt, /submitThroughputOpsPerSec/);
 });

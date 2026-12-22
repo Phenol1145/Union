@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { computeReportDigest } from './run-group.mjs';
+import { baselinesFromMeasurement, compareWithBaseline, loadBaselines } from './perf/run-perf.mjs';
 import { loadManifest, selectGroups } from './select-groups.mjs';
 import { renderSummaryMarkdown, verifyReports } from './summarize.mjs';
 import { renderCandidateSummaryMarkdown, verifyCandidateGate } from './candidate-gate.mjs';
@@ -22,6 +23,24 @@ function makeTempDir(t, prefix = 'union-gate-test-') {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
+}
+
+const benchmarks = {};
+const policy = loadBaselines();
+for (const [platform, { os, arch }] of Object.entries(loadManifest().platforms)) {
+  const scenarios = {};
+  for (const [id, specs] of Object.entries(policy.platforms['macos-arm64'].metrics)) {
+    scenarios[id] = { config: { samples: 10 }, metrics: Object.fromEntries(Object.keys(specs).map(key => [key, 1])) };
+  }
+  scenarios['workbench-startup'].browserRender = { status: 'passed' };
+  const sample = { platform, os, arch, group: 'performance', scenarios, benchmarkSpecVersion: 1,
+    hardwareProfile: { cpuCount: 3, totalMemMb: 7168, cpuModel: 'fixture' }, nodeVersion: 'v24.14.1', finishedAt: '2026-12-22T00:00:00Z' };
+  const baselineReport = { ...sample, commitSha: loadManifest().groups.performance.baselineSha };
+  baselineReport.reportSha256 = computeReportDigest(baselineReport);
+  const comparison = await compareWithBaseline({ report: sample, baselines: baselinesFromMeasurement(baselineReport, policy) });
+  const benchmark = { ...sample, commitSha: TEST_SHA, baselineSha: baselineReport.commitSha, baselineReport, comparison,
+    baselineStatus: 'established', verdict: 'passed', passed: true };
+  benchmarks[platform] = { ...benchmark, reportSha256: computeReportDigest(benchmark) };
 }
 
 function makeRichGroupReport(manifest, groupId, platform, overrides = {}) {
@@ -45,7 +64,7 @@ function makeRichGroupReport(manifest, groupId, platform, overrides = {}) {
       ...(c.kind === 'perf-runner' ? {
         verdict: 'passed', baselineStatus: 'established',
         baselineSha: '53c641341259bf9667e75bc7ac3297b9bbf53066',
-        baselineReportSha256: 'a'.repeat(64), perfReportSha256: 'b'.repeat(64),
+        baselineReportSha256: benchmarks[platform].baselineReport.reportSha256, perfReportSha256: benchmarks[platform].reportSha256,
       } : {}),
     }));
 
@@ -86,6 +105,7 @@ function makeRichGroupReport(manifest, groupId, platform, overrides = {}) {
     skippedTests: testsSkipped,
     logUrl: `local://ci-run/${groupDef.slug}/${platform}/${TEST_SHA.slice(0, 12)}`,
     artifactDigests: {
+      ...(groupId === 'performance' && { perfBenchmark: benchmarks[platform].reportSha256 }),
       groupsManifest: 'a'.repeat(64),
       pnpmLock: 'b'.repeat(64),
     },
@@ -114,6 +134,7 @@ function makeRichGroupReport(manifest, groupId, platform, overrides = {}) {
 }
 
 function writeFullReportsForPlatform(dir, manifest, platform, overridesByGroup = {}) {
+  writeFileSync(join(dir, `perf-benchmark-${platform}.json`), JSON.stringify(benchmarks[platform]));
   for (const groupId of ['basic/core', 'basic/plugins', 'performance', 'security']) {
     const slug = manifest.groups[groupId].slug;
     const rep = makeRichGroupReport(manifest, groupId, platform, overridesByGroup[groupId] || {});
@@ -207,6 +228,7 @@ test('positive control: full 3-platform candidate reports + reruns + all 3 evide
   for (const plat of ['linux-x64', 'macos-arm64', 'windows-x64']) {
     writeFullReportsForPlatform(dir, manifest, plat);
   }
+  writeFileSync(join(rerunDir, 'perf-benchmark-macos-arm64.json'), JSON.stringify(benchmarks['macos-arm64']));
   writeFileSync(
     join(rerunDir, 'report-performance-macos-arm64.json'),
     JSON.stringify(makeRichGroupReport(manifest, 'performance', 'macos-arm64'), null, 2),
@@ -260,6 +282,44 @@ test('strict verification rejects unjudged, stale or missing paired performance 
     const result = verifyReports({ plan, reportsDir: dir, manifest, strictCandidate: true });
     assert.equal(result.ok, false, JSON.stringify(mutation));
     assert.ok(result.violations.some(v => v.code === 'PERFORMANCE_BASELINE_INVALID'));
+  }
+});
+
+test('downloaded benchmark must match the report, baseline profile and independently replayed comparison', (t) => {
+  const manifest = loadManifest();
+  const dir = makeTempDir(t);
+  const platform = 'macos-arm64';
+  const plan = selectGroups({ mode: 'manual', group: 'performance', platform, sha: TEST_SHA });
+  const verify = () => verifyReports({ plan, reportsDir: dir, manifest });
+  const reportPath = join(dir, 'report-performance-macos-arm64.json');
+  const evidence = join(dir, 'ci-perf-evidence-macos-arm64');
+  mkdirSync(evidence);
+  const path = join(evidence, 'perf-benchmark-macos-arm64.json');
+  const report = makeRichGroupReport(manifest, 'performance', platform);
+  writeFileSync(reportPath, JSON.stringify(report));
+  assert.equal(verify().ok, false);
+  writeFileSync(path, JSON.stringify(benchmarks[platform]));
+  assert.equal(verify().ok, true);
+  const rerunDir = makeTempDir(t);
+  writeFileSync(join(rerunDir, 'report-performance-macos-arm64.json'), JSON.stringify(report));
+  const gate = verifyCandidateGate({ plan, reportsDir: dir, manifest, rerunDirs: [rerunDir], requireEvidence: false });
+  assert.ok(gate.violations.some(v => v.code === 'PERFORMANCE_EVIDENCE_INVALID'));
+  writeFileSync(path, '{malformed');
+  assert.ok(verify().violations.some(v => v.code === 'PERFORMANCE_EVIDENCE_INVALID'));
+  for (const mutate of [
+    b => { b.commitSha = ALT_SHA; }, b => { b.baselineReport.commitSha = ALT_SHA; },
+    b => { b.hardwareProfile.cpuCount = 8; }, b => { b.comparison.comparisons[0].candidateValue = 999; },
+    b => { b.scenarios['workbench-startup'].browserRender.status = 'skipped'; },
+    b => { b.baselineReport.reportSha256 = 'd'.repeat(64); }, b => { b.passed = false; },
+  ]) {
+    const b = JSON.parse(JSON.stringify(benchmarks[platform]));
+    mutate(b);
+    b.reportSha256 = computeReportDigest(b);
+    report.checks[1].perfReportSha256 = report.artifactDigests.perfBenchmark = b.reportSha256;
+    report.reportSha256 = computeReportDigest(report);
+    writeFileSync(path, JSON.stringify(b));
+    writeFileSync(reportPath, JSON.stringify(report));
+    assert.ok(verify().violations.some(v => v.code === 'PERFORMANCE_EVIDENCE_INVALID'));
   }
 });
 

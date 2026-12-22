@@ -571,7 +571,16 @@ jobs:
           path: ci-reports
           merge-multiple: false
 
+      - name: Download raw performance measurements for independent verification
+        if: needs.plan.outputs.run_performance == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ci-perf-evidence-*
+          path: ci-reports
+          merge-multiple: false
+
       - name: Verify required reports, SHA-256 digests and commit SHA
+        if: always()
         env:
           EXPECTED_SHA: ${{ github.sha }}
           PLAN_RESULT: ${{ needs.plan.result }}

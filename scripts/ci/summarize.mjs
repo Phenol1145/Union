@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { isDeepStrictEqual } from 'node:util';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
@@ -78,10 +80,72 @@ function extractExternalTierCells(report, job) {
   return cells;
 }
 
+// Reuse the asynchronous benchmark comparison without running any benchmarks.
+// Its parent has a synchronous API shared by the CLI, controller and rerun gate.
+async function replayPerformance(raw) {
+  const { compareWithBaseline, baselinesFromMeasurement, loadBaselines, ALL_SCENARIO_IDS } = await import('./perf/run-perf.mjs');
+  const policy = loadBaselines();
+  const baseline = raw.baselineReport;
+  for (const sample of [baseline, raw]) {
+    if (sample.group !== 'performance' || sample.syntheticSlowdownInjected ||
+        sample.scenarios?.['workbench-startup']?.browserRender?.status !== 'passed') {
+      throw new Error('Incomplete browser or synthetic performance evidence');
+    }
+    for (const id of ALL_SCENARIO_IDS) {
+      const metrics = sample.scenarios[id]?.metrics;
+      const expected = Object.keys(policy.platforms['macos-arm64'].metrics[id]);
+      if (!sample.scenarios[id]?.config || !expected.every(k => Number.isFinite(metrics?.[k]))) {
+        throw new Error(`Incomplete performance scenario ${id}`);
+      }
+    }
+  }
+  const seen = new Map();
+  const result = await compareWithBaseline({
+    report: raw,
+    baselineReport: baseline,
+    requireBrowser: true,
+    baselines: baselinesFromMeasurement(baseline, policy),
+    rerunScenario: id => {
+      const index = seen.get(id) || 0;
+      seen.set(id, index + 1);
+      return raw.comparison?.rerunScenarios?.[id]?.[index];
+    },
+  });
+  // Early paired reports omitted the empty rerun map. A recovered breach
+  // always needs its actual samples to reproduce the recorded median.
+  const comparison = { rerunScenarios: {}, ...raw.comparison };
+  if (!result.passed || !isDeepStrictEqual(JSON.parse(JSON.stringify(result)), comparison)) {
+    throw new Error('Recorded performance comparison does not match replay');
+  }
+}
+
+function verifyPerformanceEvidence(reportsDir, report, check, manifest) {
+  const { platform } = report;
+  const paths = readdirSync(reportsDir, { recursive: true })
+    .filter(p => basename(p) === `perf-benchmark-${platform}.json`);
+  if (paths.length !== 1) throw new Error(`Expected one raw benchmark for ${platform}, found ${paths.length}`);
+  const raw = JSON.parse(readFileSync(join(reportsDir, paths[0]), 'utf8'));
+  const baseline = raw.baselineReport;
+  const target = manifest.platforms[platform];
+  if (!baseline || raw.commitSha !== report.commitSha || baseline.commitSha !== manifest.groups.performance.baselineSha ||
+      raw.baselineSha !== baseline.commitSha || check.baselineSha !== baseline.commitSha || raw.commitSha === baseline.commitSha ||
+      [raw, baseline].some(s => s.platform !== platform || s.os !== target.os || s.arch !== target.arch) ||
+      raw.reportSha256 !== check.perfReportSha256 || raw.reportSha256 !== report.artifactDigests?.perfBenchmark ||
+      raw.reportSha256 !== computeReportDigest(raw) || baseline.reportSha256 !== check.baselineReportSha256 ||
+      baseline.reportSha256 !== computeReportDigest(baseline) || raw.baselineStatus !== 'established' ||
+      raw.verdict !== 'passed' || raw.passed !== true) {
+    throw new Error('Raw benchmark or reference SHA, platform, digest or verdict mismatch');
+  }
+  const replay = spawnSync(process.execPath, [import.meta.filename, '--replay-perf'], {
+    input: JSON.stringify(raw), encoding: 'utf8', timeout: 15000,
+  });
+  if (replay.status !== 0) throw new Error(replay.stderr?.trim() || 'Performance replay failed');
+}
+
 export function validateReportChecksAndSummary(
   report,
   job,
-  { fileName = 'report.json', manifest = null, requireManifestChecks = false } = {},
+  { fileName = 'report.json', manifest = null, requireManifestChecks = false, reportsDir = null } = {},
 ) {
   const jobViolations = [];
   const failingChecks = [];
@@ -159,6 +223,15 @@ export function validateReportChecksAndSummary(
           code: 'PERFORMANCE_BASELINE_INVALID', group: job.group, platform: job.platform, checkId: chk.id,
           detail: 'A passing benchmark requires a valid comparison and verified paired digests for the pinned baseline.',
         });
+      } else if (benchmark && chk.status === 'passed' && (requireManifestChecks || chk.baselineReportSha256)) {
+        try {
+          verifyPerformanceEvidence(reportsDir, report, chk, manifest);
+        } catch (error) {
+          jobViolations.push({
+            code: 'PERFORMANCE_EVIDENCE_INVALID', group: job.group, platform: job.platform, checkId: chk.id,
+            detail: error.message.slice(0, 300),
+          });
+        }
       }
       if (chk.status === 'cancelled' || chkTestsCancelled > 0) {
         jobViolations.push({
@@ -772,6 +845,7 @@ export function verifyReports({
         fileName: basename(filePath),
         manifest,
         requireManifestChecks: Boolean(explicitManifest || strictCandidate),
+        reportsDir,
       });
       jobViolations.push(...checkEval.jobViolations);
       failingChecks.push(...checkEval.failingChecks);
@@ -1183,7 +1257,14 @@ function parseArgs(argv) {
   return opts;
 }
 
-if (import.meta.main) {
+if (import.meta.main && process.argv[2] === '--replay-perf') {
+  try {
+    await replayPerformance(JSON.parse(readFileSync(0, 'utf8')));
+  } catch (error) {
+    process.stderr.write(error.message);
+    process.exitCode = 1;
+  }
+} else if (import.meta.main) {
   try {
     const opts = parseArgs(process.argv.slice(2));
     if (!opts.planPath) throw new Error('--plan is required');

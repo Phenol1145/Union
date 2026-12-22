@@ -399,13 +399,14 @@ function runCheck(check, cwd, options = {}) {
         : !validPair ? 'Missing or invalid paired baseline evidence'
         : unjudged ? parsed.baselineReason || 'No comparable baseline'
         : !rendered ? 'Missing Chromium render for baseline or candidate'
-        : res.stderr || JSON.stringify(parsed.comparison?.regressions || 'Invalid performance verdict');
+        : parsed.comparison?.regressions?.length ? JSON.stringify(parsed.comparison.regressions)
+        : res.stderr || 'Invalid performance verdict';
       return {
         id: check.id,
         kind: check.kind,
         files: check.files,
         status: ok ? 'passed' : unjudged ? 'unjudged' : 'failed',
-        exitCode: res.status ?? 1,
+        exitCode: ok || unjudged ? res.status : (res.status || 1),
         durationMs,
         testsTotal: scenariosCount || 1,
         testsPassed: ok ? (scenariosCount || 1) : 0,
@@ -415,7 +416,7 @@ function runCheck(check, cwd, options = {}) {
         baselineStatus: parsed?.baselineStatus || 'unknown',
         baselineSha: parsed?.baselineSha || null,
         baselineReportSha256: baseline?.reportSha256 || null,
-        verdict: parsed?.verdict || (ok ? 'passed' : 'failed'),
+        verdict: ok ? 'passed' : unjudged ? 'unjudged' : 'failed',
         perfReportSha256: parsed?.reportSha256 || null,
         outputExcerpt: ok ? '' : sanitizeText(diagnostic, [cwd, childEnv.UNION_PERF_BASELINE_ROOT]).slice(-2500),
       };

@@ -67,7 +67,7 @@
    - `thirdPartyNotices`：`LICENSE`、`THIRD_PARTY_NOTICES.md`、`THIRD_PARTY_NOTICES/*` 与 `packages/pi-agent/THIRD_PARTY_NOTICES/typebox-LICENSE` 完整且带摘要；
    - `noticesTxt`：`scripts/platform/vsix/test_pack.py`（校验 `notices/DEPENDENCIES.txt` 与传递依赖许可）；
    - `sha256Sums`：`vscode-union/dist/SHA256SUMS` 逐文件 SHA-256 核对通过；
-   - `packageReleaseTest` / `checkDownloadPy`：若在严格旧版便携包模式下运行 `scripts/platform/package-release.test.mjs` 与 `scripts/platform/check-download.py`，缺失 `UNION_NODE_LICENSE` 时记录 `missing_env`，因 Union 2.1 拆包将 UI 从 `public/` 迁移至独立 `dist-ui/` 而导致旧版 `package-release.test.mjs` `--with-ui` 报 `UI_ASSETS_MISSING` 或 `check-download.py` 未针对旧版单包 ZIP 运行时均如实标为 `failed` / `not_run`，**绝不伪造通过**（Union 2.1 拆包校验与三包许可由 `scripts/platform/split-packages/verify-split.mjs` 与 `scripts/platform/targets/matrix-runner.mjs` 承接）。
+   - `packageReleaseTest` 验证含升级槽位的兼容包，`checkDownloadPy` 要求仅含四项正式目录的旧版便携 ZIP。两者都使用临时签名。2.1 拆分包由 `splitDownload` 单独验收，任何一项缺失均会阻止通过。
 
 ---
 
@@ -104,19 +104,26 @@ node scripts/ci/select-groups.mjs --event workflow_dispatch --mode manual --grou
 node scripts/ci/select-groups.mjs --event workflow_dispatch --mode candidate --group all --platform all --out "$out/plan-full.json"
 node scripts/ci/summarize.mjs --plan "$out/plan-macos.json" --reports-dir "$out/canonical" --manifest scripts/ci/groups.json --strict-candidate --out "$out/summary-macos.json" --markdown-out "$out/summary-macos.md"
 
-# 4. 运行候选门禁汇总（含复跑聚合、全矩阵对比与真实证据采集）
+# 4. 在 macOS arm64 构建旧版首次安装夹具，使用与当前运行时匹配的 Node 许可。
+# 保持 UNION_PUBLISHER_FILE 未设置，以使用一次性密钥。不要启用 rehearsal。
+: "${UNION_NODE_LICENSE:?Set the path of the matching Node license}"
+env -u UNION_PUBLISHER_FILE node scripts/platform/package-release.mjs "$out/UniGateway-2.0.0-macos-arm64"
+(cd "$out" && /usr/bin/zip -qr legacy.zip UniGateway-2.0.0-macos-arm64)
+
+# 5. 汇总候选、复跑、矩阵和真实证据
 node scripts/ci/candidate-gate.mjs \
   --plan "$out/plan-macos.json" \
   --full-plan "$out/plan-full.json" \
   --reports-dir "$out/canonical" \
   --rerun-dir "$out/perf-run-2" \
   --rerun-dir "$out/sec-run-2" \
+  --download-zip "$out/legacy.zip" \
   --collect-live-evidence \
   --local-report-only \
   --out "$out/candidate-summary.json" \
   --markdown-out "$out/candidate-summary.md"
 
-# 5. --local-report-only 允许已执行范围通过时返回零。仍须核对 fullMatrixReady，
+# 6. --local-report-only 允许已执行范围通过时返回零。仍须核对 fullMatrixReady，
 # 缺少另外两个平台时为 false。正式验收须去掉该参数并使用完整矩阵与所有平台的报告。
 node --test scripts/ci/select-groups.test.mjs scripts/ci/candidate-gate.test.mjs
 node --test scripts/platform/package-release.test.mjs
@@ -128,5 +135,5 @@ python3 -B -m py_compile scripts/platform/check-download.py
 ## 5. 已知限制与回退方式
 
 - **本地宿主机限制**：本地仅具备 `macos-arm64` 硬件；预期矩阵中的 `linux-x64` 与 `windows-x64` 单元在本地汇总中诚实标为 `not_run`，需在 GitHub Actions（[`.github/workflows/ci-groups.yml`](../../.github/workflows/ci-groups.yml) / [Actions](https://github.com/Phenol1145/Union/actions/workflows/ci-groups.yml)）由 `ubuntu-latest` 与 `windows-latest` Runner 补齐原生执行证据。
-- **旧版 v2.0.0 单体包校验边界**：`scripts/platform/package-release.test.mjs` 与 `scripts/platform/check-download.py` 针对 `v2.0.0` 携带 `public/` UI 的便携压缩包；在 2.1 拆包架构下未提供 `UNION_NODE_LICENSE` 时 `package-release.test.mjs` 跳过便携包用例（`missing_env`），提供 `UNION_NODE_LICENSE` 时因 `gateway-console` 要求签名 `dist-ui` manifest 报 `UI_ASSETS_MISSING`。门禁如实记录该状态而非假绿。
+- 旧版打包程序会生成兼容的 `dist-ui` 清单。请勿用带 1.99.0 预发布槽位的升级包执行首次安装检查，初始目录中的条目数会与预期不符。
 - **回退方式**：所有改动均隔离在 `scripts/ci/`、`.github/workflows/ci-groups.yml` 与 `docs/guide/ci-candidate-acceptance.md`；执行 `git revert <commit-sha>` 即可完整回退，不影响任何核心引擎、网关或插件运行。

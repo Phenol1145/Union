@@ -1330,6 +1330,8 @@ export async function compareWithBaseline({
   report,
   baselines,
   baselinePlatform,
+  baselineReport,
+  requireBrowser = false,
   rerunScenario,
   allowRerun = true,
 }) {
@@ -1359,7 +1361,18 @@ export async function compareWithBaseline({
     throw err;
   }
 
-  const baselineReason = incomparableReason(report, baselines, platformBaseline);
+  const missingRenders = [];
+  if (requireBrowser) {
+    for (const [side, sample] of [['baseline', baselineReport], ['candidate', report]]) {
+      const render = sample?.scenarios?.['workbench-startup']?.browserRender;
+      if (render?.status !== 'passed') {
+        missingRenders.push(`${side}=${render?.status ?? 'missing'}${render?.reason ? ` (${render.reason})` : ''}`);
+      }
+    }
+  }
+  const baselineReason = missingRenders.length
+    ? `Required Chromium render unavailable: ${missingRenders.join(', ')}`
+    : incomparableReason(report, baselines, platformBaseline);
   if (baselineReason) {
     const comparisons = [];
     for (const [scenarioId, sc] of Object.entries(report.scenarios || {})) {
@@ -1378,8 +1391,8 @@ export async function compareWithBaseline({
     }
     return {
       baselineStatus: 'unjudged',
-      verdict: 'unjudged',
-      passed: null,
+      verdict: missingRenders.length ? 'failed' : 'unjudged',
+      passed: missingRenders.length ? false : null,
       baselineReason,
       comparisons,
       regressions: [],
@@ -1482,7 +1495,7 @@ export function renderPerfMarkdown(report) {
     `- **Platform**: \`${report.platform}\` (\`${report.os}\` / \`${report.arch}\`, Node \`${report.nodeVersion}\`)`,
     `- **Commit SHA**: \`${report.commitSha}\``,
     ...(report.baselineSha ? [`- **Baseline SHA**: \`${report.baselineSha}\``] : []),
-    ...(report.comparison?.baselineReason ? [`- **Unjudged**: ${report.comparison.baselineReason}`] : []),
+    ...(report.comparison?.baselineReason ? [`- **Comparison unavailable**: ${report.comparison.baselineReason}`] : []),
     `- **Report SHA-256**: \`${report.reportSha256}\``,
     '',
     '### Scenario Metrics & Baseline Trend Diff',
@@ -1686,6 +1699,8 @@ export async function runPerfSuite(options = {}) {
   const comparison = await compareWithBaseline({
     report: effectiveReport,
     baselines,
+    baselineReport,
+    requireBrowser: options.requireBrowser,
     baselinePlatform: options.baselinePlatform,
     allowRerun: options.allowRerun !== false && !options.injectSlowdown,
     rerunScenario: async scenarioId =>
@@ -1804,6 +1819,7 @@ if (import.meta.main) {
           ...opts,
           baselineRoot: process.env.UNION_PERF_BASELINE_ROOT,
           baselineSha: process.env.UNION_PERF_BASELINE_SHA,
+          requireBrowser: process.env.UNION_PERF_REQUIRE_BROWSER === '1',
         });
     if (opts.measureReference) report.reportSha256 = computePerfReportDigest(report);
     if (opts.json || opts.measureReference) {

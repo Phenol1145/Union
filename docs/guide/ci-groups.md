@@ -103,6 +103,7 @@ git push origin refs/remotes/origin/release/union-2:refs/heads/gpt/ci-check/secu
   - 汇总阶段逐一核对全部预期已实现任务：任一必需任务若为失败、跳过、取消、缺报告、摘要篡改、提交 SHA 不符，或待实现组被篡改标记为通过，汇总脚本均以非零码退出；
   - 性能作业在同一运行器的两个并列目录中构建基线和候选，复用 Node、Python 和 Chromium，并核对基线 SHA 与两份原始记录的摘要。缺少可比基线时保留 `unjudged` 趋势，不能满足必测项。Windows 上的 POSIX 专属检查仍逐项列出排除原因。
   - 失败时作业摘要仍保留错误码、分组与平台。完整候选固定为 12 个单元，手动计划或截短的 `--full-plan` 无法缩小验收范围。
+  - 在线汇总会同时下载 `ci-report-*` 和 `ci-perf-evidence-*`。离线复验时将两类产物解包到同一个 `--reports-dir` 下，可保留各自子目录。每轮复跑使用单独的 `--rerun-dir`，并附上该轮自己的原始文件。每个平台必须恰有一份 `perf-benchmark-<平台>.json`，汇总会重算候选与内嵌基线的摘要，核对提交和运行环境，再用原始指标及复跑样本重新判定。缺件、重复、内容或裁决不符均报 `PERFORMANCE_EVIDENCE_INVALID`。
 
 ## 本地复现命令
 

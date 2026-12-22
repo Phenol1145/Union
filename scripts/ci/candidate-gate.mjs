@@ -373,7 +373,7 @@ export async function collectLiveEvidence({
       passed: false,
       syntaxCompiled: pyCompile.status === 0,
       reason:
-        'check-download.py targets legacy v2.0.0 monolithic ZIP (requires package-release.mjs + UNION_NODE_LICENSE + legacy public/ UI; Union 2.1 uses split-packages verify-split.mjs)',
+        'Supply --download-zip with the four-entry legacy ZIP from package-release.mjs (UNION_NODE_LICENSE required, no pre-release slots)',
     };
   }
 
@@ -682,7 +682,7 @@ export function verifyCandidateGate({
       const rerunCheckEval = validateReportChecksAndSummary(
         parsed,
         { group: parsed.group || 'unknown', platform: parsed.platform || 'unknown' },
-        { fileName: basename(filePath), manifest: resolvedManifest, requireManifestChecks: true },
+        { fileName: basename(filePath), manifest: resolvedManifest, requireManifestChecks: true, reportsDir: rerunDir },
       );
       for (const v of rerunCheckEval.jobViolations) {
         if (!rerunIssues.includes(v.code)) rerunIssues.push(v.code);
