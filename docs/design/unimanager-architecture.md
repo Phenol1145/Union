@@ -2,7 +2,7 @@
 
 > **立项定位**：**UniManager** 基于开源项目管理平台 **Plane**（`github.com/makeplane/plane`）的领域本体与 API 契约构建，遵循 Union **$M_{\mathrm{dir}} \to W \to P$ 三目录绑定体系**（`materialsRoot` / `workspaceRoot` / `productRoot`），旨在为人类创作者与受控 Agent 集群提供统一的工作项（Issues）、冲刺周期（Cycles）、里程碑模块（Modules）、多维视图与自主任务闭环中枢。
 
-顶层本体论背景参见 [conceptual-framework.md](conceptual-framework.md)，唯一标准型理论参见 [canonical-category-architecture.md](canonical-category-architecture.md)，UniMaterials 架构参见 [unimaterials-architecture.md](unimaterials-architecture.md)，UniDit Sidecar 架构参见 [unidit-sidecar-architecture.md](unidit-sidecar-architecture.md)，系统总览参见 [DESCRIPTION.md](../../DESCRIPTION.md)。
+顶层本体论背景参见 [conceptual-framework.md](conceptual-framework.md)，唯一标准型理论参见 [canonical-category-architecture.md](canonical-category-architecture.md)，UniMaterials 架构参见 [unimaterials-architecture.md](unimaterials-architecture.md)，UniDit Sidecar 架构参见 [unidit-sidecar-architecture.md](unidit-sidecar-architecture.md)，系统总览参见 [DESCRIPTION.md](https://github.com/Phenol1145/Union/blob/main/DESCRIPTION.md)。
 
 ---
 

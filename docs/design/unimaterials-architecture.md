@@ -2,7 +2,7 @@
 
 本文档定义 **UniMaterials**（复合原料库管理器，Composite Material Library Manager）的顶层架构规范，并与 **UniData**（定位于 **UniOffice** 的结构化数据库伴侣）完成严格职责分拆：前者统领跨模态资产从外部 $\text{Source}$ 跨越摄取边界 $\partial S_{\text{in}}$ 进入受控 $\text{Material}$ 域的采集、组织、标引、聚类与检索；后者收口于强模式表库（Table-DB）、有向箭图库（Graph-DB）及面向 `Docs` / `Sheets` / `Slides` 的动态数据绑定。
 
-顶层本体论背景参见 [conceptual-framework.md](conceptual-framework.md)，唯一标准型理论参见 [canonical-category-architecture.md](canonical-category-architecture.md)，系统总览参见 [DESCRIPTION.md](../../DESCRIPTION.md)。
+顶层本体论背景参见 [conceptual-framework.md](conceptual-framework.md)，唯一标准型理论参见 [canonical-category-architecture.md](canonical-category-architecture.md)，系统总览参见 [DESCRIPTION.md](https://github.com/Phenol1145/Union/blob/main/DESCRIPTION.md)。
 
 ---
 

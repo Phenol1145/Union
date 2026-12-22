@@ -15,7 +15,9 @@ export default defineConfig({
             { text: '首页', link: '/' },
             { text: '指南', link: '/guide/' },
             { text: '快捷键', link: '/guide/shortcuts' },
-            { text: '进入应用', link: 'https://onelook.byebug.cn/' }
+            { text: 'Union Wiki', link: 'https://github.com/Phenol1145/Union/wiki' },
+            { text: '反馈 Union 问题', link: 'https://github.com/Phenol1145/Union/issues/new/choose' },
+            { text: 'OneLook 上游应用', link: 'https://onelook.byebug.cn/' }
         ],
 
         sidebar: [

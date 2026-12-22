@@ -40,4 +40,4 @@ OneLook 的快捷键具有上下文感知能力：
 ## 🆘 获取帮助
 
 ### Q: 发现 Bug 或有建议？
-欢迎访问 [GitHub 仓库](https://github.com/QingJ01/onelook) 提交 Issue。
+关于 Union，欢迎[提交 Issue](https://github.com/Phenol1145/Union/issues/new/choose) 或在已有议题中补充复现步骤。当前仅接受内部协作者的 PR。

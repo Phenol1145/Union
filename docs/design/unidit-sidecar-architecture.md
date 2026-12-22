@@ -4,7 +4,7 @@
 
 UniDit 在体系内与 **UniMaterials**（`Source -> Material` 复合原料库管理器）及 **UniData**（`UniOffice` 结构化数据库伴侣）保持严格正交：三者分别执掌「原料纳管」「结构化库查询」与「跨制品片段抽取、范畴投影与活态更新绑定」。
 
-顶层本体论背景参见 [conceptual-framework.md](conceptual-framework.md)，唯一标准型与语法范畴化理论参见 [canonical-category-architecture.md](canonical-category-architecture.md)，UniMaterials/UniData 分拆架构参见 [unimaterials-architecture.md](unimaterials-architecture.md)，系统总览参见 [DESCRIPTION.md](../../DESCRIPTION.md)。
+顶层本体论背景参见 [conceptual-framework.md](conceptual-framework.md)，唯一标准型与语法范畴化理论参见 [canonical-category-architecture.md](canonical-category-architecture.md)，UniMaterials/UniData 分拆架构参见 [unimaterials-architecture.md](unimaterials-architecture.md)，系统总览参见 [DESCRIPTION.md](https://github.com/Phenol1145/Union/blob/main/DESCRIPTION.md)。
 
 ---
 

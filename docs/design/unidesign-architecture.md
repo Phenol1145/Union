@@ -2,7 +2,7 @@
 
 > **命名映射说明**：立项规划中代号 **OpenPot** 对应开源 Web 标准 UI/UX 与矢量设计平台 **Penpot**（`github.com/penpot/penpot`）。本文档定义 **UniDesign** 的顶层工程架构，将 Penpot 的开放 Web 标准原语（SVG、CSS Grid & Flexbox、HTML 与 W3C JSON Design Tokens）无冗余地映射至 Union 四大内核与 **$M_{\mathrm{dir}} \to W \to P$ 三目录绑定体系**（`materialsRoot` / `workspaceRoot` / `productRoot`）。
 
-顶层本体论背景参见 [conceptual-framework.md](conceptual-framework.md)，唯一标准型理论参见 [canonical-category-architecture.md](canonical-category-architecture.md)，UniMaterials 架构参见 [unimaterials-architecture.md](unimaterials-architecture.md)，UniDit Sidecar 架构参见 [unidit-sidecar-architecture.md](unidit-sidecar-architecture.md)，系统总览参见 [DESCRIPTION.md](../../DESCRIPTION.md)。
+顶层本体论背景参见 [conceptual-framework.md](conceptual-framework.md)，唯一标准型理论参见 [canonical-category-architecture.md](canonical-category-architecture.md)，UniMaterials 架构参见 [unimaterials-architecture.md](unimaterials-architecture.md)，UniDit Sidecar 架构参见 [unidit-sidecar-architecture.md](unidit-sidecar-architecture.md)，系统总览参见 [DESCRIPTION.md](https://github.com/Phenol1145/Union/blob/main/DESCRIPTION.md)。
 
 ---
 
