@@ -139,6 +139,64 @@ def webview(page, selector):
     raise AssertionError('Missing webview element ' + selector)
 
 
+def check_table_swaps(page, find):
+    # Identify the same underlying row and column after each re-render.
+    current = find('input.cell[data-r="r1"][data-c="c1"]')
+    rows = find('.ds-grid tbody tr')
+    cols = find('.ds-col-head')
+    heads = find('[data-row-head]')
+
+    def swap(key, target):
+        page.keyboard.press('Shift+Arrow' + key)
+        expect(target).to_be_focused()
+        expect(rows).to_have_count(2)
+        expect(cols).to_have_count(2)
+
+    # Text selection during editing must never swap a row or column.
+    current.dblclick()
+    current.evaluate('(el) => el.setSelectionRange(2, 2)')
+    page.keyboard.press('Shift+ArrowLeft')
+    assert current.evaluate('(el) => [el.selectionStart, el.selectionEnd]') == [1, 2]
+    page.keyboard.press('Escape')
+    swap('Left', current)
+    swap('Up', current)
+    expect(current).to_have_value('first')
+    expect(cols.first).to_have_attribute('data-col-head', 'c1')
+    expect(heads.first).to_have_attribute('data-row-head', 'r1')
+
+    swap('Right', rows.first.locator('input.cell').last)
+    expect(current).to_be_focused()
+    expect(rows.last.locator('input.cell').first).to_have_value('right 2')
+    swap('Down', rows.last.locator('input.cell').last)
+    expect(current).to_be_focused()
+    expect(rows.first.locator('input.cell').first).to_have_value('right 2')
+    swap('Left', rows.last.locator('input.cell').first)
+    swap('Up', rows.first.locator('input.cell').first)
+    expect(current).to_be_focused()
+
+    # Swap from headers and read the new order back through the gateway.
+    cols.first.focus()
+    page.keyboard.press('Space')
+    swap('Right', cols.last)
+    expect(cols.last).to_have_attribute('data-col-head', 'c1')
+    heads.first.focus()
+    page.keyboard.press('Space')
+    swap('Down', heads.last)
+    expect(heads.last).to_have_attribute('data-row-head', 'r1')
+    expect(find('#status')).to_contain_text('已自动同步')
+    find('#reloadBtn').click()
+    expect(find('#status')).to_have_text('已同步远端变更')
+    expect(rows.first.locator('input.cell').first).to_have_value('right 2')
+    expect(rows.last.locator('input.cell').last).to_have_value('first')
+    expect(rows.first.locator('input.cell').last).to_have_css('text-align', 'center')
+    expect(rows.last.locator('input.cell').first).to_have_css('text-align', 'center')
+    cols.last.focus()
+    swap('Left', cols.first)
+    heads.last.focus()
+    swap('Up', heads.first)
+    expect(rows.first.locator('input.cell').first).to_have_value('first')
+
+
 def exercise(page, case, folder):
     if case == 'unidata':
         find = webview(page, '#queryInput')
@@ -154,6 +212,7 @@ def exercise(page, case, folder):
         second = rows.last.locator('input.cell')
         expect(rows).to_have_count(2)
         expect(cols).to_have_count(2)
+        check_table_swaps(page, find)
         # Insert even when the next cell already exists.
         first.first.click()
         page.keyboard.press('Tab')
@@ -170,21 +229,32 @@ def exercise(page, case, folder):
         expect(second.nth(2)).to_be_focused()
         expect(second.nth(1)).to_have_value('保存此格')
         expect(second.nth(3)).to_have_value('right 2')
+        # Shift+Tab inserts on the left, both in an edit and at column A.
+        second.last.dblclick()
+        second.last.fill('edited right')
         page.keyboard.press('Shift+Tab')
-        expect(second.nth(1)).to_be_focused()
-        expect(cols).to_have_count(4)
+        expect(cols).to_have_count(5)
+        expect(second.nth(3)).to_be_focused()
+        expect(second.nth(3)).to_have_value('')
+        expect(second.last).to_have_value('edited right')
+        first.first.click()
+        page.keyboard.press('Shift+Tab')
+        expect(cols).to_have_count(6)
+        expect(first.first).to_be_focused()
+        expect(first.first).to_have_value('')
+        expect(first.nth(1)).to_have_value('first')
         second.last.click()
         page.keyboard.press('Tab')
-        expect(cols).to_have_count(5)
+        expect(cols).to_have_count(7)
         expect(rows).to_have_count(2)
         expect(second.last).to_be_focused()
         expect(find('#status')).to_contain_text('已自动同步')
         find('#reloadBtn').click()
         expect(find('#status')).to_have_text('已同步远端变更')
-        expect(cols).to_have_count(5)
+        expect(cols).to_have_count(7)
         expect(rows).to_have_count(2)
-        for row, values in [(first, ['first', '', '', 'right 1', '']),
-                            (second, ['second', '保存此格', '', 'right 2', ''])]:
+        for row, values in [(first, ['', 'first', '', '', '', 'right 1', '']),
+                            (second, ['', 'second', '保存此格', '', '', 'edited right', ''])]:
             for i, value in enumerate(values):
                 expect(row.nth(i)).to_have_value(value)
         # Tab outside a cell and composing input must never insert a column.
@@ -195,11 +265,11 @@ def exercise(page, case, folder):
         find('#saveBtn').focus()
         page.keyboard.press('Tab')
         expect(find('#reloadBtn')).to_be_focused()
-        expect(cols).to_have_count(5)
+        expect(cols).to_have_count(7)
         second.last.click()
         page.keyboard.press('Enter')
         expect(rows).to_have_count(3)
-        expect(cols).to_have_count(5)
+        expect(cols).to_have_count(7)
     elif case == 'unidit':
         quick = page.locator('.quick-input-widget:visible')
         quick.get_by_text('Extract from active file / selection', exact=True).click()

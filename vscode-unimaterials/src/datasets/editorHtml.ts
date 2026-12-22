@@ -3,10 +3,11 @@
  *
  * 复刻 Unimap 成熟交互引擎：
  * - 表格编辑（DatasetEditorPanel.vue）：双模式键盘状态机
- *   （浏览态 Tab 右插列 · Shift+Tab 回退一格 · Enter/Shift+Enter 上下切格 · hjkl/方向键移动 ·
+ *   （浏览态 Tab 右插列 · Shift+Tab 左插列 · Enter/Shift+Enter 上下切格 · hjkl/方向键移动 ·
  *    Space/F2/双击编辑 · Delete/Backspace 清空 · Alt+Enter 下插行 · Alt+Tab/Alt+Shift+Enter 右插列；
- *    编辑态 Enter/Shift+Enter 提交退回同格浏览态 · Tab 提交并右插列 · Shift+Tab 提交并回退一格 · Esc 放弃草稿退回同格浏览态）
+ *    编辑态 Enter/Shift+Enter 提交退回同格浏览态 · Tab / Shift+Tab 提交并向右 / 左插列 · Esc 放弃草稿退回同格浏览态）
  *    + 格内 $LaTeX$ 公式渲染 + 列移动/删除 + 只读 A/B/C 列标
+ *    + 浏览态或对应行列首 Shift+左右交换整列、Shift+上下交换整行，焦点跟随原数据
  *    + 行/列首键盘可达焦点（k 上出数据区到列首 · h 左出到行首）· Space 轮换行列对齐
  * - 文献摘录（LiteratureEditorPanel.vue）：元数据（标题/作者/年份/定位/DOI/路径/锚点）+
  *   原文摘录 + 上下文（contextBefore/After）卡片 + 「从 Zotero 同步文献库」
@@ -583,8 +584,8 @@ export function buildEditorHtml(kind: EditorKind, category: string, categoryLabe
   var litPage = 1;
 
   // Cmd+S/Ctrl+S 保存；捕获层统一接管表格双模式键盘状态机（宿主/扩展拦截也不失效）：
-  // - 编辑态：Enter/Shift+Enter 提交并退回同格浏览态；Tab/Shift+Tab 先提交再按浏览态切格；Esc 放弃草稿退回同格浏览态
-  // - 浏览态：Tab 右插列 · Shift+Tab 回退一格；Enter/Shift+Enter 上下切格（末行自动增行）；Alt+Enter 下插行；Alt+Tab/Alt+Shift+Enter 右插列
+  // - 编辑态：Enter/Shift+Enter 提交并退回同格浏览态；Tab/Shift+Tab 先提交再插列；Esc 放弃草稿退回同格浏览态
+  // - 浏览态：Tab 右插列 · Shift+Tab 左插列；Enter/Shift+Enter 上下切格（末行自动增行）；Alt+Enter 下插行；Alt+Tab/Alt+Shift+Enter 右插列
   // - 标题输入：Enter/Esc 失焦防困住（列头只读无输入框）
   window.addEventListener('keydown', function (e) {
     if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
@@ -605,7 +606,7 @@ export function buildEditorHtml(kind: EditorKind, category: string, categoryLabe
       ae.blur();
       return;
     }
-    // —— 单元格编辑态：Enter/Shift+Enter 提交退回同格浏览态；Tab 提交并右插列 · Shift+Tab 提交并回退一格；Esc 放弃退回同格浏览态 ——
+    // —— 单元格编辑态：Enter/Shift+Enter 提交退回同格浏览态；Tab / Shift+Tab 提交并向右 / 左插列；Esc 放弃退回同格浏览态 ——
     if (editingCell) {
       if (enterKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
         var eParts = editingCell.split(':');
@@ -628,7 +629,7 @@ export function buildEditorHtml(kind: EditorKind, category: string, categoryLabe
         commitEdit(true);
         clearSelection();
         if (tCoords.r >= 0 && tCoords.c >= 0) {
-          stepCell(tCoords.r, tCoords.c, 0, e.shiftKey ? -1 : 1);
+          insertCellColumn(tCoords.r, tCoords.c, e.shiftKey);
         } else {
           focusCell(tRowId, tColId, false);
         }
@@ -693,13 +694,12 @@ export function buildEditorHtml(kind: EditorKind, category: string, categoryLabe
               var createdRow = insertRow(bCoords.r + 1);
               if (createdRow) focusCell(createdRow.id, bColId, false);
             } else if ((enterKey && e.shiftKey) || tabKey) {
-              var createdCol = insertColumn(bCoords.c + 1);
-              if (createdCol) focusCell(bRowId, createdCol.id, false);
+              insertCellColumn(bCoords.r, bCoords.c, false);
             }
           } else if (tabKey) {
-            stepCell(bCoords.r, bCoords.c, 0, e.shiftKey ? -1 : 1);
+            insertCellColumn(bCoords.r, bCoords.c, e.shiftKey);
           } else if (enterKey) {
-            stepCell(bCoords.r, bCoords.c, e.shiftKey ? -1 : 1, 0);
+            stepCell(bCoords.r, bCoords.c, e.shiftKey ? -1 : 1);
           }
           return;
         }
@@ -920,22 +920,19 @@ ${CELL_MATH_INLINE_JS}
     return { r: r, c: c };
   }
 
-  /** Tab 始终在当前列右侧插列，Shift+Tab 保留跨行回退。Enter 到末行时下扩。 */
-  function stepCell(rowIdx, colIdx, deltaRow, deltaCol) {
+  /** 两种模式共用，编辑态先提交，焦点始终落在同一行的新列。 */
+  function insertCellColumn(rowIdx, colIdx, before) {
+    if (!rows[rowIdx] || !cols[colIdx]) return;
+    var column = insertColumn(before ? colIdx : colIdx + 1);
+    focusCell(rows[rowIdx].id, column.id, false);
+  }
+
+  /** Enter 纵向移动，向下越界时插入新行。 */
+  function stepCell(rowIdx, colIdx, deltaRow) {
     if (!rows[rowIdx] || !cols[colIdx]) return;
     var r = rowIdx + deltaRow;
-    var c = colIdx + deltaCol;
-    if (deltaCol > 0) {
-      var column = insertColumn(colIdx + 1);
-      focusCell(rows[rowIdx].id, column.id, false);
-    } else if (r >= rows.length) {
-      var row = insertRow(rows.length);
-      focusCell(row.id, cols[colIdx].id, false);
-    } else if (c < 0 && rowIdx > 0) {
-      focusCell(rows[rowIdx - 1].id, cols[cols.length - 1].id, false);
-    } else {
-      focusCell(rows[Math.max(0, r)].id, cols[Math.max(0, c)].id, false);
-    }
+    var row = r >= rows.length ? insertRow(rows.length) : rows[Math.max(0, r)];
+    focusCell(row.id, cols[colIdx].id, false);
   }
 
   function isEditing(rowId, colId) { return editingCell === cellKey(rowId, colId); }
@@ -1016,7 +1013,7 @@ ${CELL_MATH_INLINE_JS}
   function handleCellKeydown(e, rowIndex, colIndex, rowId, colId) {
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
 
-    // —— 编辑态：Enter/Shift+Enter 提交退回同格浏览态；Tab 提交并右插列 · Shift+Tab 提交并回退一格；Esc 由 window 捕获层处理 ——
+    // —— 编辑态：Enter/Shift+Enter 提交退回同格浏览态；Tab / Shift+Tab 提交并向右 / 左插列；Esc 由 window 捕获层处理 ——
     if (isEditing(rowId, colId)) {
       if (e.key === 'Enter' && !e.altKey && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
@@ -1029,12 +1026,13 @@ ${CELL_MATH_INLINE_JS}
         e.stopPropagation();
         commitEdit(true);
         clearSelection();
-        stepCell(rowIndex, colIndex, 0, e.shiftKey ? -1 : 1);
+        insertCellColumn(rowIndex, colIndex, e.shiftKey);
       }
       return;
     }
 
     // —— 布局态 ——
+    if (handleGridSwap(e, rowIndex, colIndex)) return;
     var moveKeys = {
       h: [0, -1], ArrowLeft: [0, -1],
       j: [1, 0], ArrowDown: [1, 0],
@@ -1075,20 +1073,19 @@ ${CELL_MATH_INLINE_JS}
       }
       if ((e.key === 'Enter' && e.shiftKey) || e.key === 'Tab') {
         e.preventDefault();
-        var createdCol = insertColumn(colIndex + 1);
-        if (createdCol) focusCell(rowId, createdCol.id, false);
+        insertCellColumn(rowIndex, colIndex, false);
         return;
       }
     }
     // 电子表格切格导航（兜底：正常情况下已由 window 捕获层处理并 stopPropagation）
     if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
-      stepCell(rowIndex, colIndex, e.shiftKey ? -1 : 1, 0);
+      stepCell(rowIndex, colIndex, e.shiftKey ? -1 : 1);
       return;
     }
     if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
-      stepCell(rowIndex, colIndex, 0, e.shiftKey ? -1 : 1);
+      insertCellColumn(rowIndex, colIndex, e.shiftKey);
     }
   }
 
@@ -1138,7 +1135,8 @@ ${CELL_MATH_INLINE_JS}
 
   /** 行首 (r,-1)：j/k 沿行首移动 · l 进数据区 (r,0) · Space 轮换行对齐 */
   function handleRowHeadKeydown(e, rowIdx) {
-    if (e.isComposing || e.keyCode === 229) return;
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.target !== e.currentTarget) return;
+    if (handleGridSwap(e, rowIdx, -1)) return;
     if (e.key === ' ' && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
       cycleRowAlign(rowIdx);
@@ -1159,7 +1157,8 @@ ${CELL_MATH_INLINE_JS}
 
   /** 列首 (-1,c)：h/l 沿列首移动 · j 进数据区 (0,c) · Space 轮换列对齐 */
   function handleColHeadKeydown(e, colIdx) {
-    if (e.isComposing || e.keyCode === 229) return;
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.target !== e.currentTarget) return;
+    if (handleGridSwap(e, -1, colIdx)) return;
     if (e.key === ' ' && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
       cycleColAlign(colIdx);
@@ -1206,13 +1205,36 @@ ${CELL_MATH_INLINE_JS}
     renderTableView();
   }
 
-  function moveColumn(idx, delta) {
+  /** 交换整行或整列，保留 ID、单元格和对齐。越界不重绘、不触发保存。 */
+  function swapAdjacent(items, idx, delta) {
     var next = idx + delta;
-    if (idx < 0 || next < 0 || next >= cols.length) return;
-    var c = cols.splice(idx, 1)[0];
-    cols.splice(next, 0, c);
+    if (!items[idx] || !items[next]) return false;
+    var item = items[idx];
+    items[idx] = items[next];
+    items[next] = item;
     setDirty(true);
     renderTableView();
+    return true;
+  }
+
+  function handleGridSwap(e, rowIdx, colIdx) {
+    if (!e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return false;
+    var horizontal = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
+    var vertical = e.key === 'ArrowUp' || e.key === 'ArrowDown';
+    if (!horizontal && !vertical) return false;
+    // 行首、列首仅处理对应轴，不能借用之前的单元格选区。
+    if (horizontal ? colIdx < 0 : rowIdx < 0) return true;
+    e.preventDefault();
+    e.stopPropagation();
+    var row = rows[rowIdx];
+    var col = cols[colIdx];
+    var delta = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 1;
+    if (swapAdjacent(horizontal ? cols : rows, horizontal ? colIdx : rowIdx, delta)) {
+      if (row && col) focusCell(row.id, col.id, false);
+      else if (row) focusRowHeader(row.id);
+      else if (col) focusColHeader(col.id);
+    }
+    return true;
   }
 
   function removeRow(idx) {
@@ -1271,10 +1293,10 @@ ${CELL_MATH_INLINE_JS}
         var ops = el('div', 'ds-col-ops');
         var left = el('button', null, '←');
         left.title = '左移';
-        left.addEventListener('click', function () { moveColumn(idx, -1); });
+        left.addEventListener('click', function () { swapAdjacent(cols, idx, -1); });
         var right = el('button', null, '→');
         right.title = '右移';
-        right.addEventListener('click', function () { moveColumn(idx, 1); });
+        right.addEventListener('click', function () { swapAdjacent(cols, idx, 1); });
         var del = el('button', 'danger', '×');
         del.title = '删除列';
         del.addEventListener('click', function () { removeColumn(idx); });
@@ -1375,8 +1397,8 @@ ${CELL_MATH_INLINE_JS}
     var addRowBtn = el('button', 'ds-add-row', '＋ 添加行');
     addRowBtn.addEventListener('click', function () { focusRowAfter(insertRow(rows.length)); });
     footer.appendChild(addRowBtn);
-    var keyHint = el('span', 'ds-editor-hint', 'Tab 右插列 · Enter 末行加行');
-    keyHint.title = '浏览态：Tab 右插列 · Shift+Tab 回退一格 · Enter/Shift+Enter 上下切格 · hjkl/方向键 移动 · Space/F2/双击 编辑 ｜ 编辑态：Enter 提交退回浏览 · Esc 放弃 ｜ Alt+Enter 插行 · Alt+Tab 插列 · 支持 $LaTeX$';
+    var keyHint = el('span', 'ds-editor-hint', 'Tab 右插列 · Shift+Tab 左插列 · Shift+方向键 交换行列');
+    keyHint.title = '浏览态：Tab 右插列 · Shift+Tab 左插列 · Shift+←/→ 交换列 · Shift+↑/↓ 交换行 · Enter/Shift+Enter 上下切格 · hjkl/方向键 移动 · Space/F2/双击 编辑 ｜ 编辑态：Enter 提交退回浏览 · Esc 放弃 · Tab / Shift+Tab 提交并插列 ｜ Alt+Enter 插行 · Alt+Tab 插列 · 支持 $LaTeX$';
     footer.appendChild(keyHint);
     bodyEl.appendChild(footer);
   }

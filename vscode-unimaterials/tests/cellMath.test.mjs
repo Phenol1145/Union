@@ -153,8 +153,8 @@ describe('buildEditorHtml table navigation & math integration', () => {
     assert.ok(browseCaptureBlock && browseCaptureBlock[1], 'capture keydown should handle browse-mode Tab and Enter')
     assert.ok(browseCaptureBlock[1].includes('e.preventDefault();'))
     assert.ok(browseCaptureBlock[1].includes('e.stopPropagation();'))
-    assert.ok(browseCaptureBlock[1].includes('stepCell(bCoords.r, bCoords.c, 0, e.shiftKey ? -1 : 1);'))
-    assert.ok(browseCaptureBlock[1].includes('stepCell(bCoords.r, bCoords.c, e.shiftKey ? -1 : 1, 0);'))
+    assert.ok(browseCaptureBlock[1].includes('insertCellColumn(bCoords.r, bCoords.c, e.shiftKey);'))
+    assert.ok(browseCaptureBlock[1].includes('stepCell(bCoords.r, bCoords.c, e.shiftKey ? -1 : 1);'))
 
     const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u
     assert.equal(emojiRe.test(html), false, 'HTML output must contain zero colored Unicode emojis')
