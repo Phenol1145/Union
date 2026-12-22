@@ -13,7 +13,7 @@ import {
   sha256FileIfExists,
 } from './run-group.mjs';
 import { DEFAULT_MANIFEST_PATH, loadManifest, selectGroups } from './select-groups.mjs';
-import { renderSummaryMarkdown, verifyReports } from './summarize.mjs';
+import { renderSummaryMarkdown, validateReportChecksAndSummary, verifyReports } from './summarize.mjs';
 import {
   LOCKED_COMMIT,
   computePayloadSha256,
@@ -623,6 +623,14 @@ export function verifyCandidateGate({
       }
       if (!platDef || (parsed.arch && parsed.arch !== platDef.arch) || (parsed.hostPlatform && parsed.hostPlatform !== parsed.platform)) {
         rerunIssues.push('PLATFORM_ARCH_MISMATCH');
+      }
+      const rerunCheckEval = validateReportChecksAndSummary(
+        parsed,
+        { group: parsed.group || 'unknown', platform: parsed.platform || 'unknown' },
+        { fileName: basename(filePath), manifest: resolvedManifest, requireManifestChecks: true },
+      );
+      for (const v of rerunCheckEval.jobViolations) {
+        if (!rerunIssues.includes(v.code)) rerunIssues.push(v.code);
       }
       if (parsed.status !== 'passed' || parsed.passed !== true || (parsed.summary?.testsFailed ?? 0) > 0 || (parsed.summary?.testsSkipped ?? 0) > 0) {
         rerunIssues.push('RERUN_FAILED');

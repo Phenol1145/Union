@@ -481,23 +481,39 @@ export function validateMatrixReportSemantics(report) {
           { environmentId: envId },
         )
       }
-      if (target.observedHost?.arch === 'arm64' && target.nativeIntelHardware !== 'real-tested') {
-        if (target.passed === true || target.status === 'passed') {
+      if (target.status === 'passed' || target.passed === true) {
+        if (target.observedHost?.os !== 'darwin' || target.observedHost?.arch !== 'x64') {
           throw new PlatformContractError(
             'FALSE_GREEN_STATUS',
             'report.targets.macos-x64:desktop.passed',
-            '在 Apple Silicon 上不得将 macos-arm64 或 Rosetta 2 结果伪造为 macos-x64 通过',
+            '在 Apple Silicon (arm64) 或非 darwin x64 宿主上不得将 macos-x64 标为通过',
             { environmentId: envId },
           )
         }
-        if (target.nativeIntelHardware !== 'unverified-native-intel') {
+        if (target.nativeIntelHardware !== 'real-tested') {
           throw new PlatformContractError(
-            'INVALID_PLATFORM_CONTRACT',
+            'FALSE_GREEN_STATUS',
             'report.targets.macos-x64:desktop.nativeIntelHardware',
-            '缺失原生 Intel 硬件时必须显式标为 unverified-native-intel',
+            '缺失原生 Intel 硬件时不得将 macos-x64 标为通过',
             { environmentId: envId },
           )
         }
+        if (target.provenance?.executableFormat !== 'Mach-O-x86_64') {
+          throw new PlatformContractError(
+            'ARCH_MISMATCH',
+            'report.targets.macos-x64:desktop.provenance.executableFormat',
+            'macos-x64 通过时必须提供 Mach-O-x86_64 provenance',
+            { environmentId: envId },
+          )
+        }
+      }
+      if (target.observedHost?.arch === 'arm64' && target.nativeIntelHardware !== 'unverified-native-intel') {
+        throw new PlatformContractError(
+          'INVALID_PLATFORM_CONTRACT',
+          'report.targets.macos-x64:desktop.nativeIntelHardware',
+          'Apple Silicon (arm64) 宿主上必须显式标为 unverified-native-intel',
+          { environmentId: envId },
+        )
       }
     }
 

@@ -635,3 +635,117 @@ test('CLI verification: summarize.mjs & candidate-gate.mjs exit non-zero on inje
   assert.match(readFileSync(gateMd, 'utf8'), /linux-x64/);
   assert.match(readFileSync(gateMd, 'utf8'), /not_run/);
 });
+
+test('gate2 regression: zero-test checks[] + forged summary counters and non-strict empty checks[] are rejected', (t) => {
+  const manifest = loadManifest();
+  const plan = selectGroups({ event: 'workflow_dispatch', mode: 'manual', group: 'all', platform: 'macos-arm64', sha: TEST_SHA, manifest });
+
+  // 1. Forged summary counters over zero-test checks[] (strictCandidate=false and strictCandidate=true)
+  {
+    const dir = makeTempDir(t, 'gate-forged-zero-tests-');
+    writeFullReportsForPlatform(dir, manifest, 'macos-arm64', {
+      'basic/core': {
+        checks: [
+          {
+            id: 'core-integration',
+            kind: 'node-test',
+            status: 'passed',
+            exitCode: 0,
+            testsTotal: 0,
+            testsPassed: 0,
+            testsFailed: 0,
+            testsSkipped: 0,
+          },
+        ],
+        checksTotal: 1,
+        testsTotal: 5,
+        summary: {
+          checksTotal: 1,
+          checksPassed: 1,
+          checksFailed: 0,
+          checksNotApplicable: 0,
+          testsTotal: 5,
+          testsPassed: 5,
+          testsFailed: 0,
+          testsSkipped: 0,
+        },
+      },
+    });
+    for (const strictCandidate of [false, true]) {
+      const res = verifyReports({ plan, reportsDir: dir, expectedSha: TEST_SHA, manifest, strictCandidate });
+      assert.equal(res.ok, false);
+      assert.equal(res.verdict, 'failed');
+      assert.ok(res.violations.some(v => v.code === 'EMPTY_CHECK_TESTS'), `expected EMPTY_CHECK_TESTS (strict=${strictCandidate})`);
+      assert.ok(res.violations.some(v => v.code === 'SUMMARY_MISMATCH'), `expected SUMMARY_MISMATCH (strict=${strictCandidate})`);
+    }
+  }
+
+  // 2. Forged summary counters mismatching non-zero checks[] (e.g. summary claims 99 tests while checks[] summed 44)
+  {
+    const dir = makeTempDir(t, 'gate-summary-mismatch-');
+    const basePlugins = makeRichGroupReport(manifest, 'basic/plugins', 'macos-arm64');
+    writeFullReportsForPlatform(dir, manifest, 'macos-arm64', {
+      'basic/plugins': {
+        summary: { ...basePlugins.summary, testsTotal: 99, testsPassed: 99 },
+      },
+    });
+    const res = verifyReports({ plan, reportsDir: dir, expectedSha: TEST_SHA, manifest, strictCandidate: false });
+    assert.equal(res.ok, false);
+    assert.ok(res.violations.some(v => v.code === 'SUMMARY_MISMATCH'));
+  }
+
+  // 3. Empty checks: [] in default non-strict workflow mode (strictCandidate=false & CLI without --strict-candidate)
+  {
+    const dir = makeTempDir(t, 'gate-nonstrict-empty-checks-');
+    writeFullReportsForPlatform(dir, manifest, 'macos-arm64', {
+      performance: {
+        checks: [],
+        checksTotal: 1,
+        testsTotal: 5,
+        summary: { checksTotal: 1, checksPassed: 1, checksFailed: 0, checksNotApplicable: 0, testsTotal: 5, testsPassed: 5, testsFailed: 0, testsSkipped: 0 },
+      },
+    });
+    const res = verifyReports({ plan, reportsDir: dir, expectedSha: TEST_SHA, strictCandidate: false });
+    assert.equal(res.ok, false);
+    assert.equal(res.verdict, 'failed');
+    assert.ok(res.violations.some(v => v.code === 'EMPTY_REPORT' && v.group === 'performance'));
+
+    const planPath = join(dir, 'plan.json');
+    writeFileSync(planPath, JSON.stringify(plan));
+    const cli = spawnSync(
+      process.execPath,
+      [summarizeCli, '--plan', planPath, '--reports-dir', dir, '--sha', TEST_SHA],
+      { encoding: 'utf8' },
+    );
+    assert.notEqual(cli.status, 0);
+    assert.match(cli.stdout + cli.stderr, /EMPTY_REPORT/);
+  }
+
+  // 4. Rerun report with forged empty checks[] or zero-test check must also be rejected
+  {
+    const dir = makeTempDir(t, 'gate-rerun-ok-');
+    const badRerun = makeTempDir(t, 'gate-rerun-forged-');
+    writeFullReportsForPlatform(dir, manifest, 'macos-arm64');
+    writeFileSync(
+      join(badRerun, 'report-performance-macos-arm64.json'),
+      JSON.stringify(
+        makeRichGroupReport(manifest, 'performance', 'macos-arm64', {
+          checks: [],
+          checksTotal: 1,
+          testsTotal: 5,
+          summary: { checksTotal: 1, checksPassed: 1, checksFailed: 0, checksNotApplicable: 0, testsTotal: 5, testsPassed: 5, testsFailed: 0, testsSkipped: 0 },
+        }),
+      ),
+    );
+    const gateRes = verifyCandidateGate({
+      plan,
+      reportsDir: dir,
+      rerunDirs: [badRerun],
+      expectedSha: TEST_SHA,
+      manifest,
+      evidence: makeValidEvidence(),
+    });
+    assert.equal(gateRes.ok, false);
+    assert.ok(gateRes.violations.some(v => v.code === 'EMPTY_REPORT' || v.code === 'SUMMARY_MISMATCH'));
+  }
+});

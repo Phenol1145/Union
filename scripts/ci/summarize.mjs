@@ -78,6 +78,244 @@ function extractExternalTierCells(report, job) {
   return cells;
 }
 
+export function validateReportChecksAndSummary(
+  report,
+  job,
+  { fileName = 'report.json', manifest = null, requireManifestChecks = false } = {},
+) {
+  const jobViolations = [];
+  const failingChecks = [];
+  const notApplicableEntries = [];
+  const seenCheckIds = new Set();
+  const seenNaIds = new Set();
+
+  const hasChecksArray = Array.isArray(report.checks);
+  if (!hasChecksArray || report.checks.length === 0) {
+    jobViolations.push({
+      code: 'EMPTY_REPORT',
+      group: job.group,
+      platform: job.platform,
+      detail: `Report ${fileName} must contain a non-empty checks[] array`,
+    });
+  }
+
+  let actualChecksTotal = 0;
+  let actualChecksPassed = 0;
+  let actualChecksFailed = 0;
+  let actualChecksSkipped = 0;
+  let actualTestsTotal = 0;
+  let actualTestsPassed = 0;
+  let actualTestsFailed = 0;
+  let actualTestsSkipped = 0;
+  let actualTestsCancelled = 0;
+
+  if (hasChecksArray) {
+    for (const chk of report.checks) {
+      if (!chk || typeof chk !== 'object' || !chk.id) {
+        jobViolations.push({
+          code: 'INVALID_REPORT',
+          group: job.group,
+          platform: job.platform,
+          detail: `Malformed check entry in ${job.group} on ${job.platform}`,
+        });
+        continue;
+      }
+      if (seenCheckIds.has(chk.id)) {
+        jobViolations.push({
+          code: 'DUPLICATE_CHECK_ID',
+          group: job.group,
+          platform: job.platform,
+          checkId: chk.id,
+          detail: `Duplicate check ID "${chk.id}" in ${job.group} on ${job.platform}`,
+        });
+      } else {
+        seenCheckIds.add(chk.id);
+      }
+
+      const chkTestsTotal = Number(chk.testsTotal ?? 0);
+      const chkTestsPassed = Number(chk.testsPassed ?? 0);
+      const chkTestsFailed = Number(chk.testsFailed ?? 0);
+      const chkTestsSkipped = Number(chk.testsSkipped ?? 0);
+      const chkTestsCancelled = Number(chk.testsCancelled ?? 0);
+
+      actualChecksTotal += 1;
+      if (chk.status === 'passed') actualChecksPassed += 1;
+      else actualChecksFailed += 1;
+      if (chk.status === 'skipped') actualChecksSkipped += 1;
+      actualTestsTotal += Number.isFinite(chkTestsTotal) ? chkTestsTotal : 0;
+      actualTestsPassed += Number.isFinite(chkTestsPassed) ? chkTestsPassed : 0;
+      actualTestsFailed += Number.isFinite(chkTestsFailed) ? chkTestsFailed : 0;
+      actualTestsSkipped += Number.isFinite(chkTestsSkipped) ? chkTestsSkipped : 0;
+      actualTestsCancelled += Number.isFinite(chkTestsCancelled) ? chkTestsCancelled : 0;
+
+      const diag = chk.outputExcerpt || chk.reason || `${chk.id} status=${chk.status}`;
+      if (chk.status === 'cancelled' || chkTestsCancelled > 0) {
+        jobViolations.push({
+          code: 'CHECK_CANCELLED',
+          group: job.group,
+          platform: job.platform,
+          checkId: chk.id,
+          detail: `Subcheck "${chk.id}" was cancelled`,
+        });
+        failingChecks.push({ checkId: chk.id, step: chk.kind || 'check', status: 'cancelled', diagnostic: diag });
+      } else if (chk.status === 'missing_env') {
+        jobViolations.push({
+          code: 'MISSING_ENV',
+          group: job.group,
+          platform: job.platform,
+          checkId: chk.id,
+          detail: `Subcheck "${chk.id}" reported missing_env: ${diag}`,
+        });
+        failingChecks.push({ checkId: chk.id, step: chk.kind || 'check', status: 'missing_env', diagnostic: diag });
+      } else if (chk.status === 'not_applicable') {
+        jobViolations.push({
+          code: 'REQUIRED_CHECK_NOT_APPLICABLE',
+          group: job.group,
+          platform: job.platform,
+          checkId: chk.id,
+          detail: `Subcheck "${chk.id}" in checks[] was marked not_applicable`,
+        });
+        failingChecks.push({ checkId: chk.id, step: chk.kind || 'check', status: 'not_applicable', diagnostic: diag });
+      } else if (chk.status === 'skipped' || chkTestsSkipped > 0) {
+        jobViolations.push({
+          code: 'CHECK_SKIPPED',
+          group: job.group,
+          platform: job.platform,
+          checkId: chk.id,
+          detail: `Subcheck "${chk.id}" was skipped (testsSkipped=${chkTestsSkipped})`,
+        });
+        failingChecks.push({ checkId: chk.id, step: chk.kind || 'check', status: 'skipped', diagnostic: diag });
+      } else if (
+        chk.status !== 'passed' ||
+        (typeof chk.exitCode === 'number' && chk.exitCode !== 0) ||
+        chkTestsFailed > 0
+      ) {
+        jobViolations.push({
+          code: 'SUBCHECK_FAILED',
+          group: job.group,
+          platform: job.platform,
+          checkId: chk.id,
+          detail: `Subcheck "${chk.id}" failed (status="${chk.status}", exitCode=${chk.exitCode ?? 'n/a'}, testsFailed=${chkTestsFailed})`,
+        });
+        failingChecks.push({ checkId: chk.id, step: chk.kind || 'check', status: 'failed', diagnostic: diag });
+      } else if (!Number.isFinite(chkTestsTotal) || chkTestsTotal <= 0 || !Number.isFinite(chkTestsPassed) || chkTestsPassed <= 0) {
+        jobViolations.push({
+          code: 'EMPTY_CHECK_TESTS',
+          group: job.group,
+          platform: job.platform,
+          checkId: chk.id,
+          detail: `Subcheck "${chk.id}" reported status="passed" with zero executed/passed tests (testsTotal=${chk.testsTotal ?? 0}, testsPassed=${chk.testsPassed ?? 0})`,
+        });
+        failingChecks.push({
+          checkId: chk.id,
+          step: chk.kind || 'check',
+          status: 'failed',
+          diagnostic: `Zero executed/passed tests in check "${chk.id}"`,
+        });
+      }
+    }
+  }
+
+  for (const na of report.notApplicable || []) {
+    if (!na?.id) continue;
+    if (seenNaIds.has(na.id) || seenCheckIds.has(na.id)) {
+      jobViolations.push({
+        code: 'DUPLICATE_CHECK_ID',
+        group: job.group,
+        platform: job.platform,
+        checkId: na.id,
+        detail: `Duplicate check ID "${na.id}" across checks/notApplicable in ${job.group} on ${job.platform}`,
+      });
+    } else {
+      seenNaIds.add(na.id);
+    }
+    notApplicableEntries.push({
+      group: job.group,
+      platform: job.platform,
+      checkId: na.id,
+      status: 'not_applicable',
+      reason: na.reason,
+    });
+  }
+
+  const actualNotApplicable = Array.isArray(report.notApplicable) ? report.notApplicable.length : 0;
+  const s = report.summary;
+  if (!s || typeof s !== 'object' || Array.isArray(s)) {
+    jobViolations.push({
+      code: 'INVALID_REPORT',
+      group: job.group,
+      platform: job.platform,
+      detail: `Report ${fileName} missing summary object`,
+    });
+  } else if (hasChecksArray) {
+    const mismatches = [];
+    if (s.checksTotal !== actualChecksTotal) mismatches.push(`summary.checksTotal=${s.checksTotal} != checks=${actualChecksTotal}`);
+    if (s.checksPassed !== actualChecksPassed) mismatches.push(`summary.checksPassed=${s.checksPassed} != checks=${actualChecksPassed}`);
+    if (s.checksFailed !== actualChecksFailed) mismatches.push(`summary.checksFailed=${s.checksFailed} != checks=${actualChecksFailed}`);
+    if (s.testsTotal !== actualTestsTotal) mismatches.push(`summary.testsTotal=${s.testsTotal} != checks=${actualTestsTotal}`);
+    if (s.testsPassed !== actualTestsPassed) mismatches.push(`summary.testsPassed=${s.testsPassed} != checks=${actualTestsPassed}`);
+    if (s.testsFailed !== actualTestsFailed) mismatches.push(`summary.testsFailed=${s.testsFailed} != checks=${actualTestsFailed}`);
+    if (s.testsSkipped !== actualTestsSkipped) mismatches.push(`summary.testsSkipped=${s.testsSkipped} != checks=${actualTestsSkipped}`);
+    if (s.checksNotApplicable !== undefined && s.checksNotApplicable !== actualNotApplicable) {
+      mismatches.push(`summary.checksNotApplicable=${s.checksNotApplicable} != notApplicable=${actualNotApplicable}`);
+    }
+    if (s.checksSkipped !== undefined && s.checksSkipped !== actualChecksSkipped) {
+      mismatches.push(`summary.checksSkipped=${s.checksSkipped} != checks=${actualChecksSkipped}`);
+    }
+    if (s.testsCancelled !== undefined && s.testsCancelled !== actualTestsCancelled) {
+      mismatches.push(`summary.testsCancelled=${s.testsCancelled} != checks=${actualTestsCancelled}`);
+    }
+    if (report.checksTotal !== undefined && report.checksTotal !== actualChecksTotal) {
+      mismatches.push(`report.checksTotal=${report.checksTotal} != checks=${actualChecksTotal}`);
+    }
+    if (report.testsTotal !== undefined && report.testsTotal !== actualTestsTotal) {
+      mismatches.push(`report.testsTotal=${report.testsTotal} != checks=${actualTestsTotal}`);
+    }
+    if (report.failedTests !== undefined && report.failedTests !== actualTestsFailed) {
+      mismatches.push(`report.failedTests=${report.failedTests} != checks=${actualTestsFailed}`);
+    }
+    if (report.skippedTests !== undefined && report.skippedTests !== actualTestsSkipped) {
+      mismatches.push(`report.skippedTests=${report.skippedTests} != checks=${actualTestsSkipped}`);
+    }
+    if (mismatches.length > 0) {
+      jobViolations.push({
+        code: 'SUMMARY_MISMATCH',
+        group: job.group,
+        platform: job.platform,
+        detail: `Report summary counters diverge from checks[]/notApplicable[]: ${mismatches.join('; ')}`,
+      });
+    }
+  }
+
+  const manifestGroup = manifest?.groups?.[job.group];
+  if (manifestGroup && Array.isArray(manifestGroup.checks)) {
+    const requiredForPlat = manifestGroup.checks.filter(
+      c => !c.platforms || c.platforms.includes(job.platform),
+    );
+    for (const reqCheck of requiredForPlat) {
+      if (seenNaIds.has(reqCheck.id)) {
+        jobViolations.push({
+          code: 'REQUIRED_CHECK_NOT_APPLICABLE',
+          group: job.group,
+          platform: job.platform,
+          checkId: reqCheck.id,
+          detail: `Mandatory check "${reqCheck.id}" for ${job.platform} was marked not_applicable`,
+        });
+      } else if (requireManifestChecks && hasChecksArray && report.checks.length > 0 && !seenCheckIds.has(reqCheck.id)) {
+        jobViolations.push({
+          code: 'MISSING_REQUIRED_CHECK',
+          group: job.group,
+          platform: job.platform,
+          checkId: reqCheck.id,
+          detail: `Mandatory check "${reqCheck.id}" for ${job.group} on ${job.platform} is missing from report.checks`,
+        });
+      }
+    }
+  }
+
+  return { jobViolations, failingChecks, notApplicableEntries };
+}
+
 export function verifyReports({
   plan,
   reportsDir,
@@ -462,15 +700,6 @@ export function verifyReports({
         }
       }
 
-      if (strictCandidate && (!Array.isArray(report.checks) || report.checks.length === 0)) {
-        jobViolations.push({
-          code: 'EMPTY_REPORT',
-          group: job.group,
-          platform: job.platform,
-          detail: `Strict candidate mode requires non-empty checks[] array in ${basename(filePath)}`,
-        });
-      }
-
       if (report.status === 'passed' && (checksFailed !== 0 || testsFailed !== 0 || testsSkipped !== 0 || testsCancelled !== 0)) {
         jobViolations.push({
           code: 'CHECK_INVARIANT_FAILED',
@@ -496,137 +725,14 @@ export function verifyReports({
         });
       }
 
-      const seenCheckIds = new Set();
-      const seenNaIds = new Set();
-      if (Array.isArray(report.checks)) {
-        for (const chk of report.checks) {
-          if (!chk || typeof chk !== 'object' || !chk.id) {
-            jobViolations.push({
-              code: 'INVALID_REPORT',
-              group: job.group,
-              platform: job.platform,
-              detail: `Malformed check entry in ${job.group} on ${job.platform}`,
-            });
-            continue;
-          }
-          if (seenCheckIds.has(chk.id)) {
-            jobViolations.push({
-              code: 'DUPLICATE_CHECK_ID',
-              group: job.group,
-              platform: job.platform,
-              checkId: chk.id,
-              detail: `Duplicate check ID "${chk.id}" in ${job.group} on ${job.platform}`,
-            });
-          } else {
-            seenCheckIds.add(chk.id);
-          }
-
-          const diag = chk.outputExcerpt || chk.reason || `${chk.id} status=${chk.status}`;
-          if (chk.status === 'cancelled' || (chk.testsCancelled ?? 0) > 0) {
-            jobViolations.push({
-              code: 'CHECK_CANCELLED',
-              group: job.group,
-              platform: job.platform,
-              checkId: chk.id,
-              detail: `Subcheck "${chk.id}" was cancelled`,
-            });
-            failingChecks.push({ checkId: chk.id, step: chk.kind || 'check', status: 'cancelled', diagnostic: diag });
-          } else if (chk.status === 'missing_env') {
-            jobViolations.push({
-              code: 'MISSING_ENV',
-              group: job.group,
-              platform: job.platform,
-              checkId: chk.id,
-              detail: `Subcheck "${chk.id}" reported missing_env: ${diag}`,
-            });
-            failingChecks.push({ checkId: chk.id, step: chk.kind || 'check', status: 'missing_env', diagnostic: diag });
-          } else if (chk.status === 'not_applicable') {
-            jobViolations.push({
-              code: 'REQUIRED_CHECK_NOT_APPLICABLE',
-              group: job.group,
-              platform: job.platform,
-              checkId: chk.id,
-              detail: `Subcheck "${chk.id}" in checks[] was marked not_applicable`,
-            });
-            failingChecks.push({ checkId: chk.id, step: chk.kind || 'check', status: 'not_applicable', diagnostic: diag });
-          } else if (chk.status === 'skipped' || (chk.testsSkipped ?? 0) > 0) {
-            jobViolations.push({
-              code: 'CHECK_SKIPPED',
-              group: job.group,
-              platform: job.platform,
-              checkId: chk.id,
-              detail: `Subcheck "${chk.id}" was skipped (testsSkipped=${chk.testsSkipped ?? 0})`,
-            });
-            failingChecks.push({ checkId: chk.id, step: chk.kind || 'check', status: 'skipped', diagnostic: diag });
-          } else if (
-            chk.status !== 'passed' ||
-            (typeof chk.exitCode === 'number' && chk.exitCode !== 0) ||
-            (chk.testsFailed ?? 0) > 0
-          ) {
-            jobViolations.push({
-              code: 'SUBCHECK_FAILED',
-              group: job.group,
-              platform: job.platform,
-              checkId: chk.id,
-              detail: `Subcheck "${chk.id}" failed (status="${chk.status}", exitCode=${chk.exitCode ?? 'n/a'}, testsFailed=${chk.testsFailed ?? 0})`,
-            });
-            failingChecks.push({ checkId: chk.id, step: chk.kind || 'check', status: 'failed', diagnostic: diag });
-          }
-        }
-      }
-
-      for (const na of report.notApplicable || []) {
-        if (!na?.id) continue;
-        if (seenNaIds.has(na.id) || seenCheckIds.has(na.id)) {
-          jobViolations.push({
-            code: 'DUPLICATE_CHECK_ID',
-            group: job.group,
-            platform: job.platform,
-            checkId: na.id,
-            detail: `Duplicate check ID "${na.id}" across checks/notApplicable in ${job.group} on ${job.platform}`,
-          });
-        } else {
-          seenNaIds.add(na.id);
-        }
-        notApplicable.push({
-          group: job.group,
-          platform: job.platform,
-          checkId: na.id,
-          status: 'not_applicable',
-          reason: na.reason,
-        });
-      }
-
-      const manifestGroup = manifest?.groups?.[job.group];
-      if (manifestGroup && Array.isArray(manifestGroup.checks)) {
-        const requiredForPlat = manifestGroup.checks.filter(
-          c => !c.platforms || c.platforms.includes(job.platform),
-        );
-        for (const reqCheck of requiredForPlat) {
-          if (seenNaIds.has(reqCheck.id)) {
-            jobViolations.push({
-              code: 'REQUIRED_CHECK_NOT_APPLICABLE',
-              group: job.group,
-              platform: job.platform,
-              checkId: reqCheck.id,
-              detail: `Mandatory check "${reqCheck.id}" for ${job.platform} was marked not_applicable`,
-            });
-          } else if (
-            (explicitManifest || strictCandidate) &&
-            Array.isArray(report.checks) &&
-            report.checks.length > 0 &&
-            !seenCheckIds.has(reqCheck.id)
-          ) {
-            jobViolations.push({
-              code: 'MISSING_REQUIRED_CHECK',
-              group: job.group,
-              platform: job.platform,
-              checkId: reqCheck.id,
-              detail: `Mandatory check "${reqCheck.id}" for ${job.group} on ${job.platform} is missing from report.checks`,
-            });
-          }
-        }
-      }
+      const checkEval = validateReportChecksAndSummary(report, job, {
+        fileName: basename(filePath),
+        manifest,
+        requireManifestChecks: Boolean(explicitManifest || strictCandidate),
+      });
+      jobViolations.push(...checkEval.jobViolations);
+      failingChecks.push(...checkEval.failingChecks);
+      notApplicable.push(...checkEval.notApplicableEntries);
 
       if (Array.isArray(report.failingChecks)) {
         for (const fc of report.failingChecks) {

@@ -617,8 +617,26 @@ test('multi-platform matrix preserves passing sibling evidence when one platform
       startedAt: '2026-12-22T00:00:00.000Z',
       finishedAt: '2026-12-22T00:00:01.000Z',
       durationMs: 500,
-      summary: { checksTotal: 1, checksPassed: ok ? 1 : 0, checksFailed: ok ? 0 : 1, checksNotApplicable: 0, testsTotal: 1, testsPassed: ok ? 1 : 0, testsFailed: ok ? 0 : 1, testsSkipped: 0 },
-      checks: [],
+      summary: {
+        checksTotal: 1,
+        checksPassed: ok ? 1 : 0,
+        checksFailed: ok ? 0 : 1,
+        checksNotApplicable: platform === 'windows-x64' ? 1 : 0,
+        testsTotal: 1,
+        testsPassed: ok ? 1 : 0,
+        testsFailed: ok ? 0 : 1,
+        testsSkipped: 0,
+      },
+      checks: [
+        {
+          id: 'platform-contracts',
+          status: ok ? 'passed' : 'failed',
+          testsTotal: 1,
+          testsPassed: ok ? 1 : 0,
+          testsFailed: ok ? 0 : 1,
+          testsSkipped: 0,
+        },
+      ],
       notApplicable: platform === 'windows-x64' ? [{ id: 'gateway-console-posix', reason: 'POSIX only' }] : [],
     };
     return { ...base, reportSha256: computeReportDigest(base) };
