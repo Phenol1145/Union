@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>UniGateway · 首次设置引导</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#onboarding-app">跳到引导主内容</a>
+  <header class="top-bar">
+    <div class="brand">
+      <svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <path d="M16 3 29 10 16 17 3 10Z" fill="#9CD8B7"/>
+        <path d="M3 15 16 22 29 15M3 21 16 28 29 21" stroke="#16664f" stroke-width="3"/>
+      </svg>
+      <span>UniGateway · 首次设置</span>
+    </div>
+    <div id="launcher-status" class="status-pill" role="status" aria-live="polite">正在初始化…</div>
+  </header>
+  <div id="stepper-host" class="stepper-wrap"></div>
+  <main id="onboarding-main" tabindex="-1">
+    <div id="error-host"></div>
+    <div id="onboarding-app" aria-live="polite">正在加载引导界面…</div>
+  </main>
+</body>
+</html>
