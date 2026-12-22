@@ -187,7 +187,7 @@ const COMMAND_HELP = Object.freeze({
   probe: 'probe [TARGET_ID] [--strict] — Probe all engines/remotes (0 args) or a specific target (1 arg)',
   import: 'import FILE — Import and verify a signed offline release bundle',
   refresh: 'refresh — Refresh package catalog from trusted configured HTTPS/loopback source',
-  plan: 'plan <install|update|upgrade|repair|rollback|remove> ID[@VERSION]... [--ttl S|--ttl-ms MS] — Preview signed change plan',
+  plan: 'plan <install|update|upgrade|repair|rollback|remove> ID[@VERSION]... [--ttl S|--ttl-ms MS] | plan pending | plan cancel [PLAN_ID] — Preview, inspect, or cancel signed change plan',
   apply: 'apply PLAN_ID [--plan-digest SHA256] [--cancel|--no] — Confirm and apply a pending plan',
   repair: 'repair [ID...] [--yes|--no|--dry-run] — Plan and optionally apply verified package repair',
   upgrade: 'upgrade [ID[@VERSION]...] [--yes|--no|--dry-run] — Plan and optionally apply package upgrade',
@@ -462,7 +462,17 @@ async function verifyAndConsumeCliPlan(stateDir, planId, expectedDigest, fn) {
     }
     if (Date.now() >= record.expiresAt) fail('PLAN_EXPIRED', 'Plan has expired; preview a new plan before applying')
   } else if (expectedDigest) {
-    fail('PLAN_CONFLICT', 'Plan digest cannot be verified for unknown plan ID')
+    const pendingInfo = await requestConsole(stateDir, 'plan.pending', [])
+    const active = pendingInfo?.pendingPlan
+    if (!active || active.id !== planId) {
+      fail('PLAN_CONFLICT', 'Plan digest cannot be verified for unknown or inactive plan ID')
+    }
+    if (active.planDigest !== expectedDigest) {
+      fail('PLAN_CONFLICT', 'Plan digest mismatch')
+    }
+    if (Number.isFinite(active.expiresAt) && Date.now() >= active.expiresAt) {
+      fail('PLAN_EXPIRED', 'Plan has expired; preview a new plan before applying')
+    }
   }
   const result = await fn()
   if (record) {
@@ -1225,10 +1235,29 @@ async function main() {
   }
 
   if (rawAction === 'plan') {
+    if (args[0] === 'pending' || args[0] === 'show') {
+      if (args.length > 1) fail('INVALID_REQUEST', `plan ${args[0]} takes no extra arguments`)
+      console.log(JSON.stringify(await requestConsole(stateDir, 'plan.pending', [])))
+      return
+    }
+    if (args[0] === 'cancel') {
+      if (args.length > 2) fail('INVALID_REQUEST', 'plan cancel accepts at most one PLAN_ID')
+      const cancelled = await requestConsole(stateDir, 'plan.cancel', args[1] ? [args[1]] : [])
+      if (args[1]) {
+        const records = readPlanStore(stateDir)
+        const idx = records.findIndex(item => item && item.id === args[1])
+        if (idx >= 0) {
+          records[idx] = { ...records[idx], used: true, cancelledAt: Date.now() }
+          writePrivateJson(plansFilePath(stateDir), records)
+        }
+      }
+      console.log(JSON.stringify(cancelled))
+      return
+    }
     if (args.length < 2) fail('INVALID_REQUEST', 'plan requires <mode> and at least one package ID')
     const [modeRaw, ...items] = args
     const mode = modeRaw === 'upgrade' ? 'update' : modeRaw
-    const rawPlan = await requestConsole(stateDir, 'plan', [mode, ...items])
+    const rawPlan = await requestConsole(stateDir, 'plan', [mode, ...items], undefined, { ttlMs })
     const plan = await recordCliPlan(stateDir, rawPlan, ttlMs)
     console.log(JSON.stringify(plan))
     return
@@ -1241,7 +1270,13 @@ async function main() {
     }
     const planId = args[0]
     const result = await verifyAndConsumeCliPlan(stateDir, planId, values['plan-digest'], () =>
-      requestConsole(stateDir, 'apply', [planId]),
+      requestConsole(
+        stateDir,
+        'apply',
+        [planId],
+        undefined,
+        values['plan-digest'] ? { planDigest: values['plan-digest'] } : undefined,
+      ),
     )
     console.log(JSON.stringify(result))
     return

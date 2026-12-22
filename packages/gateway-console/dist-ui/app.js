@@ -102,6 +102,8 @@ const ACTION_LABELS = Object.freeze({
   session: '建立浏览器管理会话',
   profile: '生成变更计划预览',
   plan: '生成变更计划预览',
+  'plan.pending': '读取待确认变更计划',
+  'plan.cancel': '取消待确认变更计划',
   apply: '校验并应用变更计划',
   import: '导入并验签离线发行包',
   refresh: '同步发行源目录',
@@ -324,6 +326,10 @@ function normalizeSnapshot(raw) {
     raw.capabilities && typeof raw.capabilities === 'object' && !Array.isArray(raw.capabilities)
       ? raw.capabilities
       : {}
+  const pendingPlan =
+    raw.pendingPlan && typeof raw.pendingPlan === 'object' && !Array.isArray(raw.pendingPlan)
+      ? raw.pendingPlan
+      : null
 
   return {
     status: typeof raw.status === 'string' ? raw.status : null,
@@ -345,6 +351,7 @@ function normalizeSnapshot(raw) {
     routes,
     grants,
     remote,
+    pendingPlan,
     history,
     capabilities,
   }
@@ -753,6 +760,7 @@ const permissionsText = values =>
 const codeTag = value => `<code>${escapeHtml(value)}</code>`
 const displayName = id => escapeHtml(DISPLAY_NAMES[id] ?? id)
 const emptyState = text => `<p class="empty">${escapeHtml(text)}</p>`
+const capBadge = (kind, text) => `<span class="badge cap-badge cap-${escapeHtml(kind)}">${escapeHtml(text)}</span>`
 const panel = (title, body, action = '') =>
   `<article><div class="heading"><h2>${escapeHtml(title)}</h2>${action}</div>${body}</article>`
 
@@ -763,7 +771,9 @@ function renderTable(headers, rows, fallback = '当前没有记录') {
 }
 
 const bundleTools = () =>
-  `<div class="tools">${actionButton('import', '导入离线包')}${actionButton('refresh', '同步发行源')}</div>` +
+  `<div class="tools">${capBadge('cli-only', '导入仅限本机 CLI')}` +
+  `<button type="button" data-action="import" data-id="" data-surface="local-cli-only" title="仅限本机 CLI：unigateway import &lt;bundle&gt;">导入离线包</button>` +
+  `${actionButton('refresh', '同步发行源')}</div>` +
   `<input id="bundle" aria-label="选择签名离线包" type="file" hidden>`
 
 function renderNav(activePage) {
@@ -802,6 +812,28 @@ function renderStateBanner(derived) {
   </section>`
 }
 
+function renderPendingPlanBanner(state) {
+  const pending = state?.pendingPlan
+  if (!pending || !pending.id) return ''
+  const changes = Array.isArray(pending.changes) ? pending.changes : []
+  const targetsText = changes.map(c => `${c.id} (${c.from ?? '—'} -> ${c.to ?? '移除'})`).join('、') || '无'
+  const sourceLabel = pending.createdBy === 'cli' ? 'CLI 发起' : pending.createdBy === 'browser-ui' ? '浏览器发起' : '待确认'
+  return `<section id="pending-plan-panel" class="pending-plan-card" data-plan-id="${escapeHtml(pending.id)}" aria-label="待确认变更计划">
+    <div class="state-head">
+      <div class="state-title-wrap">
+        <span class="state-pill tone-info">待确认计划</span>
+        <h2>${escapeHtml(pending.mode ?? 'plan')} · ${escapeHtml(sourceLabel)}</h2>
+      </div>
+      <div class="tools">
+        ${actionButton('inspect-pending', '检查并确认计划', pending.id, 'primary')}
+        ${actionButton('cancel-pending', '放弃待确认计划', pending.id)}
+      </div>
+    </div>
+    <p class="state-summary">计划 ID：<code id="pending-plan-id">${escapeHtml(pending.id)}</code>${pending.planDigest ? ` · 摘要：<code>${escapeHtml(pending.planDigest.slice(0, 16))}…</code>` : ''}</p>
+    <p class="panel-note">受影响变更：${escapeHtml(targetsText)} · 所需权限：${permissionsText(pending.permissions)}</p>
+  </section>`
+}
+
 function renderOnboarding(state) {
   const cards = Object.entries(state.profiles).map(([name, pkgs], i) => `
     <label class="choice">
@@ -832,20 +864,22 @@ function renderOnboarding(state) {
 function renderServices(state) {
   return panel(
     '本机引擎',
-    renderTable(
-      ['名称', '版本', '状态', '操作'],
-      state.engines.map(e => [
-        `<strong>${displayName(e.id)}</strong>`,
-        escapeHtml(e.version ?? '—'),
-        badge(e.status),
-        e.status === 'not-installed'
-          ? actionButton('plan', '安装', 'install ' + e.id)
-          : (e.alive
-              ? actionButton('stop', '停止', e.id) + actionButton('restart', '重启', e.id)
-              : actionButton('start', '启动', e.id)) + actionButton('probe', '探测', e.id),
-      ]),
-      '部署配置尚未指定可管理的引擎。',
-    ),
+    `<p class="panel-note">${capBadge('cli-only', '启停仅限本机 CLI')} <code>unigateway start|stop|restart &lt;id&gt;</code> · 浏览器支持状态查看、安装计划与 <code>probe</code> 健康探测。</p>` +
+      renderTable(
+        ['名称', '版本', '状态', '操作'],
+        state.engines.map(e => [
+          `<strong>${displayName(e.id)}</strong>`,
+          escapeHtml(e.version ?? '—'),
+          badge(e.status),
+          e.status === 'not-installed'
+            ? actionButton('plan', '安装', 'install ' + e.id)
+            : (e.alive
+                ? actionButton('stop', '停止', e.id) + actionButton('restart', '重启', e.id)
+                : actionButton('start', '启动', e.id)) + actionButton('probe', '探测', e.id),
+        ]),
+        '部署配置尚未指定可管理的引擎。',
+      ),
+    capBadge('cli-only', '控制仅限 CLI'),
   )
 }
 
@@ -863,6 +897,7 @@ function renderReports(state) {
     return panel(
       DISPLAY_NAMES[e.id] ?? e.id,
       `<div class="facts">${escapeHtml(facts)}</div>${alert}${renderTable(['能力', '结果', '处理建议'], issues, '未报告单项能力。')}`,
+      capBadge('readonly', '只读诊断'),
     )
   }).join('')
 }
@@ -908,15 +943,16 @@ function renderAccess(state) {
   return (
     panel(
       '按操作授权',
-      options
+      (options
         ? `<form id="grant">
             <label>用户 ID<input name="userId" required></label>
             <label>工作区 ID<input name="workspaceId" placeholder="可选"></label>
             <label>任务 ID<input name="taskId" placeholder="需指定工作区"></label>
             <label>业务操作<select name="operationId">${options}</select></label>
             <button type="submit" class="primary">授予权限</button>
-          </form><small>留空工作区将覆盖该用户的所有工作区。本次新增授权仅在当前进程生效。</small>`
-        : emptyState('请先运行一个已声明业务操作的服务。'),
+          </form><small>留空工作区将覆盖该用户的所有工作区。实时守护进程中授权签发与撤销仅限本机 CLI（<code>unigateway grant / revoke</code>）。</small>`
+        : emptyState('请先运行一个已声明业务操作的服务。')),
+      capBadge('cli-only', '签发/撤销仅限本机 CLI'),
     ) +
     panel(
       '当前授权',
@@ -930,6 +966,7 @@ function renderAccess(state) {
           actionButton('revoke', '撤销', g.id),
         ]),
       ),
+      capBadge('readonly', '只读视图'),
     )
   )
 }
@@ -984,6 +1021,7 @@ function renderWorkspaceContent(page, state, derived) {
             permissionsText(r.permissions),
           ]),
         ),
+        capBadge('readonly', '只读视图'),
       ),
     权限: () => renderAccess(state),
     日志: () => renderLogs(state),
@@ -1006,22 +1044,24 @@ function renderWorkspaceContent(page, state, derived) {
     远端连接: () =>
       panel(
         '预配置的远端',
-        renderTable(
-          ['名称', '网络', '路由', '操作'],
-          state.remote.map(r => [
-            displayName(r.id),
-            r.connected ? '可达' : '未连通',
-            r.attached ? '已接入' : '未接入',
-            actionButton(r.attached ? 'disconnect' : 'connect', r.attached ? '断开' : '连接', r.id) +
-              actionButton('probe', '探测', r.id),
-          ]),
-          '当前没有预配置的远端。请由本机管理员提供地址和授权范围。',
-        ),
+        `<p class="panel-note">${capBadge('cli-only', '接入/断开仅限本机 CLI')} <code>unigateway connect|disconnect &lt;id&gt;</code> · 浏览器支持状态查看与 <code>probe</code> 探测。</p>` +
+          renderTable(
+            ['名称', '网络', '路由', '操作'],
+            state.remote.map(r => [
+              displayName(r.id),
+              r.connected ? '可达' : '未连通',
+              r.attached ? '已接入' : '未接入',
+              actionButton(r.attached ? 'disconnect' : 'connect', r.attached ? '断开' : '连接', r.id) +
+                actionButton('probe', '探测', r.id),
+            ]),
+            '当前没有预配置的远端。请由本机管理员提供地址和授权范围。',
+          ),
+        capBadge('readonly', '只读与探测'),
       ),
   }
 
   const renderer = views[page] ?? views.概览
-  return banner + renderer()
+  return banner + renderPendingPlanBanner(state) + renderer()
 }
 
 // --- src/main.js ---
@@ -1133,6 +1173,23 @@ async function run(work, label = '正在处理管理请求', triggerEl = null) {
     lastFailedTask = null
   } catch (error) {
     if (dialog.open) dialog.close()
+    if (error?.code === 'PLAN_CONFLICT' || error?.code === 'PLAN_EXPIRED') {
+      try {
+        const latest = await api.request('status')
+        snapshot = normalizeSnapshot(latest)
+        lastError = null
+        lastFailedTask = null
+        render()
+        setNotice(`${error?.message ?? '变更计划冲突'} 已自动刷新最新状态。`, false)
+        return
+      } catch (refreshError) {
+        lastError = refreshError
+        lastFailedTask = retryRunner
+        render()
+        setNotice(refreshError?.message ?? '操作未完成，请重试。', true)
+        return
+      }
+    }
     lastError = error
     lastFailedTask = retryRunner
     render()
@@ -1156,10 +1213,10 @@ dialog.addEventListener('close', () => {
   lastFocusedBeforeDialog = null
 })
 
-async function preview(args, triggerEl) {
-  const plan = await api.request('plan', args)
-  const remove = args[0] === 'remove'
+function showPlanDialog(plan, triggerEl) {
+  const remove = plan.mode === 'remove'
   const starts =
+    !remove &&
     Array.isArray(plan.changes) &&
     snapshot &&
     plan.changes.some(p => snapshot.engines.some(engine => engine.id === p.id))
@@ -1170,6 +1227,13 @@ async function preview(args, triggerEl) {
 
   $('#dialog-title').textContent = remove ? '确认卸载' : '检查安装计划'
   $('#details').innerHTML =
+    `<p>计划 ID　<code id="dialog-plan-id">${escapeHtml(plan.id)}</code></p>` +
+    (plan.planDigest
+      ? `<p>计划摘要　<code id="dialog-plan-digest">${escapeHtml(plan.planDigest)}</code></p>`
+      : '') +
+    (plan.createdBy
+      ? `<p>发起端　<code>${escapeHtml(plan.createdBy === 'cli' ? 'CLI' : '浏览器 UI')}</code></p>`
+      : '') +
     renderTable(
       ['组件', '当前版本', '目标版本', '依赖', '权限'],
       (plan.changes ?? []).map(row => [
@@ -1188,14 +1252,30 @@ async function preview(args, triggerEl) {
     `<p>受影响组件　${escapeHtml((plan.affected ?? []).join('、'))}</p>` +
     `<small>${remove ? '只移除受管文件，保留工作区和用户数据。' : '安装不会自动授予调用权限。'}</small>`
 
-  $('#accept').textContent = remove ? '确认卸载' : starts ? '确认安装并启动' : '确认安装'
-  $('#accept').onclick = () =>
+  const acceptBtn = $('#accept')
+  acceptBtn.disabled = false
+  acceptBtn.textContent = remove ? '确认卸载' : starts ? '确认安装并启动' : '确认安装'
+  let submitting = false
+  acceptBtn.onclick = () => {
+    if (submitting || busyDepth > 0) return
+    submitting = true
+    acceptBtn.disabled = true
     run(async () => {
       dialog.close()
       await api.request('apply', [plan.id])
       await refresh()
-    }, ACTION_LABELS.apply)
+    }, ACTION_LABELS.apply).finally(() => {
+      submitting = false
+      acceptBtn.disabled = false
+    })
+  }
   openDialog(triggerEl)
+}
+
+async function preview(args, triggerEl) {
+  const plan = await api.request('plan', args)
+  if (snapshot) snapshot = { ...snapshot, pendingPlan: plan }
+  showPlanDialog(plan, triggerEl)
 }
 
 async function dispatch(action, id, triggerEl) {
@@ -1223,6 +1303,20 @@ async function dispatch(action, id, triggerEl) {
     }
     case 'plan':
       return preview(id.split(' '), triggerEl)
+    case 'inspect-pending': {
+      const pendingRes = await api.request('plan.pending')
+      const pendingPlan = pendingRes?.pendingPlan ?? snapshot?.pendingPlan
+      if (!pendingPlan) {
+        await refresh()
+        setNotice('当前没有待确认的变更计划（可能已被其他端确认或取消）。', false)
+        return
+      }
+      if (snapshot) snapshot = { ...snapshot, pendingPlan }
+      return showPlanDialog(pendingPlan, triggerEl)
+    }
+    case 'cancel-pending':
+      await api.request('plan.cancel', id ? [id] : [])
+      return refresh()
     case 'import':
       return $('#bundle')?.click()
     case 'export': {
@@ -1318,11 +1412,19 @@ document.addEventListener('submit', event => {
 refreshBtn.onclick = () => run(refresh, ACTION_LABELS.status, refreshBtn)
 $('#cancel').onclick = () => dialog.close()
 
-run(async () => {
+async function initFromHashOrRefresh() {
   if (location.hash && location.hash.length > 1) {
     const nonce = location.hash.slice(1)
     history.replaceState(null, '', location.pathname + location.search)
     await api.exchangeNonce(nonce)
   }
   await refresh()
-}, ACTION_LABELS.status)
+}
+
+window.addEventListener('hashchange', () => {
+  if (location.hash && location.hash.length > 1) {
+    run(initFromHashOrRefresh, ACTION_LABELS.session)
+  }
+})
+
+run(initFromHashOrRefresh, ACTION_LABELS.status)

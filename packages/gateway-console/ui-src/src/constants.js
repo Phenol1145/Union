@@ -99,6 +99,8 @@ export const ACTION_LABELS = Object.freeze({
   session: '建立浏览器管理会话',
   profile: '生成变更计划预览',
   plan: '生成变更计划预览',
+  'plan.pending': '读取待确认变更计划',
+  'plan.cancel': '取消待确认变更计划',
   apply: '校验并应用变更计划',
   import: '导入并验签离线发行包',
   refresh: '同步发行源目录',
