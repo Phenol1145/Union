@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { downloadArtifact } from './shared'
 import { ref } from 'vue'
 import { FileText, Download, AlertTriangle, RotateCcw } from 'lucide-vue-next'
 import {
@@ -22,11 +23,30 @@ const pendingTargetFormat = ref<UniOfficeExportFormat>('md')
 const statusMessage = ref('')
 const errorMessage = ref('')
 
+async function openLocalFile(event: Event) {
+  const file = (event.target as HTMLInputElement).files?.[0]
+  if (!file) return
+  errorMessage.value = ''
+  pendingLossy.value = null
+  try {
+    activeDoc.value = await ownService.openFile({
+      docId: crypto.randomUUID(), fileName: file.name, content: await file.arrayBuffer(),
+    })
+    draftText.value = activeDoc.value.rawText
+    statusMessage.value = `已导入 ${file.name}`
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : String(error)
+  }
+}
+
 async function openSample(kind: 'docx' | 'md' | 'pdf') {
   errorMessage.value = ''
   pendingLossy.value = null
   try {
-    if (kind === 'docx') {
+    const existing = ownService.listDocuments().find(d => d.docId === 'office:' + ({ docx: 'sample-report.docx', md: 'notes.md', pdf: 'sample-paper.pdf' })[kind])
+    if (existing) {
+      activeDoc.value = ownService.reopenOffline(existing.docId)
+    } else if (kind === 'docx') {
       const bytes = await buildSampleDocxBytes({ includeTable: true, includeComments: true })
       activeDoc.value = await ownService.openFile({ fileName: 'sample-report.docx', content: bytes, format: 'docx' })
     } else if (kind === 'pdf') {
@@ -82,8 +102,9 @@ function requestExport(targetFormat: UniOfficeExportFormat, confirmed = false) {
     statusMessage.value = '等待用户确认有损导出提示'
     return
   }
+  downloadArtifact(result.artifact)
   pendingLossy.value = null
-  statusMessage.value = `已导出 ${result.artifact.fileName} (SHA-256: ${result.artifact.sha256.slice(0, 12)}…)`
+  statusMessage.value = `已请求下载 ${result.artifact.fileName} (SHA-256: ${result.artifact.sha256.slice(0, 12)}…)`
 }
 </script>
 
@@ -95,6 +116,7 @@ function requestExport(targetFormat: UniOfficeExportFormat, confirmed = false) {
         <h3>UniOffice 文档预览与离线重开</h3>
       </div>
       <div class="actions">
+        <input type="file" aria-label="打开本地文档" accept=".docx,.xlsx,.pptx,.pdf,.md,.csv,.udoc" @change="openLocalFile" />
         <button type="button" class="mini-btn" data-testid="unioffice-sample-docx" @click="openSample('docx')">DOCX 样本</button>
         <button type="button" class="mini-btn" data-testid="unioffice-sample-pdf" @click="openSample('pdf')">PDF 样本</button>
         <button type="button" class="mini-btn" data-testid="unioffice-sample-md" @click="openSample('md')">MD 样本</button>
@@ -106,6 +128,9 @@ function requestExport(targetFormat: UniOfficeExportFormat, confirmed = false) {
 
     <div v-if="activeDoc" class="doc-body">
       <div class="meta-line">
+        <select aria-label="已保存的文档" :value="activeDoc.docId" @change="activeDoc = ownService.reopenOffline(($event.target as HTMLSelectElement).value); draftText = activeDoc.rawText; pendingLossy = null">
+          <option v-for="item in ownService.listDocuments()" :key="item.docId" :value="item.docId">{{ item.fileName }}</option>
+        </select>
         <strong>{{ activeDoc.title }}</strong>
         <code>{{ activeDoc.format.toUpperCase() }} · v{{ activeDoc.revision }} · {{ activeDoc.offlineCached ? '离线可重开' : '在线' }}</code>
       </div>

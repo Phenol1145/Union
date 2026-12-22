@@ -32,6 +32,7 @@ import {
   DynamicViewHostManager,
   type DynamicCatalogInput,
   type InstallDynamicViewOptions,
+  type UpdateDynamicViewOptions,
   type MountDynamicViewOptions,
 } from './dynamicViews.js'
 import {
@@ -146,6 +147,16 @@ function renderErrorFallbackHtml(options: {
 </body>
 </html>`
 }
+
+const NAVIGATION_TARGETS = new Set([
+  'list.focusDown', 'list.focusUp', 'list.collapse', 'list.select',
+  'unimap.navLeft', 'unimap.navRight', 'unimap.navUp', 'unimap.navDown',
+  'unimap.addChildNode', 'unimap.addSiblingNode', 'unimap.editNode',
+  'workbench.action.focusFirstEditorGroup', 'workbench.action.focusSecondEditorGroup',
+  'workbench.action.focusSideBar', 'workbench.action.focusAuxiliaryBar',
+  'workbench.action.terminal.focus', 'workbench.action.toggleSidebarVisibility',
+  'workbench.action.togglePanel', 'workbench.action.toggleAuxiliaryBar', 'workbench.action.toggleZenMode',
+])
 
 export class SingleHostKernel {
   readonly #adapter: VscodeHostAdapter
@@ -317,6 +328,7 @@ export class SingleHostKernel {
     }
 
     const uiFacade = Object.freeze({
+      extensionPath: this.#adapter.extensionPath,
       getModuleMetadata: (rawId: string) => {
         const { shortId } = normalizeModuleId(rawId)
         const registry = this.#moduleEntries.get(shortId)
@@ -337,10 +349,17 @@ export class SingleHostKernel {
       }): VscodeWebviewPanelLike => {
         const panel = this.#adapter.createWebviewPanel(opts.viewType, opts.title, {
           enableScripts: false,
+          ...(['unistorage.dataset-editor', 'unidataset.dataset-editor'].includes(opts.viewType)
+            ? { retainContextWhenHidden: true } : {}),
         })
         panel.webview.options = { enableScripts: false }
         panel.webview.html = opts.html
         return panel
+      },
+      forwardNavigation: async (id: string) => {
+        // Keep this adapter restricted to the existing navigation targets.
+        if (!NAVIGATION_TARGETS.has(id)) throw new Error('Unsupported navigation target')
+        return this.#adapter.executeCommand(id)
       },
       showNotification: async (message: string): Promise<void> => {
         await this.#adapter.showInformationMessage(message)
@@ -587,15 +606,29 @@ export class SingleHostKernel {
 
     // Register lightweight document/language listeners (0 feature modules loaded on empty window)
     this.#disposables.push(
-      this.#adapter.onDidOpenTextDocument((doc) => {
-        void this.#handleTextDocumentOpened(doc)
-      }),
+      this.#adapter.onDidOpenTextDocument((doc) => this.#handleTextDocumentOpened(doc)),
     )
+    const bus = this.#frontendServices.bus
+    if (this.#adapter.onDidChangeDocument) {
+      this.#disposables.push(this.#adapter.onDidChangeDocument(doc => {
+        const current = bus.getDocument({ uri: doc.uri.toString(), fsPath: doc.uri.fsPath, scheme: doc.uri.scheme })
+        if (!current || !doc.getText) return
+        const content = doc.getText()
+        if (content !== current.content || current.dirty !== doc.isDirty) {
+          bus.updateDocument(current.docKey, { content, dirty: doc.isDirty })
+        }
+      }))
+    }
+    if (this.#adapter.onDidCloseDocument) {
+      this.#disposables.push(this.#adapter.onDidCloseDocument(doc => {
+        const current = bus.getDocument({ uri: doc.uri.toString(), fsPath: doc.uri.fsPath, scheme: doc.uri.scheme })
+        if (current) bus.closeDocument(current.docKey)
+      }))
+    }
     this.#disposables.push(
       this.#adapter.onDidChangeActiveTextEditor((editor) => {
-        if (editor?.document) {
-          void this.#handleTextDocumentOpened(editor.document)
-        }
+        if (bus.activeDocument?.uri !== editor?.document.uri.toString()) bus.clearActiveDocument()
+        if (editor?.document) return this.#handleTextDocumentOpened(editor.document)
       }),
     )
     this.#disposables.push(
@@ -684,6 +717,24 @@ export class SingleHostKernel {
             throw new Error('DynamicViewHostManager unavailable (no dynamicViewsRoot configured)')
           }
           return mgr.installFromCatalog(opts.catalog, opts.install)
+        },
+      ],
+      [
+        'union.dynamicViews.updateOffline',
+        async (request: unknown) => {
+          const { catalog, update } = (request ?? {}) as { catalog?: DynamicCatalogInput; update?: UpdateDynamicViewOptions }
+          if (catalog?.kind !== 'offline' || !update?.packageId) throw new Error('Expected an offline update bundle and packageId')
+          const mgr = await this.getOrLoadExistingDynamicViewManager()
+          if (!mgr) throw new Error('No installed dynamic views')
+          return mgr.updateFromCatalog(catalog, update)
+        },
+      ],
+      [
+        'union.dynamicViews.rollback',
+        async (packageId: unknown) => {
+          const mgr = await this.getOrLoadExistingDynamicViewManager()
+          if (!mgr) throw new Error('No installed dynamic views')
+          return mgr.rollbackView(String(packageId ?? ''))
         },
       ],
       [
@@ -1439,6 +1490,8 @@ export class SingleHostKernel {
         await this.#frontendHost.invokeContribution('customEditor', viewType, {
           uri: uriStr,
           fsPath: document.uri.fsPath,
+          extensionPath: this.#adapter.extensionPath,
+          document,
           webviewPanel,
           token,
         })
@@ -1455,6 +1508,8 @@ export class SingleHostKernel {
   }
 
   async #handleTextDocumentOpened(doc: {
+    readonly isDirty?: boolean
+    readonly isClosed?: boolean
     readonly languageId: string
     readonly uri: { readonly scheme: string; readonly fsPath: string; toString(): string }
     getText?: () => string
@@ -1479,15 +1534,26 @@ export class SingleHostKernel {
     }
 
     try {
+      const bus = this.#frontendServices.bus
+      const epoch = bus.activeWorkspace.epoch
       await this.ensureModuleActivated(owner.canonicalId, `language:${doc.languageId}`)
-      this.#frontendServices.bus.openDocument({
-        uri: doc.uri.toString(),
-        fsPath: doc.uri.fsPath,
-        scheme: doc.uri.scheme,
-        languageId: doc.languageId,
-        ownerModuleId: owner.canonicalId,
-        content: doc.getText ? doc.getText() : undefined,
-      })
+      if (doc.isClosed || epoch !== bus.activeWorkspace.epoch || this.#stateStore.isDisabled(owner.shortId)) return
+      const identity = { uri: doc.uri.toString(), fsPath: doc.uri.fsPath, scheme: doc.uri.scheme }
+      const current = bus.getDocument(identity)
+      const content = doc.getText?.()
+      // Read focus after activation. A background open or late load must never
+      // steal selection from a newer foreground editor.
+      const activate = this.#adapter.activeTextEditor?.document === doc
+      if (!current) {
+        const opened = bus.openDocument({ ...identity, languageId: doc.languageId,
+          ownerModuleId: owner.canonicalId, content, activate })
+        if (doc.isDirty) bus.updateDocument(opened.docKey, { dirty: true })
+      } else {
+        if (content !== undefined && (content !== current.content || current.dirty !== !!doc.isDirty)) {
+          bus.updateDocument(current.docKey, { content, dirty: !!doc.isDirty })
+        }
+        if (activate && bus.activeDocument?.docKey !== current.docKey) bus.setActiveDocument(current.docKey)
+      }
       const stats = this.#safeGetLoadStats(owner.canonicalId)
       this.#recordTrace({
         trigger: `language:${doc.languageId}`,

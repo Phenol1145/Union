@@ -80,10 +80,11 @@ def main() -> int:
 
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            context = browser.new_context(viewport={"width": 1360, "height": 860})
+            browser = p.chromium.launch(headless=True, args=[
+                '--password-store=basic', '--use-mock-keychain', '--disable-background-networking', '--disable-sync'])
+            context = browser.new_context(service_workers='block', permissions=[], viewport={"width": 1360, "height": 860})
             # 隔离宿主机可能存在的默认 47290 端口服务，避免读取个人 Vault，确保纯离线独立校验
-            context.route("http://127.0.0.1:47290/**", lambda route: route.abort())
+            context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(f"http://127.0.0.1:{port}/") else route.abort())
             page = context.new_page()
 
             def on_request(req) -> None:

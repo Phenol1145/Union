@@ -48,6 +48,7 @@ export const moduleId = 'unikeys'
 export const canonicalId = 'union.unikeys'
 
 interface VscodeUiHostFacade {
+  forwardNavigation(id: string): Promise<unknown>
   getModuleMetadata(moduleId: string): {
     readonly registry: ManifestModuleRegistryEntry
     readonly viewTypes: Readonly<Record<string, 'tree' | 'webview'>>
@@ -656,11 +657,39 @@ export async function setup(api: SubpluginApi): Promise<void> {
     api.registerContribution('command', cmdId, handler)
   }
 
+  const navigation: Record<string, string> = {
+    sidebarNavDown: 'list.focusDown', sidebarNavUp: 'list.focusUp',
+    sidebarNavCollapse: 'list.collapse', sidebarNavExpand: 'list.select',
+    mindmapNavLeft: 'unimap.navLeft', mindmapNavRight: 'unimap.navRight',
+    mindmapNavUp: 'unimap.navUp', mindmapNavDown: 'unimap.navDown',
+    mindmapAddChild: 'unimap.addChildNode', mindmapAddSibling: 'unimap.addSiblingNode',
+    mindmapEditNode: 'unimap.editNode',
+    'browse.down': 'workbench.action.terminal.focus',
+    'browse.up': 'workbench.action.focusFirstEditorGroup',
+    'browse.toggleSidebar': 'workbench.action.toggleSidebarVisibility',
+    'browse.togglePanel': 'workbench.action.togglePanel',
+    'browse.toggleAuxbar': 'workbench.action.toggleAuxiliaryBar',
+    'browse.zen': 'workbench.action.toggleZenMode',
+  }
+
   for (const cmdId of registry.commands) {
     if (cmdId in customCommands) continue
     api.registerContribution('command', cmdId, async (...args: unknown[]) => {
       ensureKeybindingsRegistered()
       lastAction = { command: cmdId, at: Date.now() }
+      const action = cmdId.slice('unikeys.'.length)
+      let target = navigation[action]
+      if (action === 'browse.left') {
+        target = vectorState.W4 === 2 || vectorState.W2 === 2
+          ? 'workbench.action.focusFirstEditorGroup' : 'workbench.action.focusSideBar'
+      } else if (action === 'browse.right') {
+        target = vectorState.W3 === 2 ? 'workbench.action.focusFirstEditorGroup'
+          : vectorState.W2 > 0 ? 'workbench.action.focusSecondEditorGroup' : 'workbench.action.focusAuxiliaryBar'
+      }
+      if (target) {
+        const result = await ui.forwardNavigation(target)
+        if (result && typeof result === 'object' && 'ok' in result && !result.ok) return result
+      }
       return {
         ok: true,
         moduleId,

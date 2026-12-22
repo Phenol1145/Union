@@ -1,5 +1,10 @@
 <template>
   <div class="desktop-shell" :data-theme="session.theme">
+    <div v-for="draft in workbenchDrafts" :key="draft.key" role="alert" class="draft-banner" data-testid="native-save-error">
+      <span>{{ draft.message }}</span>
+      <button @click="downloadDraft(draft.data)">下载草稿</button>
+      <button @click="discardDraft(draft.key)">丢弃草稿</button>
+    </div>
     <!-- 顶部 Union Workbench 命令与状态栏 -->
     <header class="workbench-bar" @keydown.stop>
       <div class="bar-left">
@@ -235,6 +240,7 @@
         <AllModulesWorkbench
           v-else-if="activeWorkbenchModuleId"
           :module-id="activeWorkbenchModuleId"
+          :disabled-modules="session.disabledModules"
           :workspace-id="session.activeWorkspaceId"
           :runtime-stats="activeModuleStats"
           @select-module="(id) => openModuleEntry(id, { preferWorkflowStage: true })"
@@ -502,7 +508,7 @@
               class="ws-row"
               :class="{ active: ws.id === session.activeWorkspaceId }"
             >
-              <button class="ws-select-btn" @click="handleSwitchWorkspace(ws.id); workspaceModalOpen = false">
+              <button class="ws-select-btn" @click="handleSwitchWorkspace(ws.id)">
                 <strong>{{ ws.name }}</strong>
                 <span>{{ ws.kind === 'gateway' ? 'UniGateway Vault' : '本地离线工作区' }}</span>
               </button>
@@ -730,7 +736,8 @@ import {
   Terminal,
   X,
 } from 'lucide-vue-next'
-import { activeDatasetVol, db, documentService, resetVolBackend } from '@/services/db'
+import { dismissWorkbenchDraft, waitForWorkbenchWrites, workbenchDrafts } from '@/services/workbenchWrites'
+import { bindLocalWorkspace, documentService, resetVolBackend } from '@/services/db'
 import {
   DEFAULT_GATEWAY_URL,
   GatewayRpcError,
@@ -766,6 +773,7 @@ import {
   getActiveTab,
   getActiveWorkspaceState,
   loadWorkbenchSession,
+  navIdForTabKind,
   openDocumentTab,
   removeWorkspaceEntry,
   saveWorkbenchSession,
@@ -792,6 +800,15 @@ const App = defineAsyncComponent(() => import('@/App.vue'))
 const AllModulesWorkbench = defineAsyncComponent(() => import('./shell/AllModulesWorkbench.vue'))
 
 const session = reactive(loadWorkbenchSession())
+const switchKey = 'union:workbench:pending-switch'
+const requestedWorkspace = sessionStorage.getItem(switchKey)
+if (requestedWorkspace) {
+  switchWorkspaceEntry(session, requestedWorkspace)
+  sessionStorage.removeItem(switchKey)
+}
+if (session.workspaces.find(w => w.id === session.activeWorkspaceId)?.kind === 'local') {
+  bindLocalWorkspace(session.activeWorkspaceId)
+}
 const dsStore = useDatasetStore()
 const litStore = useLiteratureStore()
 const panelRegistry = createWorkbenchPanelRegistry({
@@ -808,7 +825,7 @@ const activeTab = computed(() => getActiveTab(session))
 const selectedInspectModuleId = ref<string | null>(null)
 const activeWorkbenchModuleId = ref<string | null>(null)
 const activeModuleStats = ref<SubpluginLoadStats | null>(null)
-const allModulesExpanded = ref(false)
+const allModulesExpanded = ref(sessionStorage.getItem('union:workbench:expanded') === '1')
 const newTabMenuOpen = ref(false)
 
 const commandPaletteOpen = ref(false)
@@ -1158,6 +1175,9 @@ async function openModuleEntry(moduleId: string, options: { preferWorkflowStage?
   }
   selectedInspectModuleId.value = null
   await activateRegistryModuleSafely(mod.id)
+  if (mod.batch === 'research' && !session.disabledModules.includes('unipapers')) await litStore.load()
+  if (mod.batch === 'data' && !session.disabledModules.includes('unidata')) await dsStore.load()
+  if (session.disabledModules.includes(mod.id)) return
 
   if (!options.preferWorkflowStage && mod.documentKind) {
     activeWorkbenchModuleId.value = null
@@ -1271,7 +1291,15 @@ async function closeActiveTab() {
   await handleCloseTab(activeTab.value.id)
 }
 
+function disabledDocument(kind: DocumentTabKind) {
+  const id = navIdForTabKind(kind)
+  if (!session.disabledModules.includes(id)) return false
+  selectedInspectModuleId.value = id
+  return true
+}
+
 async function createNewMindMap() {
+  if (disabledDocument('mindmap')) return
   selectedInspectModuleId.value = null
   activeWorkbenchModuleId.value = null
   const taskId = pushTask('新建思维导图', 'running')
@@ -1291,16 +1319,14 @@ async function createNewMindMap() {
 }
 
 async function createNewTable() {
+  if (disabledDocument('table')) return
   selectedInspectModuleId.value = null
   activeWorkbenchModuleId.value = null
   const taskId = pushTask('新建表格数据集', 'running')
   try {
     await dsStore.load()
     const created = dsStore.create()
-    const snapshot = JSON.parse(JSON.stringify(created))
-    const vol = activeDatasetVol()
-    if (vol) await vol.saveDataset('tables', created.id, snapshot).catch(() => {})
-    if (typeof indexedDB !== 'undefined') await db.datasets.put(snapshot).catch(() => {})
+    await waitForWorkbenchWrites()
     openDocumentTab(session, { kind: 'table', docId: created.id, title: created.name })
     finishTask(taskId, 'completed', created.name)
   } catch (err) {
@@ -1309,6 +1335,7 @@ async function createNewTable() {
 }
 
 async function createNewLiterature() {
+  if (disabledDocument('literature')) return
   selectedInspectModuleId.value = null
   activeWorkbenchModuleId.value = null
   const taskId = pushTask('新建文献摘录', 'running')
@@ -1319,10 +1346,7 @@ async function createNewLiterature() {
       source: { title: '未命名文献' },
       text: '',
     })
-    const snapshot = JSON.parse(JSON.stringify(created))
-    const vol = activeDatasetVol()
-    if (vol) await vol.saveDataset('literature', created.id, snapshot).catch(() => {})
-    if (typeof indexedDB !== 'undefined') await db.literature.put(snapshot).catch(() => {})
+    await waitForWorkbenchWrites()
     openDocumentTab(session, { kind: 'literature', docId: created.id, title: created.name })
     finishTask(taskId, 'completed', created.name)
   } catch (err) {
@@ -1343,6 +1367,7 @@ function openLiteratureById(id: string, name: string) {
 }
 
 async function openSampleDocument(kind: DocumentTabKind) {
+  if (disabledDocument(kind)) return
   selectedInspectModuleId.value = null
   activeWorkbenchModuleId.value = null
   const taskId = pushTask(`打开本地${tabKindLabel(kind)}样本`, 'running')
@@ -1387,6 +1412,7 @@ async function openRecentDoc(entry: RecentDocEntry) {
 }
 
 function triggerFileImport() {
+  if (disabledDocument('mindmap')) return
   const input = document.createElement('input')
   input.type = 'file'
   input.accept = '.um,.olook,.json,.md,.xmind,.mm,.opml'
@@ -1410,6 +1436,18 @@ function triggerFileImport() {
 
 // ---------- 工作区切换与管理 ----------
 
+function downloadDraft(data: string) {
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }))
+  link.download = 'union-draft.json'
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+
+function discardDraft(key: string) {
+  if (window.confirm('确认丢弃这份未提交的草稿？')) dismissWorkbenchDraft(key)
+}
+
 function syncGatewayWorkspaceScope(ws: { id: string; gatewayUrl?: string }) {
   gatewayVol.switchWorkspace({
     workspaceId: ws.id,
@@ -1419,38 +1457,41 @@ function syncGatewayWorkspaceScope(ws: { id: string; gatewayUrl?: string }) {
   resetVolBackend()
 }
 
-function handleSwitchWorkspace(id: string) {
-  const ws = switchWorkspaceEntry(session, id)
-  if (!ws) return
-  selectedInspectModuleId.value = null
-  activeWorkbenchModuleId.value = null
-  mindMapMissingId.value = null
-  syncGatewayWorkspaceScope(ws)
-  pushTask('切换工作区', 'completed', ws.name)
-  const restoredTab = getActiveTab(session)
-  if (restoredTab?.kind === 'mindmap') {
-    void loadMindMapIntoStore(restoredTab.docId)
-  } else if (restoredTab?.kind === 'table') {
-    void dsStore.load()
-  } else if (restoredTab?.kind === 'literature') {
-    void litStore.load()
+async function switchToSession(next: typeof session) {
+  await waitForWorkbenchWrites()
+  if (!saveWorkbenchSession(next)) {
+    showSyncToast('无法保存工作区状态，切换已取消。', true)
+    return
   }
+  // Reload instead of rebinding live stores. In-flight events, credentials
+  // and any pending writes belong to the page that created them.
+  sessionStorage.setItem(switchKey, next.activeWorkspaceId)
+  sessionStorage.setItem('union:workbench:expanded', allModulesExpanded.value ? '1' : '0')
+  const url = new URL(location.href)
+  url.searchParams.delete('module')
+  url.searchParams.delete('sample')
+  history.replaceState(null, '', url)
+  location.reload()
+}
+
+function handleSwitchWorkspace(id: string) {
+  const next = JSON.parse(JSON.stringify(session)) as typeof session
+  if (switchWorkspaceEntry(next, id)) void switchToSession(next)
 }
 
 function handleCreateWorkspace() {
   const name = newWorkspaceName.value.trim()
   if (!name) return
-  const created = createWorkspaceEntry(session, { name, kind: 'local' })
-  newWorkspaceName.value = ''
-  selectedInspectModuleId.value = null
-  activeWorkbenchModuleId.value = null
-  workspaceModalOpen.value = false
-  syncGatewayWorkspaceScope(created)
-  pushTask('新建并切换工作区', 'completed', created.name)
+  const next = JSON.parse(JSON.stringify(session)) as typeof session
+  createWorkspaceEntry(next, { name, kind: 'local' })
+  void switchToSession(next)
 }
 
 function handleRemoveWorkspace(id: string) {
-  if (removeWorkspaceEntry(session, id)) {
+  if (session.activeWorkspaceId === id) {
+    const next = JSON.parse(JSON.stringify(session)) as typeof session
+    if (removeWorkspaceEntry(next, id)) void switchToSession(next)
+  } else if (removeWorkspaceEntry(session, id)) {
     pushTask('移除工作区', 'completed', id)
   }
 }
@@ -2022,6 +2063,16 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.draft-banner {
+  background: #fff3d6;
+  color: #7c2d12;
+  padding: 8px 12px;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  font-size: 13px;
+}
+.draft-banner button { text-decoration: underline; }
 .desktop-shell {
   display: flex;
   flex-direction: column;

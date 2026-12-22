@@ -1,5 +1,5 @@
 import * as crypto from 'crypto'
-import * as vscode from 'vscode'
+import type * as vscode from 'vscode'
 import {
     GatewayClientError,
     GatewayRemoteClient,
@@ -19,6 +19,7 @@ import {
 export const CLIENT_ID = `vscode-unistorage-${crypto.randomUUID().slice(0, 8)}`
 
 function readConfiguredUrl(section: string): string {
+    const vscode = require('vscode') as typeof import('vscode')
     const config = vscode.workspace.getConfiguration(section)
     const inspected = config.inspect<string>('serverUrl')
     const explicit = (
@@ -35,6 +36,7 @@ function readConfiguredUrl(section: string): string {
 }
 
 export function serverUrlFromConfig(): string {
+    const vscode = require('vscode') as typeof import('vscode')
     const primary = readConfiguredUrl('unistorage')
     if (primary) return primary
 
@@ -99,6 +101,7 @@ export function disposeGatewayClient(): void {
 }
 
 export function onGatewayEvent(handler: EventHandler): vscode.Disposable {
+    const vscode = require('vscode') as typeof import('vscode')
     const sub: EventSubscription = { handler, unsub: null }
     eventSubscriptions.add(sub)
     sub.unsub = gatewayClient().onEvent(handler)
@@ -119,8 +122,7 @@ export interface ServerSummary {
     productInfo: ProductInfoResult | null
 }
 
-export async function pingServer(): Promise<ServerSummary> {
-    const c = gatewayClient()
+export async function pingServer(c: GatewayRemoteClient = gatewayClient()): Promise<ServerSummary> {
     await c.ping()
     const [vaultInfo, matInfo, prodInfo] = await Promise.all([
         c.vault.info(),

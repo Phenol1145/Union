@@ -750,3 +750,71 @@ test('5. workspace isolation, module disable cleanup, and disabled-UniPapers jum
 test.after(() => {
   fs.rmSync(compileDir, { recursive: true, force: true })
 })
+
+test('a compressed two-page PDF is readable and annotatable, including after reopening', async t => {
+  const { deflateSync } = await import('node:zlib')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'union-real-pdf-'))
+  const file = path.join(dir,'test.pdf')
+  const chunks = ['%PDF-1.4\n']
+  const offsets = []
+  function object(content) {
+    offsets.push(chunks.join('').length)
+    chunks.push(offsets.length + ' 0 obj\n' + content + '\nendobj\n')
+  }
+  object('<< /Type /Catalog /Pages 2 0 R >>')
+  object('<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>')
+  for (const stream of [6,7]) {
+    object('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents '+stream+' 0 R >>')
+  }
+  object('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')
+  for (const word of ['ALPHA','BETA']) {
+    const data = deflateSync('BT /F1 12 Tf 50 750 Td ('+word+') Tj ET').toString('latin1')
+    object('<< /Length '+data.length+' /Filter /FlateDecode >>\nstream\n'+data+'\nendstream')
+  }
+  const xref = chunks.join('').length
+  chunks.push('xref\n0 8\n0000000000 65535 f \n', ...offsets.map(n=>String(n).padStart(10,'0')+' 00000 n \n'),
+    'trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n')
+  fs.writeFileSync(file, chunks.join(''), 'latin1')
+  const adapter = createMockVscodeAdapter()
+  const kernel = new SingleHostKernel({adapter, manifestReport, packageManifest,
+    builtinBaseDir: path.join(compileDir, 'dist'), draftStorageDir: path.join(dir,'drafts')})
+  await kernel.start()
+  t.after(async () => { await kernel.dispose(); fs.rmSync(dir, {recursive:true, force:true}) })
+  const provider = adapter.customEditors.get('unipapers.pdfViewer')
+  const doc = await provider.openCustomDocument({fsPath:file, scheme:'file', toString:()=> 'file://'+file},{},{})
+  const panel = adapter.createWebviewPanel('unipapers.pdfViewer','test.pdf')
+  let send
+  panel.webview.onDidReceiveMessage = fn => { send = fn; return {dispose(){}} }
+  await provider.resolveCustomEditor(doc,panel,{})
+  assert.match(panel.webview.html,/1 \/ 2/)
+  assert.match(panel.webview.html,/ALPHA/)
+  assert.doesNotMatch(panel.webview.html,/%PDF-1/)
+  await t.test('opening a second reader keeps both page controls live and independent', async () => {
+    const opened = await adapter.executeCommand('unipapers.openPdfForAnnotation', { fsPath:file })
+    assert.equal(opened.ok, true)
+    const second = adapter.openedPanels.at(-1)
+    assert.notEqual(second, panel)
+    await send({type:'page',page:2})
+    assert.match(panel.webview.html,/BETA/)
+    assert.match(second.webview.html,/ALPHA/)
+    second.dispose()
+    await send({type:'page',page:1})
+    assert.match(panel.webview.html,/ALPHA/)
+  })
+  await t.test('changing pages preserves note and selection until a successful save', async () => {
+    await send({type:'page',page:2})
+    await send({type:'draft',page:2,startOffset:0,endOffset:4,note:'Second <page> & note'})
+    await send({type:'page',page:1})
+    assert.doesNotMatch(panel.webview.html,/Second &lt;page&gt;/)
+    await send({type:'page',page:2})
+    assert.match(panel.webview.html,/<textarea[^>]*>\s*Second &lt;page&gt; &amp; note<\/textarea>/)
+    assert.match(panel.webview.html,/<blockquote[^>]*data-start="0" data-end="4">BETA<\/blockquote>/)
+    await send({type:'annotate',page:2,startOffset:0,endOffset:4,selectedText:'BETA',note:'Second page note'})
+    assert.doesNotMatch(panel.webview.html,/Second &lt;page&gt;/)
+  })
+  panel.dispose()
+  const reopened = adapter.createWebviewPanel('unipapers.pdfViewer','test.pdf')
+  await provider.resolveCustomEditor(doc,reopened,{})
+  assert.match(reopened.webview.html,/2 \/ 2/)
+  assert.match(reopened.webview.html,/Second page note/)
+})

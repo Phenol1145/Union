@@ -10,6 +10,7 @@ import type {
 } from '../../../../../packages/uniengine/dist/design/types.js'
 import {
   createEditorsHostBridge,
+  localEditorStorage,
   safeDigest,
   safeTextDigest,
   sanitizeEditorError,
@@ -239,21 +240,27 @@ export class UniDesignWorkbenchService {
   private bridge: EditorsHostBridge | null = null
   private readonly fallbackStore = new Map<string, string>()
 
-  constructor(options: { bridge?: EditorsHostBridge } = {}) {
+  private readonly storage?: ReturnType<typeof localEditorStorage>
+  private readonly workspaceId?: string
+  constructor(options: { bridge?: EditorsHostBridge; workspaceId?: string } = {}) {
+    this.workspaceId = options.workspaceId
+    if (options.workspaceId) this.storage = localEditorStorage(options.workspaceId)
     this.bridge = options.bridge ?? null
     this.restoreCache()
   }
 
   private getWorkspaceId(): string {
-    return this.bridge?.workspaceId ?? 'ws-local-default'
+    return this.bridge?.workspaceId ?? this.workspaceId ?? 'ws-local-default'
   }
 
   private readStorage(key: string): string | null {
+    if (this.storage) return this.storage.getItem(key)
     if (this.bridge) return this.bridge.storageLike.getItem(key)
     return this.fallbackStore.get(`${this.getWorkspaceId()}::${key}`) ?? null
   }
 
   private writeStorage(key: string, val: string): void {
+    if (this.storage) return this.storage.setItem(key, val)
     if (this.bridge) {
       this.bridge.storageLike.setItem(key, val)
       return

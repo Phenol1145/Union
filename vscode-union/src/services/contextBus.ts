@@ -454,6 +454,17 @@ export class WorkspaceDocumentBus {
     this.#activeEpoch++
   }
 
+  clearActiveDocument(): void {
+    if (!this.#activeDocKey) return
+    const previous = this.activeDocument
+    this.#activeDocKey = undefined
+    this.#activeEpoch++
+    this.setSelection({ kind: 'none' })
+    if (previous) this.#emit(this.#documentListeners, {
+      event: 'blur', document: previous, activeEpoch: this.#activeEpoch,
+    })
+  }
+
   setActiveDocument(docKeyOrInput: string | DocumentIdentityInput): DocumentSnapshot {
     const key = this.resolveDocumentKey(docKeyOrInput)
     const doc = this.#documents.get(key)

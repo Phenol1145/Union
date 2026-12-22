@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 import type { MindMapNode, MindMapDocument, LayoutType, ThemeType, NodeData, NodeStyle } from '@/types'
 import { v4 as uuidv4 } from 'uuid'
-import { history } from '@/composables/useHistory'
+import { useHistory } from '@/composables/useHistory'
 import { deriveMindMapName, syncMindMapName } from '@/utils/documentName'
 import { adjustSameParentInsertIndex } from '@/utils/dragReparent'
 import { vscodeHostSettings } from '@/services/vscodeSettings'
@@ -73,6 +73,7 @@ type ZenFocusMode = 'branch' | 'path' | 'highlight'
 
 export const useMapStore = defineStore('map', () => {
     const document = ref<MindMapDocument>(createDefaultDocument())
+    const history = useHistory()
 
     // 根节点文本是导图名称的唯一来源；撤销/重做等整体替换也保持绑定
     watch(() => document.value.root?.text, (text) => {
@@ -155,7 +156,7 @@ export const useMapStore = defineStore('map', () => {
 
     function recordHistory() {
         if (!isApplyingHistory) {
-            history.record(JSON.parse(JSON.stringify(document.value)))
+            history.record(document.value)
         }
     }
 
@@ -505,7 +506,7 @@ export const useMapStore = defineStore('map', () => {
     }
 
     function undo() {
-        const prev = history.undo()
+        const prev = history.undo(document.value)
         if (prev) {
             isApplyingHistory = true
             document.value = prev
@@ -515,7 +516,7 @@ export const useMapStore = defineStore('map', () => {
     }
 
     function redo() {
-        const next = history.redo()
+        const next = history.redo(document.value)
         if (next) {
             isApplyingHistory = true
             document.value = next
@@ -702,7 +703,6 @@ export const useMapStore = defineStore('map', () => {
         }
         clearSelection()
         history.clear()
-        history.record(JSON.parse(JSON.stringify(document.value)))
         zoom.value = 100
         panX.value = 0
         panY.value = 0
@@ -718,10 +718,7 @@ export const useMapStore = defineStore('map', () => {
         document.value = doc
         clearSelection()
         history.clear()
-        history.record(JSON.parse(JSON.stringify(doc)))
     }
-
-    history.record(JSON.parse(JSON.stringify(document.value)))
 
     return {
         document,

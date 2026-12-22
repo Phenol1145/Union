@@ -1,5 +1,6 @@
 import type { Dataset, LiteratureExcerpt, MindMapDocument, MindMapNode } from '@/types'
-import { activeDatasetVol, db, documentService } from '@/services/db'
+import { writeWorkbenchItem } from '@/services/workbenchWrites'
+import { db, documentService } from '@/services/db'
 import { useDatasetStore } from '@/stores/datasetStore'
 import { useLiteratureStore } from '@/stores/literatureStore'
 
@@ -9,7 +10,7 @@ import { useLiteratureStore } from '@/stores/literatureStore'
  * - 支持直接打开导图、表格、文献三类本地样本，打开表格/文献样本时
  *   绝不强制创建或保存任何思维导图文档；
  * - 样本采用确定性 ID，重复打开时直接复用现有样本而非重复生成；
- * - 创建后立即写入 Dexie（及活跃的 Vault 卷后端），避免防抖窗口内关闭导致丢数据。
+ * - 创建后立即写入当前工作区的 Dexie，避免防抖窗口内关闭导致丢数据。
  */
 
 export const SAMPLE_MINDMAP_ID = 'union-sample-mindmap'
@@ -152,14 +153,7 @@ export async function ensureSampleTableDataset(): Promise<Dataset> {
   }
   const sample = buildSampleTableDataset()
   dsStore.datasets.unshift(sample)
-  const snapshot = JSON.parse(JSON.stringify(sample)) as Dataset
-  const vol = activeDatasetVol()
-  if (vol) {
-    await vol.saveDataset('tables', sample.id, snapshot).catch(() => {})
-  }
-  if (typeof indexedDB !== 'undefined') {
-    await db.datasets.put(snapshot).catch(() => {})
-  }
+  await writeWorkbenchItem(db.datasets, sample)
   return sample
 }
 
@@ -172,13 +166,6 @@ export async function ensureSampleLiteratureExcerpt(): Promise<LiteratureExcerpt
   }
   const sample = buildSampleLiteratureExcerpt()
   litStore.excerpts.unshift(sample)
-  const snapshot = JSON.parse(JSON.stringify(sample)) as LiteratureExcerpt
-  const vol = activeDatasetVol()
-  if (vol) {
-    await vol.saveDataset('literature', sample.id, snapshot).catch(() => {})
-  }
-  if (typeof indexedDB !== 'undefined') {
-    await db.literature.put(snapshot).catch(() => {})
-  }
+  await writeWorkbenchItem(db.literature, sample)
   return sample
 }

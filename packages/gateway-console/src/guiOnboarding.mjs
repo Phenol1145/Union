@@ -1,15 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash, createPublicKey, randomBytes, randomUUID, verify as verifySignature } from 'node:crypto'
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { extname, join, relative, resolve, sep } from 'node:path'
@@ -23,7 +14,6 @@ import {
   resolveOnboardingResume,
   transitionOnboardingState,
   validateManifest,
-  validateOnboardingCheckpoint,
   validateOnboardingPlanConfirmation,
 } from '@uni/platform-contracts'
 import { checkHealth, cleanupStaleState, getDaemonStatus } from './daemon.mjs'
@@ -43,6 +33,7 @@ import {
 } from './onboardingWizard.mjs'
 import { requestConsole } from './server.mjs'
 import { DEFAULT_DIST_UI_DIR } from './uiLoader.mjs'
+import { inspectWorkbenchInstallation } from './workbenchInstall.mjs'
 
 export const DEFAULT_DIST_ONBOARDING_DIR = fileURLToPath(new URL('../dist-onboarding', import.meta.url))
 export const DEFAULT_WORKBENCH_DIST_DIR = fileURLToPath(
@@ -397,6 +388,7 @@ function parseAndVerifyBundleInMemory(rawBytes, keys = {}) {
  */
 export async function startWorkbenchStaticServer({
   workbenchDir = DEFAULT_WORKBENCH_DIST_DIR,
+  assetsByPath,
   host = '127.0.0.1',
   port = 0,
 } = {}) {
@@ -440,11 +432,17 @@ export async function startWorkbenchStaticServer({
     if (!stat || !stat.isFile() || stat.isSymbolicLink()) {
       return sendJson(res, 404, { error: 'NOT_FOUND' })
     }
+    const asset = assetsByPath?.get(relCheck.split(sep).join('/'))
+    if (assetsByPath && (!asset || stat.nlink !== 1)) return sendJson(res, 403, { error: 'FORBIDDEN' })
+    const bytes = readFileSync(resolvedFile)
+    if (asset && (asset.size !== bytes.length || asset.sha256 !== sha256Hex(bytes))) {
+      return sendJson(res, 403, { error: 'DIGEST_MISMATCH' })
+    }
     const ext = extname(resolvedFile).toLowerCase()
     const contentType = WORKBENCH_MIME[ext] ?? 'application/octet-stream'
     res.writeHead(200, { 'Content-Type': contentType })
     if (req.method === 'HEAD') return res.end()
-    return res.end(readFileSync(resolvedFile))
+    return res.end(bytes)
   })
 
   await new Promise((resolveListen, rejectListen) => {
@@ -493,8 +491,6 @@ export async function startGuiOnboardingServer({
   }
 
   const bundle = loadOnboardingUiBundle(onboardingUiDir)
-  const resolvedDefaultWorkbench =
-    workbenchDir ?? (existsSync(join(DEFAULT_WORKBENCH_DIST_DIR, 'index.html')) ? DEFAULT_WORKBENCH_DIST_DIR : undefined)
   const effectiveUiDirOpt = uiSourceDir
 
   const launchNonce = key()
@@ -561,7 +557,7 @@ export async function startGuiOnboardingServer({
     const installed = det.snapshot.installedComponentIds ?? []
     const uiCheckDir = effectiveUiDirOpt ?? DEFAULT_DIST_UI_DIR
     const uiAvailable = overrideUiAvailable ?? existsSync(join(uiCheckDir, 'manifest.json'))
-    const wbAvailable = Boolean(resolvedDefaultWorkbench && existsSync(join(resolvedDefaultWorkbench, 'index.html')))
+    const wbAvailable = installed.includes('union.workbench') || Boolean(workbenchDir && !det.workbenchError)
     return {
       ok: true,
       stateDir: det.stateDir,
@@ -698,7 +694,7 @@ export async function startGuiOnboardingServer({
           configFile,
           bundlePath: body.bundlePath || bundlePath,
           uiSourceDir: effectiveUiDirOpt,
-          workbenchDir: resolvedDefaultWorkbench,
+          workbenchDir,
           probeOverrides,
           env,
         })
@@ -733,7 +729,7 @@ export async function startGuiOnboardingServer({
           configFile,
           bundlePath,
           uiSourceDir: effectiveUiDirOpt,
-          workbenchDir: resolvedDefaultWorkbench,
+          workbenchDir,
           probeOverrides,
           env,
         })
@@ -751,12 +747,10 @@ export async function startGuiOnboardingServer({
           planDigest: resumeCtx.plan.planDigest,
           installPath: resumeCtx.plan.installPath,
         })
-        const refreshedPlan = {
-          ...resumeCtx.plan,
-          expiresAt: Math.max(resumeCtx.plan.expiresAt, now() + 60_000),
-        }
-        rememberPendingPlan(refreshedPlan.planId, {
-          plan: refreshedPlan,
+        const resumedPlan = resumeCtx.plan
+        if (now() >= resumedPlan.expiresAt) throw new OnboardingContractError('PLAN_EXPIRED', 'plan.expiresAt')
+        rememberPendingPlan(resumedPlan.planId, {
+          plan: resumedPlan,
           resumed: true,
           resumeCtx,
           detection: det,
@@ -764,7 +758,7 @@ export async function startGuiOnboardingServer({
         return sendJson(res, 200, {
           ok: true,
           checkpoint: outcome.checkpoint,
-          plan: refreshedPlan,
+          plan: resumedPlan,
           skippedCompletedSteps: outcome.skippedCompletedSteps,
           remainingApplySteps: outcome.remainingApplySteps,
         })
@@ -781,7 +775,7 @@ export async function startGuiOnboardingServer({
           configFile,
           bundlePath: body.bundlePath || bundlePath,
           uiSourceDir: effectiveUiDirOpt,
-          workbenchDir: resolvedDefaultWorkbench,
+          workbenchDir,
           remoteTarget: body.remoteTarget,
           probeOverrides,
           env,
@@ -810,6 +804,10 @@ export async function startGuiOnboardingServer({
           combination: body.combination,
           engines: body.engines,
         })
+        if (selectionBase.includeWorkbench && det.workbenchError) throw det.workbenchError
+        if (selectionBase.includeWorkbench && !workbenchDir && !det.snapshot.installedComponentIds.includes('union.workbench')) {
+          throw new OnboardingContractError('UNVERIFIED_ARTIFACT', 'workbenchDir', '请用 --workbench-dir 提供已解压的工作台分包')
+        }
         const selection = {
           ...selectionBase,
           selectedFrontendIds: Array.isArray(body.frontends) ? body.frontends : [],
@@ -948,7 +946,7 @@ export async function startGuiOnboardingServer({
                 config: det.config,
                 bundlePath: effectiveBundlePath,
                 uiSourceDir: resumeCtx?.uiSourceDir ?? effectiveUiDirOpt,
-                workbenchDir: resumeCtx?.workbenchDir ?? resolvedDefaultWorkbench,
+                workbenchDir: resumeCtx?.workbenchDir ?? workbenchDir,
                 networkAvailable: det.snapshot.networkAvailable,
                 daemonEntrypoint,
                 resumePayload: true,
@@ -958,7 +956,7 @@ export async function startGuiOnboardingServer({
                 configFile: configFile,
                 bundlePath: effectiveBundlePath,
                 uiSourceDir: effectiveUiDirOpt,
-                workbenchDir: resolvedDefaultWorkbench,
+                workbenchDir,
                 remoteTarget,
                 networkAvailable: det.snapshot.networkAvailable,
                 daemonEntrypoint,
@@ -1039,19 +1037,13 @@ export async function startGuiOnboardingServer({
       }
 
       if (pathname === '/api/handoff/workbench') {
-        const paths = onboardingPaths(activeStateDir)
-        let wbDir = resolvedDefaultWorkbench
-        if (existsSync(paths.workbenchStateFile)) {
-          const wbState = readPrivateJsonSafe(paths.workbenchStateFile)
-          if (wbState?.workbenchDir && existsSync(join(wbState.workbenchDir, 'index.html'))) {
-            wbDir = wbState.workbenchDir
-          }
+        const wb = inspectWorkbenchInstallation(activeStateDir)
+        if (!wb.verified) {
+          throw new OnboardingContractError('UNVERIFIED_ARTIFACT', 'handoff.workbench', '未安装有效的 Union 独立工作台')
         }
-        if (!wbDir || !existsSync(join(wbDir, 'index.html'))) {
-          throw new OnboardingContractError('UNVERIFIED_ARTIFACT', 'handoff.workbench', 'Union 独立工作台构建产物不存在')
-        }
-        if (!activeWorkbenchServer) {
-          activeWorkbenchServer = await startWorkbenchStaticServer({ workbenchDir: wbDir, host })
+        if (activeWorkbenchServer?.workbenchDir !== realpathSync(wb.slotDir)) {
+          await activeWorkbenchServer?.close()
+          activeWorkbenchServer = await startWorkbenchStaticServer({ workbenchDir: wb.slotDir, assetsByPath: wb.assetsByPath, host })
         }
         return sendJson(res, 200, {
           ok: true,

@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { spawnSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import * as fs from 'node:fs'
 import { createRequire } from 'node:module'
@@ -182,6 +183,10 @@ function createMockVscodeAdapter(options = {}) {
       errors.push(msg)
       return options.onMessage?.('error', msg, items)
     },
+    async focus(document) {
+      adapter.activeTextEditor = document && {document}
+      for (const fn of activeEditorListeners) await fn(adapter.activeTextEditor)
+    },
     async emitOpenTextDocument(doc) {
       for (const l of openDocListeners) {
         await l(doc)
@@ -222,6 +227,35 @@ test('1. empty window startup loads 0 functional modules and 0 builtin files', a
   }
 
   await kernel.dispose()
+})
+
+test('core host loads without the optional SQLite runtime', () => {
+  const run = spawnSync(process.execPath, ['--no-experimental-sqlite', '-e', 'require(process.argv[1])', kernelBundlePath], {encoding: 'utf8'})
+  assert.equal(run.status, 0, run.stderr)
+})
+
+test('only the foreground document owns context and returning to it refreshes text', async t => {
+  const adapter = createMockVscodeAdapter()
+  const kernel = new SingleHostKernel({adapter, manifestReport, packageManifest, builtinBaseDir:path.join(compileDir,'dist')})
+  await kernel.start()
+  t.after(() => kernel.dispose())
+  const bus = kernel.getPublicApi().frontendServices.bus
+  const doc = (folder, text) => ({
+    languageId: 'unidit-type', getText: () => text,
+    uri: {scheme:'file', fsPath: '/tmp/'+folder+'/same.ud', toString: () => 'file:///tmp/'+folder+'/same.ud'},
+  })
+  const a = doc('a','A1'), b = doc('b','B1')
+  await adapter.focus(a)
+  await adapter.emitOpenTextDocument(b)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(bus.activeDocument.content, 'A1')
+  await adapter.focus(b)
+  await adapter.focus(doc('a','A2'))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(bus.activeDocument.content, 'A2')
+  assert.equal(bus.activeDocument.dirty, false)
+  await adapter.focus(undefined)
+  assert.equal(bus.activeDocument, undefined)
 })
 
 test('2. command, view, customEditor, and language triggers lazily load ONLY target module once', async () => {
@@ -622,4 +656,21 @@ test('7. single-host VSIX builder produces valid offline VSIX while preserving v
 
 test.after(() => {
   fs.rmSync(compileDir, { recursive: true, force: true })
+})
+
+test('UniKeys proxies actually forward sidebar, browse and map actions exactly once', async t => {
+  const adapter = createMockVscodeAdapter()
+  const calls = []
+  const execute = adapter.executeCommand
+  adapter.executeCommand = async (id, ...args) => {
+    if (id.startsWith('unikeys.') || id === 'setContext') return execute(id, ...args)
+    calls.push(id)
+  }
+  const kernel = new SingleHostKernel({adapter, manifestReport, packageManifest, builtinBaseDir:path.join(compileDir,'dist')})
+  await kernel.start()
+  t.after(() => kernel.dispose())
+  await adapter.executeCommand('unikeys.sidebarNavDown')
+  await adapter.executeCommand('unikeys.browse.toggleSidebar')
+  await adapter.executeCommand('unikeys.mindmapAddChild')
+  assert.deepEqual(calls, ['list.focusDown','workbench.action.toggleSidebarVisibility','unimap.addChildNode'])
 })

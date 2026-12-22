@@ -79,7 +79,7 @@ import { computed, onMounted } from 'vue'
 import { AlertCircle, Plus, Sparkles, Table2 } from 'lucide-vue-next'
 import DatasetEditorPanel from '@/components/editor/DatasetEditorPanel.vue'
 import { useDatasetStore } from '@/stores/datasetStore'
-import { activeDatasetVol, db } from '@/services/db'
+import { waitForWorkbenchWrites } from '@/services/workbenchWrites'
 
 const props = defineProps<{
   activeId: string | null
@@ -104,14 +104,7 @@ const missingDocId = computed(() =>
 async function createNew() {
   await dsStore.load()
   const created = dsStore.create()
-  const snapshot = JSON.parse(JSON.stringify(created))
-  const vol = activeDatasetVol()
-  if (vol) {
-    await vol.saveDataset('tables', created.id, snapshot).catch(() => {})
-  }
-  if (typeof indexedDB !== 'undefined') {
-    await db.datasets.put(snapshot).catch(() => {})
-  }
+  await waitForWorkbenchWrites()
   emit('select-doc', created.id, created.name)
 }
 

@@ -110,6 +110,7 @@
         type="button"
         class="chip-btn"
         :class="{ active: mod.id === moduleId }"
+        :disabled="disabledModules.includes(mod.id)"
         :data-testid="`workbench-chip-${mod.id}`"
         @click="$emit('select-module', mod.id)"
       >
@@ -132,16 +133,19 @@
       <ResearchWorkbenchPanel
         v-else-if="activeBatch === 'research'"
         :batch="ensureResearchBatch()"
+        :disabled-modules="disabledModules"
       />
       <ComputeWorkbenchPanel
         v-else-if="activeBatch === 'compute'"
-        :key="`compute-${workspaceId}-${moduleId}`"
+        :key="`compute-${workspaceId}-${gatewayUrl}-${gatewaySessionState}-${moduleId}`"
         :initial-module="asComputeModule(moduleId)"
+        :disabled-modules="disabledModules"
         :workspace-id="workspaceId"
       />
       <AgentsWorkbenchPanel
         v-else
         :initial-module="asAgentsModule(moduleId)"
+        :disabled-modules="disabledModules"
         :workspace-id="workspaceId"
         :runtime="ensureAgentsBatch()"
       />
@@ -151,6 +155,7 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
+import { gatewayConnected, gatewayBusinessSession, gatewayUrl, gatewaySessionState, gatewayVol } from '@/services/gatewayVol'
 import { CrossWindowRevisionCoordinator, RevisionConflictError } from '@/services/offlineMigration'
 import type { MindMapDocument } from '@/types'
 import type { SubpluginLoadStats } from '../adapters/types'
@@ -179,6 +184,7 @@ const AgentsWorkbenchPanel = defineAsyncComponent(() => import('../modules/agent
 const props = defineProps<{
   moduleId: string
   workspaceId: string
+  disabledModules: string[]
   runtimeStats?: SubpluginLoadStats | null
 }>()
 
@@ -202,19 +208,25 @@ let researchBatch: ResearchWorkbenchBatch | null = null
 let agentsBatch: AgentsWorkbenchBatchRuntime | null = null
 
 function ensureDataController(): DataBatchWorkbenchController {
-  if (!dataController) dataController = createDataBatchWorkbenchState()
+  if (!dataController) dataController = createDataBatchWorkbenchState({
+    workspaceId: props.workspaceId,
+    connection: gatewayBusinessSession,
+    disconnect: () => gatewayVol.disconnect(),
+    isDisabled: id => props.disabledModules.includes(id),
+  })
   return dataController
 }
+watch([gatewayConnected, gatewaySessionState, gatewayUrl], () => dataController?.refreshSessionSnapshot())
 function ensureKeysService(): UniKeysWorkbenchService {
   if (!keysService) keysService = new UniKeysWorkbenchService()
   return keysService
 }
 function ensureOfficeService(): UniOfficeWorkbenchService {
-  if (!officeService) officeService = new UniOfficeWorkbenchService()
+  if (!officeService) officeService = new UniOfficeWorkbenchService({ workspaceId: props.workspaceId })
   return officeService
 }
 function ensureDesignService(): UniDesignWorkbenchService {
-  if (!designService) designService = new UniDesignWorkbenchService()
+  if (!designService) designService = new UniDesignWorkbenchService({ workspaceId: props.workspaceId })
   return designService
 }
 function ensureChemService(): UniChemWorkbenchService {
@@ -222,7 +234,22 @@ function ensureChemService(): UniChemWorkbenchService {
   return chemService
 }
 function ensureResearchBatch(): ResearchWorkbenchBatch {
-  if (!researchBatch) researchBatch = createResearchWorkbenchBatch({ workspaceId: props.workspaceId, seedSynthetic: true })
+  if (!researchBatch) researchBatch = createResearchWorkbenchBatch({
+    workspaceId: props.workspaceId,
+    seedSynthetic: true,
+    businessSession: gatewayBusinessSession,
+    flowTransport: async request => {
+      if (request.signal.aborted || request.workspaceId !== gatewayBusinessSession.getScope().workspaceId) {
+        throw new Error('检索已取消或工作区已切换')
+      }
+      const result = await gatewayVol.rpc<{
+        provider: string
+        results: { title: string; url: string; snippet: string }[]
+      }>('search', 'query', { q: request.query, limit: request.limit })
+      if (!Array.isArray(result?.results)) throw new Error('检索服务未返回有效结果')
+      return { provider: result.provider, hits: result.results }
+    },
+  })
   return researchBatch
 }
 function ensureAgentsBatch(): AgentsWorkbenchBatchRuntime {

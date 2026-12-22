@@ -2,7 +2,8 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
 import type { LiteratureExcerpt, LiteratureSource } from '@/types'
-import { activeDatasetVol, db } from '@/services/db'
+import { activeDatasetVol, db, isLocalWorkspace } from '@/services/db'
+import { rememberWorkbenchItems, writeWorkbenchItem } from '@/services/workbenchWrites'
 import { syncDocumentExcerptViews } from '@/services/literatureViews'
 import { useMapStore } from './mapStore'
 
@@ -37,6 +38,7 @@ export const useLiteratureStore = defineStore('literature', () => {
                 }
             } else {
                 excerpts.value = await db.literature.orderBy('updatedAt').reverse().toArray()
+                if (isLocalWorkspace()) rememberWorkbenchItems(db.literature, excerpts.value)
             }
             // 初始加载完成后兜底同步一次（画布文档 watch 可能早于加载完成）
             syncViews('*')
@@ -56,6 +58,11 @@ export const useLiteratureStore = defineStore('literature', () => {
     }
 
     function scheduleFlush(id: string) {
+        if (isLocalWorkspace()) {
+            const item = byId(id)
+            if (item) void writeWorkbenchItem(db.literature, item)
+            return
+        }
         const existing = flushTimers.get(id)
         if (existing) clearTimeout(existing)
         flushTimers.set(id, window.setTimeout(async () => {
@@ -143,6 +150,13 @@ export const useLiteratureStore = defineStore('literature', () => {
     }
 
     async function remove(id: string) {
+        if (isLocalWorkspace()) {
+            const item = byId(id)
+            if (!item) return
+            await writeWorkbenchItem(db.literature, item, true)
+            excerpts.value = excerpts.value.filter(entry => entry.id !== id)
+            return
+        }
         excerpts.value = excerpts.value.filter(e => e.id !== id)
         const timer = flushTimers.get(id)
         if (timer) clearTimeout(timer)

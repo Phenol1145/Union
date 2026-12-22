@@ -360,10 +360,18 @@ function createKernelMockAdapter({ extensionPath, globalStoragePath, workspaceDi
     },
     createWebviewPanel(viewType, title) {
       const listeners = []
+      const receivers = new Set()
       return {
         viewType,
         title,
-        webview: { html: '', options: {} },
+        webview: {
+          html: '', options: {},
+          onDidReceiveMessage(listener) {
+            receivers.add(listener)
+            return { dispose: () => receivers.delete(listener) }
+          },
+          async postMessage() { return true },
+        },
         onDidDispose(fn) {
           listeners.push(fn)
           return { dispose: () => {} }
@@ -1054,9 +1062,12 @@ export async function rehearseProfileLifecycle(
   // Verify zero plaintext secret leakage in state migration outputs
   if (profileKind === 'v2-legacy-full-18') {
     const migStorage = new SubpluginIsolatedStorage(candidateStateRoot)
-    const journalText = readFileSync(migrationRetry.journalPath, 'utf8')
-    assert.equal(journalText.includes('sk-legacy-token-97-secret'), false)
-    assert.equal(journalText.includes('sk-secret-provider-97'), false)
+    for (const file of readdirSync(candidateStateRoot, { recursive: true, withFileTypes: true })) {
+      if (!file.isFile()) continue
+      const text = readFileSync(join(file.parentPath, file.name), 'utf8')
+      assert.equal(text.includes('sk-legacy-token-97-secret'), false)
+      assert.equal(text.includes('sk-secret-provider-97'), false)
+    }
     const migratedEntries = migStorage.listEntries(
       { userId: ACTOR.userId, workspaceId: ACTOR.workspaceId, moduleId: 'unimap' },
       'migrated',

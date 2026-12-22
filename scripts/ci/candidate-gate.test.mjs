@@ -173,6 +173,11 @@ function makeValidEvidence() {
         testsFailed: 0,
         testsSkipped: 0,
       },
+      splitDownload: {
+        status: 'passed', passed: true, candidateSha: TEST_SHA,
+        digests: { 'unigateway-cli': '1'.repeat(64), 'unigateway-ui': '2'.repeat(64), 'union-workbench': '3'.repeat(64) },
+        bundledRuntime: true, enginesReady: true, uiAttached: true, workbenchInstalled: true, sampleCleanedUp: true,
+      },
       checkDownloadPy: {
         status: 'passed',
         passed: true,
@@ -547,6 +552,26 @@ test('mandatory real-evidence gate: missing, skipped, or tampered Real Views / L
       'skipped package-release.test.mjs',
       ev => { ev.runtimeAndLicenseNotices.packageReleaseTest = { status: 'missing_env', passed: false, testsSkipped: 1 }; },
       'EVIDENCE_SKIPPED_RUNTIME_PACKAGE',
+    ],
+    [
+      'legacy download alone cannot attest 2.1',
+      ev => { delete ev.runtimeAndLicenseNotices.splitDownload; },
+      'EVIDENCE_MISSING_SPLIT_DOWNLOAD',
+    ],
+    [
+      'different candidate split download',
+      ev => { ev.runtimeAndLicenseNotices.splitDownload.candidateSha = 'b'.repeat(40); },
+      'EVIDENCE_FAILED_SPLIT_DOWNLOAD',
+    ],
+    [
+      'missing workbench digest',
+      ev => { delete ev.runtimeAndLicenseNotices.splitDownload.digests['union-workbench']; },
+      'EVIDENCE_FAILED_SPLIT_DOWNLOAD',
+    ],
+    [
+      'engines started without cleaned-up sample',
+      ev => { ev.runtimeAndLicenseNotices.splitDownload.sampleCleanedUp = false; },
+      'EVIDENCE_FAILED_SPLIT_DOWNLOAD',
     ],
     [
       'missing/unrun check-download.py',

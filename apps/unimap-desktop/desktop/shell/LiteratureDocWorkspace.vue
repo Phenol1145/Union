@@ -81,7 +81,7 @@ import { computed, onMounted } from 'vue'
 import { AlertCircle, BookOpen, Plus, Sparkles } from 'lucide-vue-next'
 import LiteratureEditorPanel from '@/components/editor/LiteratureEditorPanel.vue'
 import { useLiteratureStore } from '@/stores/literatureStore'
-import { activeDatasetVol, db } from '@/services/db'
+import { waitForWorkbenchWrites } from '@/services/workbenchWrites'
 
 const props = defineProps<{
   activeId: string | null
@@ -110,14 +110,7 @@ async function createNew() {
     source: { title: '未命名文献' },
     text: '',
   })
-  const snapshot = JSON.parse(JSON.stringify(created))
-  const vol = activeDatasetVol()
-  if (vol) {
-    await vol.saveDataset('literature', created.id, snapshot).catch(() => {})
-  }
-  if (typeof indexedDB !== 'undefined') {
-    await db.literature.put(snapshot).catch(() => {})
-  }
+  await waitForWorkbenchWrites()
   emit('select-doc', created.id, created.name)
 }
 

@@ -35,11 +35,6 @@ import {
 } from '../../../packages/view-sdk/dist/index.js'
 import type { ManagerModuleEntry, ManagerToggleOptions, ManagerToggleResult } from '../manager/managerService.js'
 import type { SingleHostKernel } from './kernel.js'
-// @ts-expect-error -- ESM module bundled directly into extension.js by esbuild
-import { createPackageManager as bundledCreatePackageManager } from '../../../packages/gateway-packages/src/index.mjs'
-// @ts-expect-error -- ESM module bundled directly into extension.js by esbuild
-import { createUpdater as bundledCreateUpdater, recoverLocal as bundledRecoverLocal } from '../../../packages/gateway-packages/src/update.mjs'
-
 const MAX_CATALOG_BYTES = 4 * 1024 * 1024
 const MAX_OFFLINE_BUNDLE_BYTES = 256 * 1024 * 1024 + MAX_CATALOG_BYTES
 const APPROVALS_FILE = 'dynamic-approvals.json'
@@ -443,6 +438,11 @@ async function loadGatewayPackagesRuntime(options: {
     }
   }
 
+  // The native SQLite dependency belongs to dynamic packages, not core activation.
+  // @ts-expect-error -- ESM source bundled by esbuild on demand
+  const { createPackageManager: bundledCreatePackageManager } = await import('../../../packages/gateway-packages/src/index.mjs')
+  // @ts-expect-error -- ESM source bundled by esbuild on demand
+  const { createUpdater: bundledCreateUpdater, recoverLocal: bundledRecoverLocal } = await import('../../../packages/gateway-packages/src/update.mjs')
   return {
     createPackageManager: bundledCreatePackageManager as GatewayPackagesRuntime['createPackageManager'],
     createUpdater: bundledCreateUpdater as GatewayPackagesRuntime['createUpdater'],
@@ -757,6 +757,7 @@ export class DynamicViewHostManager {
     }
 
     mgr.registerSourceMetadata(manifest.id, {
+      installedVersion: manifest.version,
       publisher: manifest.issuer,
       displayName: `${manifest.id} (${manifest.version})`,
       sourceLabel: `UniGateway Dynamic View v${manifest.version} (${manifest.issuer})`,
@@ -1447,7 +1448,6 @@ export class DynamicViewHostManager {
     }
 
     this.unmountView(packageId)
-    this.#uninstalledInKernel.add(packageId)
     if (this.#kernel) {
       if (this.#kernel.isModuleActive(packageId)) {
         await this.#kernel.deactivateModule(packageId).catch(() => {})
@@ -1457,6 +1457,8 @@ export class DynamicViewHostManager {
     const removePlan = this.#gatewayManager.planRemove([packageId])
     const result = await this.#gatewayManager.apply(removePlan, { confirm: removePlan.id })
 
+    this.#uninstalledInKernel.add(packageId)
+    this.#kernel?.getManagerService().removeDynamicSource(packageId)
     this.#approvals.delete(packageId)
     this.#saveApprovals()
 

@@ -50,6 +50,12 @@ function createRealVscodeAdapter(context: vscode.ExtensionContext): VscodeHostAd
       })
     },
     registerCustomEditorProvider(viewType, provider) {
+      if (viewType === 'unimap.editor' || viewType === 'unimap.mermaidEditor') {
+        return vscode.window.registerCustomEditorProvider(viewType, {
+          resolveCustomTextEditor: (document, panel, token) =>
+            provider.resolveCustomEditor(document, panel as unknown as Parameters<typeof provider.resolveCustomEditor>[1], token),
+        } satisfies vscode.CustomTextEditorProvider, { webviewOptions: { retainContextWhenHidden: true } })
+      }
       return vscode.window.registerCustomEditorProvider(
         viewType,
         provider as unknown as vscode.CustomReadonlyEditorProvider,
@@ -65,6 +71,14 @@ function createRealVscodeAdapter(context: vscode.ExtensionContext): VscodeHostAd
     },
     onDidOpenTextDocument(listener) {
       return vscode.workspace.onDidOpenTextDocument(listener)
+    },
+    onDidChangeDocument(listener) {
+      const update = vscode.workspace.onDidChangeTextDocument?.(({ document }) => listener(document))
+      const save = vscode.workspace.onDidSaveTextDocument?.(listener)
+      return { dispose() { update?.dispose(); save?.dispose() } }
+    },
+    onDidCloseDocument(listener) {
+      return vscode.workspace.onDidCloseTextDocument?.(listener) ?? { dispose() {} }
     },
     onDidChangeActiveTextEditor(listener) {
       return vscode.window.onDidChangeActiveTextEditor(listener)

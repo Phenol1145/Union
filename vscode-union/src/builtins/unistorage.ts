@@ -14,7 +14,9 @@ import {
 import { UNISTORAGE_EXCLUSIVE_DATASET_ALIAS } from '../../../vscode-unimaterials/src/datasetAliases'
 import { buildInspectorHtml } from '../../../vscode-unimaterials/src/inspectorHtml'
 import { BUILTIN_SYSTEM_TABLES } from '../../../vscode-unimaterials/src/systemTablesHelpers'
-import { buildWorkbenchHtml } from '../../../vscode-unimaterials/src/workbenchHtml'
+import { InspectorHub } from '../../../vscode-unimaterials/src/inspectorHub'
+import { listStorageMetaKeys, upsertStorageEntryMeta } from '../../../vscode-unimaterials/src/materialsHelpers'
+import { createStorageWorkbench, type OpenWorkbenchOptions } from '../../../vscode-unimaterials/src/workbenchPanel'
 
 export const moduleId = 'unistorage'
 export const canonicalId = 'union.unistorage'
@@ -92,67 +94,42 @@ export async function setup(api: SubpluginApi): Promise<void> {
         return {}
     }
 
-    // Specific handlers for core UniStorage / UniMaterials / consolidated Dataset commands
-    const specificHandlers: Record<string, (...args: unknown[]) => unknown> = {
-        'unistorage.openWorkbench': async () => {
-            const nonce = crypto.randomBytes(16).toString('hex')
+    const inspector = new InspectorHub()
+    let workbenchUrl: string | undefined
+    const workbench = createStorageWorkbench({
+        inspector,
+        client: () => controller.getGatewayClient(workbenchUrl),
+        createPanel: () => {
             const panel = ui.openSkeletonPanel({
                 moduleId,
                 viewType: 'unistorage.workbench',
                 title: 'UniStorage 三域统一存储工作台',
                 html: '',
             })
-            panel.webview.options = { enableScripts: true }
-            panel.webview.onDidReceiveMessage?.(() => undefined)
-            panel.webview.html = buildWorkbenchHtml(nonce)
+            const webviewOptions = { enableScripts: true, localResourceRoots: [] }
+            panel.webview.options = webviewOptions
             openPanels.add(panel)
-            panel.onDidDispose(() => openPanels.delete(panel))
+            panel.onDidDispose(() => {
+                openPanels.delete(panel)
+                inspector.clear()
+            })
+            return panel as unknown as import('vscode').WebviewPanel
+        },
+    })
+
+    const specificHandlers: Record<string, (...args: unknown[]) => unknown> = {
+        'unistorage.openWorkbench': async (arg?: unknown) => {
+            const opts = (arg && typeof arg === 'object' ? arg : {}) as OpenWorkbenchOptions & { serverUrl?: string }
+            workbenchUrl = opts.serverUrl
+            await workbench.openUniStorageWorkbench(opts)
             return { ok: true, moduleId, canonicalId: api.id, commandId: 'unistorage.openWorkbench' }
         },
         'unimaterials.openWorkbench': async (...args: unknown[]) => {
             return commandHandlers.get('unistorage.openWorkbench')!(...args)
         },
-        'unistorage.openDataset': async (arg?: unknown) => {
-            const opts = extractDatasetArg(arg)
-            if (opts.id) {
-                const session = await controller.openSession({
-                    category: opts.category ?? 'tables',
-                    id: opts.id,
-                    name: opts.name ?? opts.id,
-                    serverUrl: opts.serverUrl,
-                    autoLoad: opts.autoLoad ?? true,
-                })
-                return {
-                    ok: true,
-                    moduleId,
-                    canonicalId: api.id,
-                    commandId: 'unistorage.openDataset',
-                    sessionId: session.sessionId,
-                    snapshot: controller.getSnapshot(session.sessionId),
-                }
-            }
-            return { ok: true, moduleId, canonicalId: api.id, commandId: 'unistorage.openDataset', opened: false }
-        },
-        'unistorage.newDataset': async (arg?: unknown) => {
-            const opts = extractDatasetArg(arg)
-            if (opts.id) {
-                const session = await controller.openSession({
-                    category: opts.category ?? 'tables',
-                    id: opts.id,
-                    name: opts.name ?? opts.id,
-                    serverUrl: opts.serverUrl,
-                    autoLoad: opts.autoLoad ?? false,
-                })
-                return {
-                    ok: true,
-                    moduleId,
-                    canonicalId: api.id,
-                    commandId: 'unistorage.newDataset',
-                    sessionId: session.sessionId,
-                }
-            }
-            return { ok: true, moduleId, canonicalId: api.id, commandId: 'unistorage.newDataset' }
-        },
+        'unistorage.openDataset': (arg?: unknown) => controller.editorCommand('unistorage.openDataset', arg),
+        'unistorage.newDataset': (arg?: unknown) => controller.editorCommand('unistorage.newDataset', arg),
+        'unistorage.renameDatasetItem': (arg?: unknown) => controller.editorCommand('unistorage.renameDatasetItem', arg),
         'unistorage.openQueryConsole': async () => {
             const panel = controller.openAuxPanel('queryConsole')
             openPanels.add(panel)
@@ -166,36 +143,12 @@ export async function setup(api: SubpluginApi): Promise<void> {
             panel.onDidDispose(() => openPanels.delete(panel))
             return { ok: true, moduleId, canonicalId: api.id, commandId: 'unistorage.openDynamics' }
         },
-        'unistorage.saveDatasetItem': async (arg?: unknown) => {
-            const opts = extractDatasetArg(arg)
-            const active = controller.getActiveSession()
-            if (!active) {
-                return { ok: false, moduleId, commandId: 'unistorage.saveDatasetItem', reason: 'NO_ACTIVE_SESSION' }
-            }
-            const saved = await controller.saveToGateway(active.sessionId, opts.serverUrl)
-            return { ok: true, moduleId, commandId: 'unistorage.saveDatasetItem', binding: saved.binding }
+        'unistorage.saveDatasetItem': (arg?: unknown) => controller.editorCommand('unistorage.saveDatasetItem', arg),
+        'unistorage.reloadDatasetItem': (arg?: unknown) => controller.editorCommand('unistorage.reloadDatasetItem', arg),
+        'unistorage.refreshDatasets': async () => {
+            await workbench.refreshOpenWorkbench()
+            return { ok: true, moduleId, commandId: 'unistorage.refreshDatasets' }
         },
-        'unistorage.reloadDatasetItem': async (arg?: unknown) => {
-            const opts = extractDatasetArg(arg)
-            const active = controller.getActiveSession()
-            if (!active) {
-                return { ok: false, moduleId, commandId: 'unistorage.reloadDatasetItem', reason: 'NO_ACTIVE_SESSION' }
-            }
-            const data = await controller.loadFromGateway(active.sessionId, opts.serverUrl)
-            return { ok: true, moduleId, commandId: 'unistorage.reloadDatasetItem', data }
-        },
-        'unistorage.refreshDatasets': async () => ({
-            ok: true,
-            moduleId,
-            canonicalId: api.id,
-            commandId: 'unistorage.refreshDatasets',
-        }),
-        'unistorage.renameDatasetItem': async () => ({
-            ok: true,
-            moduleId,
-            canonicalId: api.id,
-            commandId: 'unistorage.renameDatasetItem',
-        }),
         'unistorage.deleteDatasetItem': async (arg?: unknown) => {
             const opts = extractDatasetArg(arg)
             if (opts.id) {
@@ -323,7 +276,36 @@ export async function setup(api: SubpluginApi): Promise<void> {
             api.registerContribution('view', viewId, (rawView: unknown) => {
                 const webviewView = rawView as HostWebviewViewLike
                 webviewView.webview.options = { enableScripts: true }
-                webviewView.webview.onDidReceiveMessage?.(() => undefined)
+                const send = () => webviewView.webview.postMessage?.({ type: 'state', state: inspector.getState() })
+                const subscription = inspector.onDidChangeState(() => { void send() })
+                const receiver = webviewView.webview.onDidReceiveMessage?.(async raw => {
+                    if (disposed || !raw || typeof raw !== 'object') return
+                    const msg = raw as Record<string, unknown>
+                    if (msg.type === 'ready') return send()
+                    const entry = inspector.getState().entry
+                    if (!entry || entry.physicalId !== msg.physicalId || msg.type !== 'metaUpsert') return
+                    inspector.setSaving(true)
+                    try {
+                        const client = controller.getGatewayClient(workbenchUrl)
+                        const saved = await upsertStorageEntryMeta(client, {
+                            physicalId: entry.physicalId,
+                            entryKind: entry.kind,
+                            note: typeof msg.note === 'string' ? msg.note : undefined,
+                            tags: Array.isArray(msg.tags) ? msg.tags.map(String) : undefined,
+                            rating: typeof msg.rating === 'number' ? msg.rating : undefined,
+                            status: typeof msg.status === 'string' ? msg.status : undefined,
+                            properties: msg.properties && typeof msg.properties === 'object' && !Array.isArray(msg.properties)
+                                ? msg.properties as Parameters<typeof upsertStorageEntryMeta>[1]['properties'] : undefined,
+                        })
+                        inspector.updateMeta(saved, await listStorageMetaKeys(client))
+                        await workbench.handleBottomInspectorMetaSaved(saved)
+                    } catch (error) {
+                        inspector.setSaving(false, error instanceof Error ? error.message : String(error))
+                    }
+                })
+                const dispose = () => { receiver?.dispose(); subscription.dispose() }
+                webviewView.onDidDispose?.(dispose)
+                api.registerDisposable({ dispose })
                 webviewView.webview.html = buildInspectorHtml(crypto.randomBytes(16).toString('hex'))
                 return { ok: true, viewId, type: 'webview' }
             })

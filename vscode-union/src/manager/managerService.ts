@@ -26,6 +26,7 @@ export type ModuleLoadStatus = 'unloaded' | 'active' | 'disabled' | 'failed'
 export type BackendAvailability = 'online' | 'offline' | 'degraded' | 'unknown'
 
 export interface ManagerSourceMetadata {
+  readonly installedVersion?: string
   readonly publisher?: string
   readonly sourceLabel?: string
   readonly membership?: 'member' | 'standalone' | 'dynamic'
@@ -358,6 +359,7 @@ function buildModuleStaticLimitations(
 
 export class SubpluginManagerService {
   readonly #host: ManagerServiceHostAdapter
+  readonly #removedDynamic = new Set<string>()
   readonly #sourceMeta = new Map<string, ManagerSourceMetadata>()
   readonly #backendStatuses = new Map<string, BackendStatusInfo>()
   readonly #runningOps = new Map<string, RunningOperationRecord>()
@@ -371,6 +373,15 @@ export class SubpluginManagerService {
   registerSourceMetadata(moduleId: string, metadata: ManagerSourceMetadata): void {
     const { canonicalId } = normalizeModuleId(moduleId)
     this.#sourceMeta.set(canonicalId, metadata)
+    this.#removedDynamic.delete(canonicalId)
+    this.#emitSnapshot()
+  }
+
+  removeDynamicSource(moduleId: string): void {
+    const { canonicalId } = normalizeModuleId(moduleId)
+    this.#removedDynamic.add(canonicalId)
+    this.#sourceMeta.delete(canonicalId)
+    this.#emitSnapshot()
   }
 
   setBackendStatus(moduleId: string, status: BackendStatusInfo): void {
@@ -463,6 +474,9 @@ export class SubpluginManagerService {
   #resolveRegisteredManifests(): Map<string, SubpluginManifest> {
     const map = new Map<string, SubpluginManifest>()
     for (const m of this.#host.frontendHost.listRegistered()) {
+      // Registrations are stable for the life of this host. Installation state
+      // follows the verified Gateway slot, including reinstall and rollback.
+      if (m.boundary === 'dynamic' && this.#removedDynamic.has(m.id)) continue
       map.set(m.id, m)
     }
     return map
@@ -662,7 +676,7 @@ export class SubpluginManagerService {
       moduleId: shortId,
       canonicalId: manifest.id,
       displayName: meta?.displayName ?? DISPLAY_NAMES[shortId] ?? shortId,
-      version: manifest.version,
+      version: sourceKind === 'dynamic' ? meta?.installedVersion ?? manifest.version : manifest.version,
       sourceKind,
       membership,
       boundary: manifest.boundary,

@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { Box, AlertTriangle, RotateCw, Trash2 } from 'lucide-vue-next'
 import {
   UniChemWorkbenchService,
+  evaluateUniChemMeasurement,
   type UniChemProjectedAtom,
 } from './unichem'
 
@@ -16,6 +17,30 @@ const atomFilter = ref('')
 const projectedAtoms = ref<readonly UniChemProjectedAtom[]>([])
 const errorMsg = ref('')
 
+const sceneAtoms = computed(() => [...projectedAtoms.value].sort((a, b) => a.z - b.z))
+const bonds = computed(() => {
+  const atoms = projectedAtoms.value
+  return (ownService.getAnalysis()?.bonds ?? []).filter(b => atoms[b.a] && atoms[b.b])
+})
+const measurements = computed(() => {
+  const indices = snapshot.value.selectedIndices
+  const structure = ownService.getStructure()
+  const analysis = ownService.getAnalysis()
+  if (!structure || !analysis || indices.length < 3) return []
+  return [2, 3].filter(n => n < indices.length).map(n =>
+    evaluateUniChemMeasurement(analysis.displayAtoms, structure, indices.slice(0, n), true))
+})
+async function importStructure(event: Event) {
+  const file = (event.target as HTMLInputElement).files?.[0]
+  if (!file) return
+  errorMsg.value = ''
+  try {
+    snapshot.value = ownService.loadContent({ fileName: file.name, content: await file.text() })
+    refreshProjection()
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : String(err)
+  }
+}
 const fallbackAtoms = computed(() => {
   const q = atomFilter.value.trim().toLowerCase()
   if (!q) return projectedAtoms.value
@@ -73,6 +98,7 @@ function clearSelection() {
         <h3>UniChem 晶体结构与增量几何测量</h3>
       </div>
       <div class="actions">
+        <input type="file" aria-label="导入晶体文件" accept=".cif,.vasp,.xyz" @change="importStructure" />
         <button type="button" class="mini-btn" data-testid="unichem-sample-srtio3" @click="loadSample('srtio3')">SrTiO₃</button>
         <button type="button" class="mini-btn" data-testid="unichem-sample-nacl" @click="loadSample('nacl')">NaCl</button>
         <button type="button" class="mini-btn" :disabled="!snapshot.sceneInitialized" @click="rotateSample">
@@ -89,7 +115,19 @@ function clearSelection() {
         <span>{{ snapshot.spaceGroup }} · {{ snapshot.displayAtomCount }} 原子 · {{ snapshot.bondCount }} 键</span>
       </div>
 
+      <svg viewBox="0 0 420 280" style="width:100%;height:230px" data-testid="unichem-structure" aria-label="晶体投影，可点击选择原子">
+        <line v-for="bond in bonds" :key="`${bond.a}-${bond.b}`"
+          :x1="projectedAtoms[bond.a].sx" :y1="projectedAtoms[bond.a].sy"
+          :x2="projectedAtoms[bond.b].sx" :y2="projectedAtoms[bond.b].sy" stroke="#64748b" stroke-width="2" />
+        <circle v-for="atom in sceneAtoms" :key="atom.index" :cx="atom.sx" :cy="atom.sy" :r="atom.rPx"
+          :fill="atom.element === 'O' ? '#f87171' : atom.element === 'Ti' || atom.element === 'Na' ? '#60a5fa' : '#4ade80'"
+          :stroke="snapshot.selectedIndices.includes(atom.index) ? '#fde047' : '#334155'" stroke-width="2"
+          style="cursor:pointer" @click="pickFromFallback(atom.index)">
+          <title>{{ atom.label }} #{{ atom.index }}</title>
+        </circle>
+      </svg>
       <div v-if="snapshot.measurement" class="measure-box" data-testid="unichem-measurement">
+        <span v-for="entry in measurements" :key="entry.kind">{{ entry.summary }}</span>
         <div class="measure-head">
           <strong>{{ snapshot.measurement.summary }}</strong>
           <button type="button" class="mini-btn" @click="clearSelection"><Trash2 :size="12" /> 清空</button>

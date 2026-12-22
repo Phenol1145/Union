@@ -36,6 +36,7 @@ import {
   runNonInteractiveOnboarding,
 } from '../src/onboardingWizard.mjs'
 import { DEFAULT_DIST_UI_DIR } from '../src/uiLoader.mjs'
+import { buildWorkbenchSplitArtifact } from '../../../scripts/platform/split-packages/pack-split.mjs'
 import { verifyBuiltOnboardingUi } from '../ui-onboarding/build.mjs'
 import { data, deployment, environment, flow } from './fixture.mjs'
 
@@ -178,7 +179,14 @@ export function probe() {
   }
   const configFile = join(dir, 'config.json')
   writeFileSync(configFile, JSON.stringify(config))
-  return { dir, bundlePath, configFile, config, sha256, publicKey }
+  function signedWorkbench() {
+    const result = buildWorkbenchSplitArtifact({
+      outDir: dir, candidateSha: 'a'.repeat(40), publisher: 'test', privateKey, publicKey,
+      workbenchDistDir: DEFAULT_WORKBENCH_DIST_DIR,
+    })
+    return join(result.artifactDir, 'payload')
+  }
+  return { dir, bundlePath, configFile, config, sha256, publicKey, signedWorkbench }
 }
 
 function assertNoSecretsInStateDir(stateDir, extraSecrets = []) {
@@ -505,7 +513,7 @@ test('real Playwright Chromium E2E: offline import, cli-plus-ui-workbench, live 
     stateDir,
     config: { keys: fixture.config.keys, engines: fixture.config.engines },
     uiSourceDir: DEFAULT_DIST_UI_DIR,
-    workbenchDir: DEFAULT_WORKBENCH_DIST_DIR,
+    workbenchDir: fixture.signedWorkbench(),
     probeOverrides: { leanAvailable: false, networkAvailable: false },
   })
   t.after(() => server.close({ stopWorkbench: true }))
@@ -698,7 +706,7 @@ test('real Playwright Chromium E2E: back/cancel zero writes, cli-only, cli-plus-
     configFile: fixture.configFile,
     bundlePath: fixture.bundlePath,
     uiSourceDir: join(fixture.dir, 'missing-ui'),
-    workbenchDir: DEFAULT_WORKBENCH_DIST_DIR,
+    workbenchDir: fixture.signedWorkbench(),
     probeOverrides: { leanAvailable: false },
   })
   t.after(() => wbServer.close({ stopWorkbench: true }))

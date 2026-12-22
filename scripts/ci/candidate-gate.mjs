@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -104,6 +104,77 @@ function verifySha256SumsFile(sumsPath, baseDir, cwd = defaultRepoRoot) {
     verifiedFiles,
     sumsSha256: sha256FileIfExists(sumsPath),
   };
+}
+
+const splitIds = ['unigateway-cli', 'unigateway-ui', 'union-workbench'];
+
+// Test the extracted, signed 2.1 archives with an empty PATH. The historical
+// ZIP and the VSIX are separate checks and cannot attest to these artifacts.
+export async function verifySplitDownload({ cwd = defaultRepoRoot, candidateSha, nodeLicensePath }) {
+  const root = mkdtempSync(join(tmpdir(), 'union-gate-split-'));
+  const git = (...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const clean = () => {
+    const head = git('rev-parse', 'HEAD');
+    const status = git('status', '--porcelain', '--untracked-files=normal');
+    return head.status === 0 && head.stdout.trim() === candidateSha && status.status === 0 && !status.stdout.trim();
+  };
+  try {
+    if (resolve(cwd) !== defaultRepoRoot || !clean()) throw new Error('Expected a clean checkout of the candidate SHA');
+    if (!nodeLicensePath || !existsSync(nodeLicensePath)) throw new Error('Missing Node.js license');
+    const outDir = join(root, 'release');
+    const signingKey = generateKeyPairSync('ed25519');
+    const packed = await packSplitRelease({
+      outDir, candidateSha, signingKey, includeNodeRuntime: true, nodeLicense: nodeLicensePath,
+    });
+    const verified = verifySplitRelease(outDir, {
+      keys: { [packed.releaseIndex.publisher]: signingKey.publicKey }, extractBaseDir: join(root, 'extracted'),
+    });
+    const sums = verifySha256SumsFile(join(outDir, 'SHA256SUMS'), outDir, cwd);
+    if (!sums.passed || !verified.verified || verified.candidateSha !== candidateSha || !clean()) {
+      throw new Error('Split release failed checksum or candidate verification');
+    }
+    const digests = {};
+    for (const id of splitIds) {
+      const file = packed.releaseIndex.artifacts[id];
+      digests[id] = sha256FileIfExists(join(outDir, file.archive));
+      if (digests[id] !== file.archiveSha256) throw new Error('Archive mismatch ' + id);
+    }
+    const payload = id => join(verified.results[id].archiveResult.dir, 'payload');
+    const cli = payload('unigateway-cli');
+    const wb = payload('union-workbench');
+    const state = join(root, 'console');
+    const run = (...args) => {
+      const result = spawnSync(join(cli, 'unigateway'), [...args, '--json'], {
+        cwd: root, encoding: 'utf8', timeout: 60000,
+        env: { HOME: root, TMPDIR: root, PATH: join(root, 'empty'), UNI_CONSOLE_STATE_DIR: state },
+      });
+      if (result.status !== 0) throw new Error('Packaged ' + args[0] + ' failed: ' + (result.stderr || result.error || result.status));
+      return JSON.parse(result.stdout);
+    };
+    const bundledRuntime = sha256FileIfExists(join(cli, 'runtime/node')) === sha256FileIfExists(process.execPath)
+      && sha256FileIfExists(join(cli, 'licenses/Node.txt')) === sha256FileIfExists(nodeLicensePath);
+    if (!bundledRuntime) throw new Error('Bundled runtime or license mismatch');
+    try {
+      const result = run('quickstart', '--cli', '--combination', 'cli-plus-ui-workbench', '--ui-dir',
+        payload('unigateway-ui'), '--workbench-dir', wb, '--yes');
+      const installed = JSON.parse(readFileSync(join(state, 'workbench/state.json')));
+      const workbenchInstalled = installed.installed === true
+        && installed.workbenchBundleDigest === verified.results['union-workbench'].archiveResult.manifest.workbenchBundleDigest
+        && readFileSync(join(state, 'workbench/slots', installed.slot, 'index.html')).equals(readFileSync(join(wb, 'index.html')));
+      const sampleCleanedUp = result.sampleOperation?.executed === true && result.sampleOperation.cleanedUp === true;
+      const uiAttached = result.health?.uiAttached === true;
+      const enginesReady = result.enginesReady === true;
+      const passed = enginesReady && uiAttached && workbenchInstalled && sampleCleanedUp && run('grants').length === 0;
+      return { status: passed ? 'passed' : 'failed', passed, candidateSha, digests, bundledRuntime, enginesReady,
+        uiAttached, workbenchInstalled, sampleCleanedUp, source: 'local-signed-rehearsal' };
+    } finally {
+      run('stop');
+    }
+  } catch (error) {
+    return { status: 'failed', passed: false, reason: sanitizeText(error.message, [cwd, root]).slice(-900) };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 }
 
 export async function collectLiveEvidence({
@@ -249,44 +320,10 @@ export async function collectLiveEvidence({
   const noticesTxtOk = testPackPy.status === 0;
 
   const vsixSumsPath = join(cwd, 'vscode-union/dist/SHA256SUMS');
-  let sha256SumsCheck;
-  if (existsSync(vsixSumsPath)) {
-    sha256SumsCheck = verifySha256SumsFile(vsixSumsPath, join(cwd, 'vscode-union/dist'), cwd);
-  } else {
-    const splitTmp = mkdtempSync(join(tmpdir(), 'union-gate-split-'));
-    try {
-      const releaseDir = join(splitTmp, 'release');
-      const extractDir = join(splitTmp, 'extract');
-      const { generateKeyPairSync } = await import('node:crypto');
-      const keysPair = generateKeyPairSync('ed25519');
-      const packed = await packSplitRelease({
-        outDir: releaseDir,
-        candidateSha: candidateSha || undefined,
-        signingKey: keysPair,
-        rehearsal: true,
-      });
-      const verified = verifySplitRelease(releaseDir, {
-        keys: { [packed.releaseIndex.publisher]: keysPair.publicKey },
-        extractBaseDir: extractDir,
-      });
-      const topSums = verifySha256SumsFile(join(releaseDir, 'SHA256SUMS'), releaseDir, cwd);
-      sha256SumsCheck = {
-        status: topSums.passed && verified.verified ? 'passed' : 'failed',
-        passed: Boolean(topSums.passed && verified.verified),
-        source: 'split-packages-release',
-        verifiedFiles: topSums.verifiedFiles ?? 0,
-        sumsSha256: topSums.sumsSha256 ?? null,
-      };
-    } catch (err) {
-      sha256SumsCheck = {
-        status: 'failed',
-        passed: false,
-        reason: sanitizeText(err.message, [cwd]),
-      };
-    } finally {
-      rmSync(splitTmp, { recursive: true, force: true });
-    }
-  }
+  const sha256SumsCheck = existsSync(vsixSumsPath)
+    ? verifySha256SumsFile(vsixSumsPath, join(cwd, 'vscode-union/dist'), cwd)
+    : { status: 'not_run', passed: false, reason: 'Missing VSIX SHA256SUMS' };
+  const splitDownload = await verifySplitDownload({ cwd, candidateSha, nodeLicensePath });
 
   const pkgRelEnv = { ...process.env };
   delete pkgRelEnv.NODE_TEST_CONTEXT;
@@ -363,6 +400,7 @@ export async function collectLiveEvidence({
       outputExcerpt: pkgStatus === 'passed' ? '' : sanitizeText(`${pkgRelRun.stdout}\n${pkgRelRun.stderr}`, [cwd]).slice(-1200),
     },
     checkDownloadPy: checkDownloadRes,
+    splitDownload,
   };
 
   return {
@@ -375,7 +413,7 @@ export async function collectLiveEvidence({
   };
 }
 
-export function verifyRequiredEvidence(evidence, { requireAllDomains = true } = {}) {
+export function verifyRequiredEvidence(evidence, { requireAllDomains = true, expectedSha } = {}) {
   const violations = [];
   const checks = [];
 
@@ -558,6 +596,23 @@ export function verifyRequiredEvidence(evidence, { requireAllDomains = true } = 
     'EVIDENCE_SKIPPED_CHECK_DOWNLOAD',
     'EVIDENCE_FAILED_CHECK_DOWNLOAD',
   );
+  recordCheck(
+    'runtimeAndLicenseNotices', 'splitDownload', rln?.splitDownload,
+    'EVIDENCE_MISSING_SPLIT_DOWNLOAD', 'EVIDENCE_SKIPPED_SPLIT_DOWNLOAD', 'EVIDENCE_FAILED_SPLIT_DOWNLOAD',
+    item => {
+      if (!/^[0-9a-f]{40}$/.test(item.candidateSha) || (expectedSha && item.candidateSha !== expectedSha)) {
+        return 'Split packages belong to a different candidate';
+      }
+      const hashes = splitIds.map(id => item.digests?.[id]);
+      if (hashes.some(h => !/^[0-9a-f]{64}$/.test(h)) || new Set(hashes).size !== splitIds.length) {
+        return 'Expected three distinct archive SHA-256 digests';
+      }
+      if (![item.bundledRuntime, item.enginesReady, item.uiAttached, item.workbenchInstalled, item.sampleCleanedUp].every(v => v === true)) {
+        return 'Incomplete signed split-package onboarding';
+      }
+      return null;
+    },
+  );
 
   return {
     ok: violations.length === 0,
@@ -713,7 +768,7 @@ export function verifyCandidateGate({
     }
   }
 
-  const evidenceResult = verifyRequiredEvidence(evidence, { requireAllDomains: requireEvidence });
+  const evidenceResult = verifyRequiredEvidence(evidence, { requireAllDomains: requireEvidence, expectedSha: sha });
   if (requireEvidence) {
     violations.push(...evidenceResult.violations);
   }

@@ -1,17 +1,7 @@
 import { createHash, createPublicKey, randomUUID, verify as verifySignature } from 'node:crypto'
-import {
-  chmodSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  statfsSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { chmodSync, existsSync, lstatSync, readFileSync, readdirSync, statfsSync, unlinkSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import {
   ONBOARDING_APPLY_STEPS,
@@ -35,23 +25,20 @@ import {
   validateManagementStatusPayload,
   validateManifest,
   validateOnboardingCheckpoint,
-  validateOnboardingPlanConfirmation,
 } from '@uni/platform-contracts'
 import { createPackageManager } from '@uni/gateway-packages'
-import { inspectUiInstallation, installUi, planUiInstall, verifyUiBundle } from '@uni/gateway-packages/ui'
+import { inspectUiInstallation, verifyUiBundle } from '@uni/gateway-packages/ui'
 import {
   checkHealth,
   cleanupStaleState,
   ensurePrivateDir,
   getDaemonStatus,
-  readPrivateDiscovery,
-  readPrivateJson,
   startDaemon,
-  statePaths,
   writePrivateJsonAtomic,
 } from './daemon.mjs'
 import { requestConsole } from './server.mjs'
 import { DEFAULT_DIST_UI_DIR } from './uiLoader.mjs'
+import { inspectWorkbenchInstallation, installWorkbench, verifySignedWorkbenchArtifact } from './workbenchInstall.mjs'
 
 export const CHECKPOINT_FILENAME = 'onboarding-checkpoint.json'
 export const RESUME_CONTEXT_FILENAME = 'onboarding-resume-context.json'
@@ -326,6 +313,12 @@ export function resolveProfileAndCombination({
   withWorkbench,
   skipAll,
 } = {}) {
+  if (combination !== undefined && !ONBOARDING_COMBINATIONS.includes(combination)) {
+    throw new OnboardingContractError('INVALID_ONBOARDING_INPUT', 'combination', '未知的组件组合')
+  }
+  if (typeof engines === 'string' && engines.split(',').some(id => !id.trim())) {
+    throw new OnboardingContractError('INVALID_ONBOARDING_INPUT', 'engines', '请提供引擎标识或 none')
+  }
   if (skipAll || profile === 'skip-for-now' || combination === 'skip-for-now') {
     return {
       profile: 'custom',
@@ -366,6 +359,9 @@ export function resolveProfileAndCombination({
     includeWorkbench: wbSelected,
   })
   const flags = COMBINATION_TO_FLAGS[resolvedCombination]
+  if (uiSelected !== flags.includeManagementUi || wbSelected !== flags.includeWorkbench) {
+    throw new OnboardingContractError('INVALID_ONBOARDING_INPUT', 'combination', '可选组件与组合冲突')
+  }
 
   let selectedEngineIds
   if (Array.isArray(engines)) {
@@ -461,6 +457,20 @@ function verifySignedBundleBytes(rawBytes, keys = {}, targetPackageIds = []) {
     }
   }
   return { publisher: envelope.publisher, packages, blobs }
+}
+
+function workbenchSource(workbenchDir, keys, expectedDigest) {
+  if (!workbenchDir) {
+    throw new OnboardingContractError('UNVERIFIED_ARTIFACT', 'workbenchDir', '请通过 --workbench-dir 提供已解压的 Union 工作台分包目录或其 payload 子目录')
+  }
+  const dir = resolve(workbenchDir)
+  const artifactDir = basename(dir) === 'payload' ? dirname(dir) : dir
+  try {
+    const verified = verifySignedWorkbenchArtifact(artifactDir, { keys, expectedDigest })
+    return { artifactDir, verified }
+  } catch (error) {
+    throw mapErrorToOnboardingError(error, 'UNVERIFIED_ARTIFACT', 'workbenchDir')
+  }
 }
 
 async function readBundleCatalogItems(bundlePath, config = {}, uiSourceDir) {
@@ -643,8 +653,8 @@ export async function detectOnboardingEnvironment({
       if (uiCheck.version) installedVersions['unigateway.management-ui'] = uiCheck.version
     }
     if (existsSync(paths.workbenchStateFile)) {
-      const wb = readPrivateOnboardingJson(paths.workbenchStateFile)
-      if (wb?.installed) {
+      const wb = inspectWorkbenchInstallation(paths.root)
+      if (wb.installed && wb.verified) {
         installedComponentIds.add('union.workbench')
         if (wb.version) installedVersions['union.workbench'] = wb.version
       }
@@ -669,6 +679,20 @@ export async function detectOnboardingEnvironment({
     ? await readBundleCatalogItems(effectiveBundle, resolvedConfig, effectiveUiDir)
     : await readBundleCatalogItems(undefined, resolvedConfig, effectiveUiDir)
 
+  // An engine catalog is not evidence that an optional Workbench package is present.
+  let workbenchError
+  if (workbenchDir) {
+    try {
+      const { verified } = workbenchSource(workbenchDir, resolvedConfig.keys)
+      catalogInfo.items.push({
+        id: 'union.workbench', version: verified.manifest.version, publisher: verified.manifest.publisher,
+        sha256: verified.bundleDigest, signatureVerified: true, sourceType: 'bundled-offline',
+        downloadBytes: 0, diskRequiredBytes: verified.payload.totalBytes, compatiblePlatforms: ['*'],
+      })
+    } catch (error) {
+      workbenchError = error
+    }
+  }
   const nodeMajor = probeOverrides.nodeMajor ?? Number(process.versions.node.split('.')[0])
   const availableDiskBytes = probeOverrides.availableDiskBytes ?? getAvailableDiskBytes(paths.root)
   const displayMode = probeOverrides.displayMode ?? detectDisplayMode(env)
@@ -719,6 +743,7 @@ export async function detectOnboardingEnvironment({
     bundlePath: effectiveBundle,
     uiSourceDir: effectiveUiDir,
     workbenchDir,
+    workbenchError,
     liveStatus,
   }
 }
@@ -833,6 +858,7 @@ export async function applyOnboardingPlan({
     throw new OnboardingContractError('INVALID_ONBOARDING_INPUT', 'applyOnboardingPlan', '缺少会话、计划或确认对象')
   }
 
+  if (now() >= plan.expiresAt) throw new OnboardingContractError('PLAN_EXPIRED', 'plan.expiresAt')
   let current = session
   if (current.state === 'plan-review' || current.state === 'confirming') {
     current = transitionOnboardingState(current, 'confirm-apply', { plan, confirmation }, now())
@@ -870,7 +896,7 @@ export async function applyOnboardingPlan({
     .filter(item => item.kind === 'engine' && item.action !== 'skip')
     .map(item => item.id)
   const includeUi = plan.items.some(item => item.id === 'unigateway.management-ui' && item.action !== 'skip')
-  const includeWorkbench = plan.items.some(item => item.id === 'union.workbench' && item.action !== 'skip')
+  const workbench = plan.items.find(item => item.id === 'union.workbench' && item.action !== 'skip')
 
   let daemonInfo = null
   let healthResult = null
@@ -908,10 +934,20 @@ export async function applyOnboardingPlan({
             throw new OnboardingContractError('NETWORK_UNAVAILABLE', 'apply.verify-source')
           }
         }
-        if (includeUi) {
+        if (workbench) {
+          if (workbench.action === 'reuse') {
+            if (!inspectWorkbenchInstallation(paths.root).verified) throw new OnboardingContractError('UNVERIFIED_ARTIFACT', 'workbench')
+          } else {
+            workbenchSource(context.workbenchDir, context.config?.keys, workbench.sha256)
+          }
+        }
+        if (includeUi && !inspectUiInstallation(paths.root, { verify: true }).verified) {
           const uiDir = context.uiSourceDir ?? DEFAULT_DIST_UI_DIR
           try {
-            verifyUiBundle(uiDir)
+            const ui = verifyUiBundle(uiDir)
+            if (ui.bundleDigest !== plan.items.find(item => item.id === 'unigateway.management-ui')?.sha256) {
+              throw new OnboardingContractError('UNVERIFIED_ARTIFACT', 'uiSourceDir')
+            }
           } catch (err) {
             throw mapErrorToOnboardingError(err, 'UNVERIFIED_ARTIFACT', 'apply.verify-source.ui')
           }
@@ -954,6 +990,8 @@ export async function applyOnboardingPlan({
                 stateDir: paths.root,
                 configFile: effectiveConfigFile,
                 withUi: false,
+                port: context.port,
+                rpcPort: context.rpcPort,
                 ...(context.daemonEntrypoint ? { entrypoint: context.daemonEntrypoint } : {}),
               })
             } else {
@@ -984,17 +1022,10 @@ export async function applyOnboardingPlan({
             }
           }
 
-          if (includeWorkbench) {
-            ensurePrivateDir(dirname(paths.workbenchStateFile))
-            writePrivateOnboardingJson(paths.workbenchStateFile, {
-              schemaVersion: 1,
-              id: 'union.workbench',
-              installed: true,
-              version: '2.1.0',
-              workbenchDir: context.workbenchDir ?? null,
-              preservesVsCode: true,
-              updatedAt: new Date(now()).toISOString(),
-            })
+          if (workbench && workbench.action !== 'reuse') {
+            const keys = context.config?.keys
+            const { artifactDir } = workbenchSource(context.workbenchDir, keys, workbench.sha256)
+            installWorkbench({ stateDir: paths.root, artifactDir, keys, expectedDigest: workbench.sha256 })
           }
         }
       } else if (step === 'configure-services') {
@@ -1099,6 +1130,87 @@ export async function applyOnboardingPlan({
     mapped.executedSteps = executedSteps
     mapped.skippedSteps = skippedSteps
     throw mapped
+  }
+}
+
+// Only invoke a known operation with a defined input and cleanup contract. In particular,
+// a production storage engine has no delete RPC and the flow submit route creates a durable job.
+async function verifyEngineSample(stateDir, selected, routes, config) {
+  const dataSelected = selected.includes('unidataengine')
+  const route = id => routes.find(row => row.id === id && row.entries.includes('workflow'))
+  const search = dataSelected && route('storage.resources.search')
+  const store = search && route('storage.resources.storeText')
+  const remove = store && route('storage.resources.delete')
+  const demo = route(dataSelected ? 'edit.v1' : 'run.v1')
+  if (!search && selected.includes('uniflowengine') && route('flow.status.v1')) {
+    // The distributed executor probe runs print(6*7) inside the real isolated worker
+    // and only reports available after checking its output and exit code.
+    const flow = await requestConsole(stateDir, 'probe', ['uniflowengine'])
+    if (flow.capabilities?.executor?.available !== true) {
+      throw new OnboardingContractError('INSTALL_INTERRUPTED', 'sample.executor', '流程引擎隔离执行示例失败')
+    }
+    return { executed: true, kind: 'uniflowengine.executor', operations: ['probe uniflowengine'], reversible: true, cleanedUp: true }
+  }
+  if (!search && (!demo || demo.ns !== 'demo' || demo.permissions.join() !== 'read')) {
+    throw new OnboardingContractError('INSTALL_INTERRUPTED', 'sample', '没有可用的安全示例操作，请检查路由或明确指定 --skip-sample')
+  }
+
+  const id = 'onboarding-' + randomUUID()
+  const options = config?.engines?.find(engine => engine.id === 'unidataengine')?.options
+  const actor = {
+    entry: 'workflow', taskId: id,
+    userId: search && !remove ? options?.owner ?? 'local' : 'onboarding-probe',
+    workspaceId: search && !remove ? options?.workspace ?? 'local' : id,
+  }
+  const operations = remove ? [store, search, remove] : [search || demo]
+  const grants = []
+  try {
+    for (const operation of operations) {
+      const permission = operation === search || operation === demo ? 'read' : 'write'
+      if (operation.permissions.join() !== permission) throw new OnboardingContractError('PERMISSION_DENIED', 'sample')
+      const grantId = 'onb-sample-' + randomUUID()
+      await requestConsole(stateDir, 'grant', [{
+        id: grantId, operationId: operation.id, permissions: [permission],
+        userId: actor.userId, workspaceId: actor.workspaceId, taskId: actor.taskId,
+      }])
+      grants.push(grantId)
+    }
+    const client = await requestConsole(stateDir, 'client', [actor], undefined, { untilGrantRevoked: grants[0] })
+    const call = async ({ ns, method }, params) => {
+      const response = await fetch(client.url + '/rpc', {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
+        headers: { Authorization: 'Bearer ' + client.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ns, method, params, idempotencyKey: id + '-' + method, auth: { token: client.token } }),
+      })
+      const data = await response.json()
+      if (!response.ok || data?.ok !== true) {
+        throw new OnboardingContractError('INSTALL_INTERRUPTED', 'sample.' + method, sanitizeText(data?.error?.code ?? 'SAMPLE_RPC_FAILED'))
+      }
+      return data.result
+    }
+    const result = { executed: true, kind: search ? 'storage.resources' : demo.id,
+      operations: operations.map(op => op.id), reversible: true, cleanedUp: true }
+    if (!search) {
+      await call(demo, {})
+      return result
+    }
+    const stored = remove ? await call(store, { key: id, title: id, body: 'Synthetic reversible check', expectedRevision: '' }) : null
+    try {
+      const rows = await call(search, { query: id })
+      if (!Array.isArray(rows) || (stored ? !rows.some(row => row.id === stored.id) : rows.length !== 0)) {
+        throw new OnboardingContractError('INSTALL_INTERRUPTED', 'sample.search', '示例查询结果不符合预期')
+      }
+      return { ...result, storedId: stored?.id ?? null, readCount: rows.length, deleted: Boolean(stored) }
+    } finally {
+      if (stored && (await call(remove, { id: stored.id }))?.deleted !== true) {
+        throw new OnboardingContractError('INSTALL_INTERRUPTED', 'sample.delete', '示例清理失败')
+      }
+    }
+  } finally {
+    const results = await Promise.allSettled(grants.map(grantId => requestConsole(stateDir, 'revoke', [grantId])))
+    if (results.some(res => res.status === 'rejected')) {
+      throw new OnboardingContractError('INSTALL_INTERRUPTED', 'sample.revoke', '临时授权回收失败，请检查 grants')
+    }
   }
 }
 
@@ -1228,6 +1340,16 @@ export async function verifyFirstResult({
       }
     }
 
+    if (!enginesReady || requiredCapabilitiesMissing.length) {
+      throw new OnboardingContractError('INSTALL_INTERRUPTED', 'verifyFirstResult.engines', '所选引擎或必要能力未就绪，请检查 probe 结果')
+    }
+    if (plan.items.some(item => item.id === 'union.workbench' && item.action !== 'skip') &&
+        !inspectWorkbenchInstallation(paths.root).verified) {
+      throw new OnboardingContractError('UNVERIFIED_ARTIFACT', 'verifyFirstResult.workbench')
+    }
+    if (!health.uiAttached && plan.items.some(item => item.id === 'unigateway.management-ui' && item.action !== 'skip')) {
+      throw new OnboardingContractError('UNVERIFIED_ARTIFACT', 'verifyFirstResult.management-ui')
+    }
     if (!health.uiAttached) {
       optionalCapabilitiesMissing.push({
         target: 'unigateway.management-ui',
@@ -1237,150 +1359,8 @@ export async function verifyFirstResult({
       })
     }
 
-    // Reversible synthetic sample operation via business RPC (using isolated synthetic caller & temporary grant)
-    const routes = statusNow.routes ?? []
-    if (!skipSample && routes.length > 0) {
-      const actor = {
-        userId: 'onboarding-probe',
-        workspaceId: `onboarding-synthetic-${plan.planId}`,
-        taskId: `sample-${plan.planId}`,
-        entry: 'workflow',
-      }
-      const issuedGrants = []
-      let clientCred = null
-      try {
-        const storageStoreRoute =
-          routes.find(r => r.id === 'storage.resources.storeText') ??
-          routes.find(r => r.id === 'storage.resources.store')
-        const storageReadRoute =
-          routes.find(r => r.id === 'storage.resources.search') ??
-          routes.find(r => r.id === 'storage.resources.snapshot') ??
-          routes.find(r => r.id === 'storage.resources.read')
-        const storageDeleteRoute = routes.find(r => r.id === 'storage.resources.delete')
-
-        if (storageStoreRoute && storageReadRoute) {
-          for (const route of [storageStoreRoute, storageReadRoute, ...(storageDeleteRoute ? [storageDeleteRoute] : [])]) {
-            const gId = `onb-sample-${route.id}-${randomUUID().slice(0, 8)}`
-            const perms = route.permissions?.filter(p => p !== 'local-admin') ?? ['read']
-            await requestConsole(paths.root, 'grant', [{
-              id: gId,
-              operationId: route.id,
-              permissions: perms,
-              userId: actor.userId,
-              workspaceId: actor.workspaceId,
-              taskId: actor.taskId,
-            }])
-            issuedGrants.push(gId)
-          }
-          clientCred = await requestConsole(paths.root, 'client', [actor])
-
-          const callSampleRpc = async (ns, method, params) => {
-            const res = await fetch(`${clientCred.url}/rpc`, {
-              method: 'POST',
-              redirect: 'error',
-              headers: {
-                Authorization: `Bearer ${clientCred.token}`,
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({ ns, method, params, auth: { token: clientCred.token } }),
-            })
-            const data = await res.json()
-            if (!res.ok || data?.ok !== true) {
-              throw new Error(data?.error?.code ?? 'SAMPLE_RPC_FAILED')
-            }
-            return data.result
-          }
-
-          const storeParams =
-            storageStoreRoute.method === 'storeText'
-              ? {
-                  key: `onboarding-sample-${plan.planId}`,
-                  title: 'Onboarding Verification Sample',
-                  body: 'Synthetic reversible check',
-                  expectedRevision: '',
-                }
-              : { key: `onboarding-sample-${plan.planId}`, content: 'Synthetic reversible check' }
-          const stored = await callSampleRpc(storageStoreRoute.ns, storageStoreRoute.method, storeParams)
-          const readParams =
-            storageReadRoute.method === 'search'
-              ? { query: 'Onboarding Verification Sample' }
-              : { id: stored?.id ?? `onboarding-sample-${plan.planId}`, revision: stored?.revision ?? '1' }
-          const readBack = await callSampleRpc(storageReadRoute.ns, storageReadRoute.method, readParams)
-
-          let deleted = false
-          if (storageDeleteRoute) {
-            await callSampleRpc(storageDeleteRoute.ns, storageDeleteRoute.method, {
-              id: stored?.id ?? `onboarding-sample-${plan.planId}`,
-            })
-            deleted = true
-          }
-
-          sampleOperation = {
-            executed: true,
-            kind: 'storage.resources',
-            operations: [
-              storageStoreRoute.id,
-              storageReadRoute.id,
-              ...(deleted ? [storageDeleteRoute.id] : []),
-            ],
-            storedId: stored?.id ?? null,
-            readCount: Array.isArray(readBack) ? readBack.length : readBack ? 1 : 0,
-            deleted,
-            reversible: true,
-            cleanedUp: true,
-          }
-        } else {
-          // Pick first non-local-admin route (e.g. demo.edit / demo.run)
-          const safeRoute = routes.find(r => !r.permissions?.includes('local-admin'))
-          if (safeRoute) {
-            const gId = `onb-sample-${safeRoute.id}-${randomUUID().slice(0, 8)}`
-            const perms = safeRoute.permissions?.length ? safeRoute.permissions : ['read']
-            await requestConsole(paths.root, 'grant', [{
-              id: gId,
-              operationId: safeRoute.id,
-              permissions: perms,
-              userId: actor.userId,
-              workspaceId: actor.workspaceId,
-              taskId: actor.taskId,
-            }])
-            issuedGrants.push(gId)
-            clientCred = await requestConsole(paths.root, 'client', [actor])
-            const res = await fetch(`${clientCred.url}/rpc`, {
-              method: 'POST',
-              redirect: 'error',
-              headers: {
-                Authorization: `Bearer ${clientCred.token}`,
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({
-                ns: safeRoute.ns,
-                method: safeRoute.method,
-                params: {},
-                auth: { token: clientCred.token },
-              }),
-            })
-            const data = await res.json()
-            if (!res.ok || data?.ok !== true) {
-              throw new Error(data?.error?.code ?? 'SAMPLE_RPC_FAILED')
-            }
-            sampleOperation = {
-              executed: true,
-              kind: safeRoute.id,
-              operations: [safeRoute.id],
-              reversible: true,
-              cleanedUp: true,
-            }
-          }
-        }
-      } finally {
-        for (const gId of issuedGrants) {
-          try {
-            await requestConsole(paths.root, 'revoke', [gId])
-          } catch {
-            /* best-effort cleanup of temporary grant */
-          }
-        }
-      }
+    if (!skipSample && selectedEngineIds.length) {
+      sampleOperation = await verifyEngineSample(paths.root, selectedEngineIds, statusNow.routes ?? [], context.config)
     }
 
     const evidence = {
@@ -1419,7 +1399,7 @@ export async function verifyFirstResult({
       evidence,
     }
   } catch (error) {
-    const mapped = mapErrorToOnboardingError(error, 'INSTANCE_NOT_FOUND', 'verifyFirstResult')
+    const mapped = mapErrorToOnboardingError(error, 'INSTALL_INTERRUPTED', 'verifyFirstResult')
     if (session.state === 'verifying-first-result') {
       mapped.onboardingSession = transitionOnboardingState(session, 'fail', { errorCode: mapped.code }, now())
     }
@@ -1967,6 +1947,28 @@ export async function runInteractiveWizard({
   }
 }
 
+// A preview cannot create a state directory or cache. Derive its ID from a bounded
+// issuance interval and the effective inputs. Rebuild the contract plan on confirmation,
+// keeping its original ID, creation time and deadline. Rechecking one expired interval
+// also distinguishes stale confirmations from changed inputs without a persisted ticket.
+function resolveScriptPlan(input, digest, now, settings) {
+  const { ttlMs } = input
+  const interval = Math.max(1, Math.ceil(ttlMs / 128))
+  const issuedAt = now - (now % interval)
+  const fingerprint = sha256Hex(JSON.stringify([input.selection, input.installPath, ttlMs, settings])).slice(0, 32)
+  for (let offset = 0; offset <= (digest ? 256 : 0); offset++) {
+    const createdAt = issuedAt - offset * interval
+    if (createdAt < 0) break
+    const planId = 'plan-' + createdAt.toString(36) + '-' + fingerprint
+    const plan = buildOnboardingPlan({ ...input, planId }, createdAt)
+    if (!digest || plan.planDigest === digest) {
+      if (now >= plan.expiresAt) throw new OnboardingContractError('PLAN_EXPIRED', 'plan.expiresAt')
+      return plan
+    }
+  }
+  throw new OnboardingContractError('PLAN_DIGEST_MISMATCH', 'planDigest')
+}
+
 /**
  * Non-interactive scripted onboarding execution (--non-interactive --yes --profile ...).
  * Never waits for interactive stdin, never writes plaintext secrets, and supports
@@ -1994,6 +1996,9 @@ export async function runNonInteractiveOnboarding({
   remoteTarget,
   planDigest,
   skipSample = false,
+  ttlMs = 900_000,
+  port,
+  rpcPort,
   probeOverrides = {},
   hooks = {},
   daemonEntrypoint,
@@ -2048,11 +2053,8 @@ export async function runNonInteractiveOnboarding({
       throw new OnboardingContractError('MISSING_CONFIRMATION', 'yes', '无人值守恢复安装必须显式传入 --yes')
     }
 
-    const plan = {
-      ...resumeCtx.plan,
-      // Refresh expiresAt if resuming an interrupted install within recovery window, preserving planDigest
-      expiresAt: Math.max(resumeCtx.plan.expiresAt, now() + 60_000),
-    }
+    const plan = resumeCtx.plan
+    if (now() >= plan.expiresAt) throw new OnboardingContractError('PLAN_EXPIRED', 'plan.expiresAt')
 
     if (dryRun) {
       return {
@@ -2091,6 +2093,7 @@ export async function runNonInteractiveOnboarding({
     })
 
     const applyCtx = {
+      port, rpcPort,
       config: detection.config,
       configFile: resumeCtx.configFile ?? configFile,
       bundlePath: resumeCtx.bundlePath ?? detection.bundlePath,
@@ -2149,37 +2152,33 @@ export async function runNonInteractiveOnboarding({
     skipAll,
   })
 
-  const plan = buildOnboardingPlan(
-    {
-      planId: `plan-${randomUUID().slice(0, 8)}`,
-      surface: 'unattended-script',
-      journey,
-      detection: detection.snapshot,
-      selection: {
-        ...selection,
-        ...(journey === 'attach-existing' && detection.snapshot.existingInstanceId
-          ? { attachExistingInstanceId: detection.snapshot.existingInstanceId }
-          : {}),
-        ...(verifiedRemoteTarget
-          ? {
-              remoteTarget: {
-                remoteId: verifiedRemoteTarget.remoteId,
-                endpointUrl: verifiedRemoteTarget.endpointUrl,
-                reachable: verifiedRemoteTarget.reachable,
-                tlsVerified: verifiedRemoteTarget.tlsVerified,
-                apiVersion: verifiedRemoteTarget.apiVersion,
-              },
-            }
-          : {}),
-      },
-      installPath: stateDir,
-    },
-    now(),
-  )
-
-  if (planDigest && planDigest !== plan.planDigest) {
-    throw new OnboardingContractError('PLAN_DIGEST_MISMATCH', 'planDigest')
+  if (selection.includeWorkbench && detection.workbenchError) throw detection.workbenchError
+  if (selection.includeWorkbench && !detection.workbenchDir && !detection.snapshot.installedComponentIds.includes('union.workbench')) {
+    throw new OnboardingContractError('UNVERIFIED_ARTIFACT', 'workbenchDir', '请用 --workbench-dir 提供已解压的工作台分包')
   }
+  const input = {
+    surface: 'unattended-script', journey, detection: detection.snapshot, installPath: detection.stateDir, ttlMs,
+    selection: {
+      ...selection,
+      ...(journey === 'attach-existing' && detection.snapshot.existingInstanceId
+        ? { attachExistingInstanceId: detection.snapshot.existingInstanceId }
+        : {}),
+      ...(verifiedRemoteTarget
+        ? {
+            remoteTarget: {
+              remoteId: verifiedRemoteTarget.remoteId,
+              endpointUrl: verifiedRemoteTarget.endpointUrl,
+              reachable: verifiedRemoteTarget.reachable,
+              tlsVerified: verifiedRemoteTarget.tlsVerified,
+              apiVersion: verifiedRemoteTarget.apiVersion,
+            },
+          }
+        : {}),
+    },
+  }
+  const plan = resolveScriptPlan(input, planDigest, now(), {
+    config: detection.config, skipSample, port, rpcPort, previousCompletion: detection.previousState?.completedAt,
+  })
 
   if (dryRun) {
     return {
@@ -2221,6 +2220,7 @@ export async function runNonInteractiveOnboarding({
   }
 
   const applyCtx = {
+    port, rpcPort,
     config: detection.config,
     configFile,
     bundlePath: detection.bundlePath,

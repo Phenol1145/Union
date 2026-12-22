@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { downloadArtifact } from './shared'
 import { computed, ref } from 'vue'
 import { PenTool, AlertTriangle, Download, RotateCcw } from 'lucide-vue-next'
 import {
@@ -24,9 +25,27 @@ const previewSrc = computed(() =>
   board.value ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(board.value.previewSvg)}` : '',
 )
 
+async function openLocalSvg(event: Event) {
+  const file = (event.target as HTMLInputElement).files?.[0]
+  if (!file) return
+  errorMsg.value = ''
+  pendingLossy.value = null
+  try {
+    board.value = ownService.importSvg({ boardId: crypto.randomUUID(), name: file.name, svgText: await file.text() }).board
+    statusMsg.value = `已载入 ${file.name}`
+  } catch (error) {
+    errorMsg.value = error instanceof Error ? error.message : String(error)
+  }
+}
+
 function openSampleBoard() {
   errorMsg.value = ''
   pendingLossy.value = null
+  const existing = ownService.listBoards().find(b => b.provenance.origin === 'sample')
+  if (existing) {
+    board.value = ownService.reopenOffline(existing.boardId)
+    return
+  }
   const res = ownService.importSvg({
     name: '系统架构图',
     svgText: buildSampleDiagramSvg(),
@@ -69,8 +88,9 @@ function requestExport(format: UniDesignExportFormat, confirmed = false) {
     statusMsg.value = '等待用户确认 SVG 有损导出'
     return
   }
+  downloadArtifact(res.artifact)
   pendingLossy.value = null
-  statusMsg.value = `已导出 ${res.artifact.fileName} (SHA-256: ${res.artifact.sha256.slice(0, 12)}…)`
+  statusMsg.value = `已请求下载 ${res.artifact.fileName} (SHA-256: ${res.artifact.sha256.slice(0, 12)}…)`
 }
 </script>
 
@@ -81,6 +101,7 @@ function requestExport(format: UniDesignExportFormat, confirmed = false) {
         <PenTool :size="15" />
         <h3>UniDesign SVG 预览与来源溯源</h3>
       </div>
+      <input type="file" aria-label="导入 SVG" accept=".svg" @change="openLocalSvg" />
       <button type="button" class="mini-btn" data-testid="unidesign-open-sample" @click="openSampleBoard">
         打开架构图样本
       </button>
@@ -90,6 +111,9 @@ function requestExport(format: UniDesignExportFormat, confirmed = false) {
     <p v-if="statusMsg" class="status-box" data-testid="unidesign-status">{{ statusMsg }}</p>
 
     <div v-if="board" class="board-body">
+      <select aria-label="已保存的画板" :value="board.boardId" @change="board = ownService.reopenOffline(($event.target as HTMLSelectElement).value); pendingLossy = null">
+        <option v-for="item in ownService.listBoards()" :key="item.boardId" :value="item.boardId">{{ item.name }}</option>
+      </select>
       <img v-if="previewSrc" :src="previewSrc" :alt="board.name" class="svg-preview" data-testid="unidesign-preview" />
       <div class="provenance-card" data-testid="unidesign-provenance">
         <div><strong>来源：</strong>{{ board.provenance.origin }} · {{ board.provenance.pointerRef }}</div>

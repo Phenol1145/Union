@@ -191,6 +191,7 @@ test('schedule and candidate modes cover all 3 platforms and include all 4 imple
   for (const cfg of [
     { event: 'schedule', mode: 'schedule' },
     { event: 'workflow_dispatch', mode: 'candidate', group: 'all', platform: 'all' },
+    { event: 'push', mode: 'candidate', group: 'all', platform: 'all' },
   ]) {
     const plan = selectGroups({ ...cfg, sha: TEST_SHA });
     assert.deepEqual(plan.selectedGroups, ['basic/core', 'basic/plugins', 'performance', 'security']);
@@ -465,7 +466,12 @@ test('workflow .github/workflows/ci-groups.yml satisfies security, matrix, concu
 
   // Concurrency, fail-fast: false, max-parallel, timeout-minutes, frozen lockfile
   assert.match(yml, /concurrency:/);
-  assert.match(yml, /cancel-in-progress:\s*\$\{\{\s*github\.event_name\s*!=\s*'schedule'\s*&&\s*inputs\.mode\s*!=\s*'candidate'\s*\}\}/);
+  assert.match(yml, /cancel-in-progress:\s*>-\s*\$\{\{\s*github\.event_name\s*!=\s*'schedule'\s*&&\s*inputs\.mode\s*!=\s*'candidate'\s*&&\s*!contains\(github\.event\.head_commit\.message, 'Union-Candidate: 2\.1'\)\s*\}\}/);
+  assert.ok(yml.includes("git log -1 --format=%B | grep -Fxq 'Union-Candidate: 2.1'"));
+  assert.match(yml, /ARGS\+=\(--mode candidate --group all --platform all\)/);
+  assert.ok(yml.includes('scripts/platform/targets/windows/windows.test.mjs'));
+  assert.ok(yml.includes('scripts/platform/targets/linux/linux.test.mjs'));
+  assert.ok(yml.includes('apps/unimap-desktop/test/workspaceBrowser.py'));
   assert.match(yml, /fail-fast:\s*false/);
   assert.match(yml, /max-parallel:\s*3/);
   assert.match(yml, /pnpm install --frozen-lockfile --ignore-scripts/);

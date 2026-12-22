@@ -1,4 +1,4 @@
-import { reactive } from 'vue'
+import { reactive, shallowReactive } from 'vue'
 import type { Dataset, MindMapDocument, MindMapNode, TableCellType } from '@/types'
 import { createMindMapDocument, createMindMapNode, parseUmDsl, parseUmFile, serializeUmDsl, serializeUmFile } from '@uni/unimap-engine'
 import {
@@ -170,6 +170,8 @@ export function createSeedDataBatchMindMap(ds: Dataset, now = Date.now()): MindM
 
 export interface DataBatchWorkbenchOptions {
   readonly session?: WorkbenchBusinessSession
+  readonly connection?: WorkbenchBusinessSession
+  readonly disconnect?: () => void
   readonly coordinator?: CrossWindowRevisionCoordinator
   readonly offlineMirror?: OfflineDocumentMirror
   readonly storage?: StorageLike | null
@@ -177,6 +179,7 @@ export interface DataBatchWorkbenchOptions {
   readonly userId?: string
   readonly gatewayUrl?: string
   readonly gatewayToken?: string
+  readonly isDisabled?: (moduleId: string) => boolean
 }
 
 export function createDataBatchWorkbenchState(options: DataBatchWorkbenchOptions = {}) {
@@ -199,21 +202,50 @@ export function createDataBatchWorkbenchState(options: DataBatchWorkbenchOptions
   const offlineMirror =
     options.offlineMirror ?? new OfflineDocumentMirror(options.storage)
 
-  const seedDs = createSeedDataBatchDataset()
-  const seedDoc = createSeedDataBatchMindMap(seedDs)
+  const storage = options.storage === undefined && typeof window !== 'undefined' ? window.localStorage : options.storage
+  const workspace = session.getScope().workspaceId
+  const key = (kind: string) => `union:workbench:data:v1:${encodeURIComponent(workspace)}:${kind}`
+  function assertEnabled(moduleId: string) {
+    if (options.isDisabled?.(moduleId)) throw new Error(`${moduleId} 已禁用`)
+  }
+  function record<T>(kind: string) {
+    const name = key(kind)
+    let baseline = storage?.getItem(name) ?? null
+    return {
+      read: () => baseline ? JSON.parse(baseline) as T : null,
+      write(value: T) {
+        if (!storage) return
+        const next = JSON.stringify(value)
+        if (storage.getItem(name) !== baseline) {
+          storage.setItem(`${name}:draft:${Date.now()}`, next)
+          throw new Error('修订冲突，原版本未覆盖。已保留草稿，请重新加载。')
+        }
+        storage.setItem(name, next)
+        baseline = next
+      },
+    }
+  }
+  const table = record<{ dataset: Dataset; doc: MindMapDocument }>('table')
+  const type = record<UniditTypedFieldRecord>('type')
+  const restored = table.read()
+  const seedDs = restored?.dataset ?? createSeedDataBatchDataset()
+  const seedDoc = restored?.doc ?? createSeedDataBatchMindMap(seedDs)
 
-  const datasets = new Map<string, Dataset>([[seedDs.id, seedDs]])
-  const docs = new Map<string, MindMapDocument>([[seedDoc.id, seedDoc]])
+  const datasets = shallowReactive(new Map<string, Dataset>([[seedDs.id, seedDs]]))
+  const docs = shallowReactive(new Map<string, MindMapDocument>([[seedDoc.id, seedDoc]]))
   const frozenSnapshots = new Map<
     string,
     { readonly value: string; readonly cellType?: TableCellType; readonly revision: number }
   >()
-  const storedArtifacts = new Map<string, UniqueArtifactPackage>()
+  let artifactWorkspace: string | null = null
 
   const uniditSession = new UniditSharedTypeSession({
+    initialRecord: type.read() ?? undefined,
     coordinator,
     scope: currentScope(),
   })
+
+  uniditSession.loadIntoCoordinator(uniditSession.listSchemas()[0].id)
 
   function currentScope(): { instanceKey: string; workspaceId: string } {
     const scope = session.getScope()
@@ -255,7 +287,13 @@ export function createDataBatchWorkbenchState(options: DataBatchWorkbenchOptions
     getDataset: (id: string) => datasets.get(id),
     listDatasets: () => Array.from(datasets.values()),
     saveDataset: (ds: Dataset) => {
+      assertEnabled('unidata')
       ensureDatasetTensorBinding(ds)
+      if (ds.id === seedDs.id) {
+        const doc = JSON.parse(JSON.stringify(docs.get(seedDoc.id))) as MindMapDocument
+        syncMapReferencesWithDatasets(doc, [ds])
+        table.write({ dataset: ds, doc })
+      }
       datasets.set(ds.id, ds)
       snapshotFrozenFromDatasets(ds)
       // Keep UniMap views synchronized with updated datasets
@@ -270,6 +308,7 @@ export function createDataBatchWorkbenchState(options: DataBatchWorkbenchOptions
     getDocument: (id: string) => docs.get(id),
     listDocuments: () => Array.from(docs.values()),
     saveDocument: (doc: MindMapDocument) => {
+      assertEnabled('unimap')
       docs.set(doc.id, doc)
       offlineMirror.cacheDocument(doc, currentScope().instanceKey, currentScope().workspaceId)
     },
@@ -295,11 +334,11 @@ export function createDataBatchWorkbenchState(options: DataBatchWorkbenchOptions
     pointerInspectResult: null as ResolvedRevisionPointer | null,
     lastError: null as string | null,
     lastNotice: null as string | null,
-    sessionSnapshot: session.toViewSnapshot(),
+    sessionSnapshot: (options.connection ?? session).toViewSnapshot(),
   })
 
   function refreshSessionSnapshot() {
-    state.sessionSnapshot = session.toViewSnapshot()
+    state.sessionSnapshot = (options.connection ?? session).toViewSnapshot()
   }
 
   function refreshSearch() {
@@ -378,6 +417,7 @@ export function createDataBatchWorkbenchState(options: DataBatchWorkbenchOptions
     state.lastError = null
     state.lastNotice = null
 
+    assertEnabled('unistorage')
     const byKey = new Map<string, StorageCellRecord>(state.searchResults.map(c => [c.cellKey, c]))
     const chosen = state.selectedCellKeys
       .map(key => byKey.get(key))
@@ -406,7 +446,7 @@ export function createDataBatchWorkbenchState(options: DataBatchWorkbenchOptions
     })
 
     state.lastArtifact = artifact
-    storedArtifacts.set(artifact.artifactId, artifact)
+    artifactWorkspace = scope.workspaceId
 
     if (artifact.target === 'um') {
       const parsed = parseUmFile(artifact.content, `${artifact.artifactId}.um`)
@@ -417,7 +457,8 @@ export function createDataBatchWorkbenchState(options: DataBatchWorkbenchOptions
   }
 
   function disconnectGatewayAndClearLiveSources(): void {
-    session.disconnect('断开网关，测试离线重开 Unique 制品')
+    if (options.disconnect) options.disconnect()
+    else session.disconnect('断开网关，离线重开 Unique 制品')
     refreshSessionSnapshot()
   }
 
@@ -428,11 +469,11 @@ export function createDataBatchWorkbenchState(options: DataBatchWorkbenchOptions
     state.lastError = null
     const input =
       artifactOrContent ??
-      (state.lastArtifact
+      (state.lastArtifact && artifactWorkspace === currentScope().workspaceId
         ? { target: state.lastArtifact.target, content: state.lastArtifact.content }
         : null)
     if (!input) {
-      const cached = offlineMirror.listCachedDocuments('unique-offline-artifact')[0]
+      const cached = offlineMirror.listCachedDocuments('unique-offline-artifact', currentScope().workspaceId)[0]
       if (!cached) {
         throw new Error('暂无可离线重开的 Unique 制品')
       }
@@ -544,13 +585,16 @@ export function createDataBatchWorkbenchState(options: DataBatchWorkbenchOptions
     fieldType: UniditFieldType,
     rawInput: string,
   ): UniditTypedFieldRecord {
+    assertEnabled('unidit')
     const updated = uniditSession.updateField(state.activeTypeId, role, fieldType, rawInput)
     state.activeTypeRecord = updated
     return updated
   }
 
   async function saveUniditRecord(expectedRevision?: number, overwriteRevision?: number): Promise<UniditTypedFieldRecord> {
+    assertEnabled('unidit')
     const saved = await uniditSession.saveRecord(state.activeTypeRecord, {
+      remoteWrite: async record => type.write(record),
       expectedRevision: expectedRevision ?? state.activeTypeRecord.revision,
       overwriteRevision,
     })
@@ -571,6 +615,7 @@ export function createDataBatchWorkbenchState(options: DataBatchWorkbenchOptions
   }
 
   return {
+    isDisabled: (id: string) => options.isDisabled?.(id) ?? false,
     state,
     session,
     coordinator,

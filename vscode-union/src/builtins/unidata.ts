@@ -89,47 +89,9 @@ export async function setup(api: SubpluginApi): Promise<void> {
     }
 
     const specificHandlers: Record<string, (...args: unknown[]) => unknown> = {
-        'unidataset.openDataset': async (arg?: unknown) => {
-            const opts = extractDatasetArg(arg)
-            if (opts.id) {
-                const session = await controller.openSession({
-                    category: opts.category ?? 'tables',
-                    id: opts.id,
-                    name: opts.name ?? opts.id,
-                    serverUrl: opts.serverUrl,
-                    autoLoad: opts.autoLoad ?? true,
-                })
-                return {
-                    ok: true,
-                    moduleId,
-                    canonicalId: api.id,
-                    commandId: 'unidataset.openDataset',
-                    sessionId: session.sessionId,
-                    snapshot: controller.getSnapshot(session.sessionId),
-                }
-            }
-            return { ok: true, moduleId, canonicalId: api.id, commandId: 'unidataset.openDataset', opened: false }
-        },
-        'unidataset.createDatasetItem': async (arg?: unknown) => {
-            const opts = extractDatasetArg(arg)
-            if (opts.id) {
-                const session = await controller.openSession({
-                    category: opts.category ?? 'tables',
-                    id: opts.id,
-                    name: opts.name ?? opts.id,
-                    serverUrl: opts.serverUrl,
-                    autoLoad: opts.autoLoad ?? false,
-                })
-                return {
-                    ok: true,
-                    moduleId,
-                    canonicalId: api.id,
-                    commandId: 'unidataset.createDatasetItem',
-                    sessionId: session.sessionId,
-                }
-            }
-            return { ok: true, moduleId, canonicalId: api.id, commandId: 'unidataset.createDatasetItem' }
-        },
+        'unidataset.openDataset': (arg?: unknown) => controller.editorCommand('unidataset.openDataset', arg),
+        'unidataset.createDatasetItem': (arg?: unknown) => controller.editorCommand('unidataset.createDatasetItem', arg),
+        'unidataset.renameDatasetItem': (arg?: unknown) => controller.editorCommand('unidataset.renameDatasetItem', arg),
         'unidataset.openQueryConsole': async () => {
             const panel = controller.openAuxPanel('queryConsole')
             openPanels.add(panel)
@@ -143,24 +105,8 @@ export async function setup(api: SubpluginApi): Promise<void> {
             panel.onDidDispose(() => openPanels.delete(panel))
             return { ok: true, moduleId, canonicalId: api.id, commandId: 'unidataset.openDynamics' }
         },
-        'unidataset.saveDatasetItem': async (arg?: unknown) => {
-            const opts = extractDatasetArg(arg)
-            const active = controller.getActiveSession()
-            if (!active) {
-                return { ok: false, moduleId, commandId: 'unidataset.saveDatasetItem', reason: 'NO_ACTIVE_SESSION' }
-            }
-            const saved = await controller.saveToGateway(active.sessionId, opts.serverUrl)
-            return { ok: true, moduleId, commandId: 'unidataset.saveDatasetItem', binding: saved.binding }
-        },
-        'unidataset.reloadDatasetItem': async (arg?: unknown) => {
-            const opts = extractDatasetArg(arg)
-            const active = controller.getActiveSession()
-            if (!active) {
-                return { ok: false, moduleId, commandId: 'unidataset.reloadDatasetItem', reason: 'NO_ACTIVE_SESSION' }
-            }
-            const data = await controller.loadFromGateway(active.sessionId, opts.serverUrl)
-            return { ok: true, moduleId, commandId: 'unidataset.reloadDatasetItem', data }
-        },
+        'unidataset.saveDatasetItem': (arg?: unknown) => controller.editorCommand('unidataset.saveDatasetItem', arg),
+        'unidataset.reloadDatasetItem': (arg?: unknown) => controller.editorCommand('unidataset.reloadDatasetItem', arg),
         'unidataset.deleteDatasetItem': async (arg?: unknown) => {
             const opts = extractDatasetArg(arg)
             if (opts.id) {

@@ -19,7 +19,7 @@
     </div>
 
     <!-- 1. UniSearch: 离线索引 + 受控 FlowEngine 联网检索 -->
-    <section class="card-block" data-testid="unisearch-section">
+    <section v-if="!disabledModules?.includes('unisearch')" class="card-block" data-testid="unisearch-section">
       <h3>UniSearch 检索</h3>
       <form class="row" @submit.prevent="runOfflineSearch">
         <input
@@ -47,9 +47,9 @@
           </div>
           <p>{{ hit.snippet }}</p>
           <div class="row">
-            <button type="button" @click="openPaperAt(hit.docId, hit.page)">打开文献页</button>
+            <button v-if="!disabledModules?.includes('unipapers')" type="button" @click="openPaperAt(hit.docId, hit.page)">打开文献页</button>
             <button
-              v-if="hit.origin === 'flowengine-web'"
+              v-if="hit.origin === 'flowengine-web' && !disabledModules?.includes('unipapers')"
               type="button"
               @click="captureWebHit(hit)"
             >
@@ -61,13 +61,18 @@
     </section>
 
     <!-- 2. UniPapers: 合成 PDF 页面阅读、选区与批注 -->
-    <section class="card-block" data-testid="unipapers-section">
-      <h3>UniPapers 合成 PDF 与批注</h3>
+    <section v-if="!disabledModules?.includes('unipapers')" class="card-block" data-testid="unipapers-section">
+      <h3>UniPapers 文献摘录与批注</h3>
       <div v-if="activePaper" class="paper-view">
         <div class="row">
           <strong>{{ activePaper.title }}</strong>
           <code>{{ activePaper.sourcePath }} · 第 {{ activePage }} 页</code>
         </div>
+        <ul v-if="annotationsList.length" data-testid="annotations-list">
+          <li v-for="note in annotationsList.filter(n => n.docId === activePaper?.docId && n.page === activePage)" :key="note.id">
+            {{ note.selectedText }} · {{ note.note }}
+          </li>
+        </ul>
         <p class="page-text" data-testid="unipapers-page-text">{{ activePageText }}</p>
         <div class="row">
           <input
@@ -102,7 +107,7 @@
     </section>
 
     <!-- 3. UniAnki: 制卡（幂等）与 FSRS-5 复习队列 / 原文跳回 -->
-    <section class="card-block" data-testid="unianki-section">
+    <section v-if="!disabledModules?.includes('unianki')" class="card-block" data-testid="unianki-section">
       <h3>UniAnki 制卡与 FSRS 复习</h3>
       <div v-if="activeSelection" class="card-form">
         <input
@@ -133,7 +138,7 @@
           <div class="row">
             <span>{{ item.deck.name }} · {{ item.card.state }}</span>
             <button
-              v-if="item.provenance"
+              v-if="item.provenance && !disabledModules?.includes('unipapers')"
               type="button"
               data-testid="unianki-jump-source-btn"
               @click="jumpToCardSource(item.card.id)"
@@ -156,6 +161,7 @@
 
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from 'vue'
+import { useLiteratureStore } from '@/stores/literatureStore'
 import type { ReviewRating } from '../../../../../packages/unicards/dist/src/index.js'
 import { createResearchWorkbenchBatch, type ResearchWorkbenchBatch } from './runtime'
 import {
@@ -164,6 +170,7 @@ import {
 } from './types'
 
 const props = defineProps<{
+  readonly disabledModules?: string[]
   batch?: ResearchWorkbenchBatch
 }>()
 
@@ -179,10 +186,13 @@ onUnmounted(() => {
   if (ownsBatch) runtime.dispose()
 })
 
+const literature = useLiteratureStore()
+if (literature.loaded) runtime.store.indexLocalExcerpts(props.disabledModules?.includes('unipapers') ? [] : literature.excerpts)
 const query = ref('')
 const hits = ref<readonly UniSearchHit[]>(runtime.search.searchOffline(''))
-const activePage = ref(1)
-const activePageText = ref('')
+const activePage = ref(runtime.store.read().activePage)
+const restoredPaper = runtime.papers.getPaper(runtime.store.read().activePaperId ?? '')
+const activePageText = ref(restoredPaper?.pages.find(p => p.page === activePage.value)?.text ?? '')
 const selectionTextInput = ref('')
 const annotationInput = ref('')
 const cardFront = ref('')

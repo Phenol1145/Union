@@ -434,6 +434,14 @@ export class UniLabRuntime {
       const revision = Number(input.revision)
       const triggerRun = this.triggerRunCellOps.has(opId)
 
+      // Store the pinned identity before dispatch, including when a tab closes
+      // or a transport failure obscures the submit response.
+      const now = Date.now()
+      this.saveHistoryRecord({
+        operationId: opId, workspaceId: this.scope.workspaceId, instanceKey: this.scope.instanceKey,
+        projectId, tensorId, elementId, revision, language: String(input.language ?? 'javascript'),
+        status: 'unknown', progress: 0, createdAt: now, updatedAt: now,
+      })
       const submitted = await client.submit({
         projectId,
         flowId: `cell.${tensorId}`,
@@ -751,12 +759,18 @@ export class UniLabRuntime {
       const results = await Promise.all(history.map(item => this.reconcileOperation(item.operationId)))
       return { reconciled: results, unconfirmed: [], offline: true }
     }
-    const { reconciled, unconfirmed } = await this.deskManager.reopenAndReconcileAll()
-    const outcomes: UniLabReconcileOutcome[] = []
-    for (const job of reconciled) {
-      outcomes.push(await this.reconcileOperation(job.operation))
+    const reconciled: UniLabReconcileOutcome[] = []
+    const unconfirmed: string[] = []
+    for (const job of this.deskManager.listTrackedOperations()) {
+      if (!['pending-submit', 'running', 'unconfirmed'].includes(job.state)) continue
+      try {
+        reconciled.push(await this.reconcileOperation(job.operation))
+      } catch (err) {
+        if ((err as { code?: string }).code !== 'NOT_FOUND') throw err
+        unconfirmed.push(job.operation)
+      }
     }
-    return { reconciled: outcomes, unconfirmed, offline: false }
+    return { reconciled, unconfirmed, offline: false }
   }
 
   public async cancelOperation(operationId: string): Promise<UniLabReconcileOutcome> {

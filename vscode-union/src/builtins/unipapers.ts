@@ -1,4 +1,5 @@
-import { createHash } from 'node:crypto'
+import { pathToFileURL } from 'node:url'
+import { createHash, randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { SubpluginApi } from '@uni/subplugin-sdk'
@@ -110,6 +111,7 @@ export interface PaperDocumentRecord {
   readonly status: 'available' | 'moved' | 'missing'
   readonly movedToPath?: string
   readonly pages: readonly PaperPageContent[]
+  readonly binaryDigest?: string
   readonly docDigest: string
   readonly lastPage: number
   readonly updatedAt: number
@@ -250,6 +252,41 @@ export function parsePdfPagesFromText(docId: string, rawText: string): readonly 
   )
 }
 
+const pdfDir = path.resolve(__dirname, '../pdfjs')
+
+async function readPdfPages(docId: string, bytes: Buffer): Promise<PaperPageContent[]> {
+  const pdf = await import(pathToFileURL(path.join(pdfDir, 'pdf.mjs')).href)
+  const task = pdf.getDocument({
+    data: new Uint8Array(bytes), isEvalSupported: false, disableFontFace: true, useWorkerFetch: false,
+    standardFontDataUrl: path.join(pdfDir, 'standard_fonts') + path.sep,
+    cMapUrl: path.join(pdfDir, 'cmaps') + path.sep, cMapPacked: true,
+  })
+  try {
+    const doc = await task.promise
+    const pages: PaperPageContent[] = []
+    for (let page = 1; page <= doc.numPages; page++) {
+      const sheet = await doc.getPage(page)
+      const content = await sheet.getTextContent()
+      const text = content.items.map((item: {str?: string; hasEOL?: boolean}) =>
+        (item.str ?? '') + (item.hasEOL ? '\n' : '')).join('').trim()
+      pages.push({ page, text, pageDigest: sha256Hex(JSON.stringify({docId, page, text})) })
+      sheet.cleanup()
+    }
+    return pages
+  } finally {
+    await task.destroy()
+  }
+}
+
+function readLivePages(paper: PaperDocumentRecord) {
+  const bytes = fs.readFileSync(paper.fsPath)
+  if (!paper.binaryDigest) return parsePdfPagesFromText(paper.docId, bytes.toString('utf8'))
+  if (createHash('sha256').update(bytes).digest('hex') !== paper.binaryDigest) {
+    throw new UniPapersRuntimeError('STALE_SOURCE', 'PDF 已变更，请重新打开文献后选择原文')
+  }
+  return paper.pages
+}
+
 function formatExcerptMarkdown(
   ann: Pick<PaperAnnotationRecord, 'selectedText' | 'note' | 'page'> | {
     readonly quoteText?: string
@@ -276,13 +313,32 @@ function parseAnchorRange(anchor: string): { page: number; startOffset: number; 
   return { page: Number(m[1]), startOffset: Number(m[2]), endOffset: Number(m[3]) }
 }
 
+interface ReaderDraft {
+  note: string
+  startOffset?: number
+  endOffset?: number
+}
+
+interface ReaderSession {
+  workspace: string
+  paper: PaperDocumentRecord
+  page: number
+  drafts: Map<number, ReaderDraft>
+}
+
 function renderPdfViewerHtml(options: {
+  readonly draft?: ReaderDraft
+  readonly assets?: { reader: string; source: string }
   readonly paper: PaperDocumentRecord
   readonly page: number
   readonly activeSelection: PaperSelectionProvenance | null
   readonly annotations: readonly PaperAnnotationRecord[]
 }): string {
   const pageObj = options.paper.pages.find((p) => p.page === options.page) ?? options.paper.pages[0]
+  const draft = options.draft
+  const quote = draft?.startOffset !== undefined && draft.endOffset !== undefined && pageObj
+    ? `<blockquote id="quote" data-start="${draft.startOffset}" data-end="${draft.endOffset}">${escapeHtml(pageObj.text.slice(draft.startOffset, draft.endOffset))}</blockquote>`
+    : '<blockquote id="quote">在本页文本中选择原文</blockquote>'
   const pageAnns = options.annotations.filter((a) => a.page === options.page)
   const annItems = pageAnns
     .map(
@@ -291,14 +347,27 @@ function renderPdfViewerHtml(options: {
     )
     .join('')
 
+  const nonce = randomBytes(18).toString('base64')
+  const source = options.assets?.source ?? "'none'"
   return `<!DOCTYPE html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><title>${escapeHtml(options.paper.title)} · p.${options.page}</title></head>
-<body style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; padding: 16px;">
+<head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}' ${source}; style-src 'unsafe-inline'; worker-src blob: ${source}; connect-src ${source}; font-src data: ${source}; img-src data: blob:">
+<title>${escapeHtml(options.paper.title)} · p.${options.page}</title></head>
+<body data-page="${options.page}" style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; padding: 16px;">
   <h2>${escapeHtml(options.paper.title)}</h2>
   <p>DocId: <code>${escapeHtml(options.paper.docId)}</code> | Page: <strong>${options.page} / ${options.paper.pages.length}</strong> | Path: <code>${escapeHtml(options.paper.fsPath)}</code></p>
   ${options.activeSelection && options.activeSelection.docId === options.paper.docId ? `<p>Active Selection: <code>${escapeHtml(options.activeSelection.anchor)}</code> — "${escapeHtml(options.activeSelection.selectedText)}"</p>` : ''}
-  <pre style="white-space: pre-wrap; padding: 12px; border: 1px solid #ddd; border-radius: 6px;">${escapeHtml(pageObj?.text ?? '')}</pre>
+  <button data-go="${options.page-1}" ${options.page <= 1 ? 'disabled' : ''}>上一页</button>
+  <button data-go="${options.page+1}" ${options.page >= options.paper.pages.length ? 'disabled' : ''}>下一页</button>
+  <p id="message" role="alert"></p>
+  <canvas id="pdf" hidden style="max-width:100%"></canvas>
+  <h3>本页文本</h3>
+  <pre id="page-text" style="white-space: pre-wrap; padding: 12px; border: 1px solid #ddd; border-radius: 6px;">${escapeHtml(pageObj?.text ?? '')}</pre>
+  ${quote}
+  <textarea id="note" aria-label="批注内容">
+${escapeHtml(draft?.note ?? '')}</textarea> <button id="annotate">保存批注</button>
+  ${options.assets ? `<script nonce="${nonce}" type="module" src="${escapeHtml(options.assets.reader)}"></script>` : ''}
   <h3>第 ${options.page} 页批注 (${pageAnns.length})</h3>
   <ul>${annItems || '<li>暂无批注</li>'}</ul>
 </body>
@@ -311,11 +380,13 @@ export async function setup(api: SubpluginApi): Promise<void> {
   const selection = api.hostService<SelectionFacade>('union.selection')
   const capabilities = api.hostService<CapabilitiesFacade>('union.capabilities')
   const documents = api.hostService<DocumentsFacade>('union.documents')
+  let disposed = false
   const vscodeApi = getVscodeApi()
 
   const workspaceStores = new Map<string, PersistedPapersState>()
-  const openPanelsByDocId = new Map<string, VscodeWebviewPanelLike>()
-  const openPanelsByUri = new Map<string, VscodeWebviewPanelLike>()
+  // A custom editor and a command panel can read the same PDF concurrently.
+  // Unsaved notes belong only to the live panel, never to the persisted library.
+  const readers = new Map<VscodeWebviewPanelLike, ReaderSession>()
   let storageAuthorized = true
   let customStorageFetcher:
     | (() => Promise<{
@@ -378,6 +449,10 @@ export async function setup(api: SubpluginApi): Promise<void> {
         const candidate = path.join(dir, entry)
         if (path.resolve(candidate) === path.resolve(paper.fsPath)) continue
         try {
+          if (paper.binaryDigest) {
+            if (createHash('sha256').update(fs.readFileSync(candidate)).digest('hex') === paper.binaryDigest) return candidate
+            continue
+          }
           const text = fs.readFileSync(candidate, 'utf8')
           const pages = parsePdfPagesFromText(paper.docId, text)
           const digest = sha256Hex(JSON.stringify(pages))
@@ -436,10 +511,10 @@ export async function setup(api: SubpluginApi): Promise<void> {
     return paper
   }
 
-  const loadPdfFromDisk = (fsPath: string, opts: { readonly docId?: string; readonly title?: string; readonly page?: number } = {}): {
+  const loadPdfFromDisk = async (fsPath: string, opts: { readonly docId?: string; readonly title?: string; readonly page?: number } = {}): Promise<{
     readonly paper: PaperDocumentRecord
     readonly restoredPage: number
-  } => {
+  }> => {
     const resolvedPath = path.resolve(fsPath)
     if (!fs.existsSync(resolvedPath)) {
       const state = readStore()
@@ -468,11 +543,16 @@ export async function setup(api: SubpluginApi): Promise<void> {
     )
     const docId = opts.docId?.trim() || existing?.docId || `paper_${sha256Hex(resolvedPath).slice(0, 12)}`
     const title = opts.title?.trim() || existing?.title || path.basename(resolvedPath, path.extname(resolvedPath))
-    const rawText = fs.readFileSync(resolvedPath, 'utf8')
-    const pages = parsePdfPagesFromText(docId, rawText)
+    const bytes = await fs.promises.readFile(resolvedPath)
+    // Retain the legacy plain-text interchange format. Never display PDF
+    // streams as text, even if parsing a damaged PDF fails.
+    const binary = bytes.subarray(0, 1024).includes('%PDF-') &&
+      (bytes.includes('%%EOF') || !/^%PDF-[^\n]+\n%\s*PAGE\s+1\b/i.test(bytes.subarray(0, 128).toString()))
+    const pages = binary ? await readPdfPages(docId, bytes) : parsePdfPagesFromText(docId, bytes.toString('utf8'))
+    if (wsId !== getWorkspaceId() || disposed) throw new UniPapersRuntimeError('STALE_SOURCE', '工作区已经改变')
     const docDigest = sha256Hex(JSON.stringify(pages))
     const restoredPage =
-      typeof opts.page === 'number' && opts.page >= 1
+      typeof opts.page === 'number' && Number.isInteger(opts.page) && opts.page >= 1 && opts.page <= pages.length
         ? opts.page
         : existing?.lastPage && existing.lastPage <= pages.length
           ? existing.lastPage
@@ -485,6 +565,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
       uriString: `file://${resolvedPath}`,
       status: 'available',
       pages,
+      ...(binary ? {binaryDigest: createHash('sha256').update(bytes).digest('hex')} : {}),
       docDigest,
       lastPage: restoredPage,
       updatedAt: Date.now(),
@@ -501,20 +582,22 @@ export async function setup(api: SubpluginApi): Promise<void> {
     return { paper: record, restoredPage }
   }
 
-  const refreshPanelForDoc = (docId: string): void => {
+  const assets = new WeakMap<VscodeWebviewPanelLike, {reader:string;source:string}>()
+  const refreshPanelForDoc = (docId: string, page?: number, target?: VscodeWebviewPanelLike): void => {
     const state = readStore()
     const paper = state.papers.find((p) => p.docId === docId)
     if (!paper) return
-    const panel = openPanelsByDocId.get(docId) ?? openPanelsByUri.get(paper.uriString)
-    if (!panel) return
-    const anns = state.annotations.filter((a) => a.docId === docId)
-    const page = state.activeDocId === docId ? state.activePage : paper.lastPage
-    panel.webview.html = renderPdfViewerHtml({
-      paper,
-      page,
-      activeSelection: state.activeSelection,
-      annotations: anns,
-    })
+    const annotations = state.annotations.filter((a) => a.docId === docId)
+    for (const [panel, reader] of readers) {
+      if (target && panel !== target) continue
+      if (reader.workspace !== getWorkspaceId() || reader.paper.docId !== docId ||
+          reader.paper.fsPath !== paper.fsPath || reader.paper.binaryDigest !== paper.binaryDigest) continue
+      if (page !== undefined) reader.page = page
+      panel.webview.html = renderPdfViewerHtml({
+        assets: assets.get(panel), paper, page: reader.page, draft: reader.drafts.get(reader.page),
+        activeSelection: state.activeSelection, annotations,
+      })
+    }
   }
 
   const selectPassage = (input: {
@@ -524,10 +607,10 @@ export async function setup(api: SubpluginApi): Promise<void> {
     readonly endOffset?: number
     readonly selectedText?: string
     readonly anchorHint?: string
-  }): PaperSelectionProvenance => {
+  }, refresh = true): PaperSelectionProvenance => {
     const paper = assertPaperAvailable(input.docId)
     // Re-read current disk content so external mutations are caught immediately
-    const livePages = parsePdfPagesFromText(paper.docId, fs.readFileSync(paper.fsPath, 'utf8'))
+    const livePages = readLivePages(paper)
     const pageObj = livePages.find((p) => p.page === input.page)
     if (!pageObj) {
       throw new UniPapersRuntimeError(
@@ -625,7 +708,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
         sourcePath: paper.fsPath,
       },
     })
-    refreshPanelForDoc(paper.docId)
+    if (refresh) refreshPanelForDoc(paper.docId, pageObj.page)
     return provenance
   }
 
@@ -634,7 +717,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
       throw new UniPapersRuntimeError('INVALID_INPUT', '缺少完整的文献选区来源血缘信息')
     }
     const paper = assertPaperAvailable(sel.docId, sel.fsPath)
-    const livePages = parsePdfPagesFromText(paper.docId, fs.readFileSync(paper.fsPath, 'utf8'))
+    const livePages = readLivePages(paper)
     const pageObj = livePages.find((p) => p.page === sel.page)
     if (!pageObj) {
       throw new UniPapersRuntimeError('STALE_SOURCE', `文献 ${sel.docId} 第 ${sel.page} 页已不存在`)
@@ -664,7 +747,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
     readonly selection: PaperSelectionProvenance
     readonly note: string
     readonly color?: string
-  }): { readonly annotation: PaperAnnotationRecord; readonly deduplicated: boolean } => {
+  }, refresh = true): { readonly annotation: PaperAnnotationRecord; readonly deduplicated: boolean } => {
     const cleanNote = typeof input.note === 'string' ? input.note.trim() : ''
     if (!cleanNote) {
       throw new UniPapersRuntimeError('INVALID_INPUT', '批注内容不能为空')
@@ -706,7 +789,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
     }
     state.annotations.unshift(annotation)
     persistStore(wsId)
-    refreshPanelForDoc(paper.docId)
+    if (refresh) refreshPanelForDoc(paper.docId)
     return { annotation, deduplicated: false }
   }
 
@@ -718,7 +801,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
     readonly expectedPath?: string
   }): JumpToSourceResult => {
     const paper = assertPaperAvailable(target.docId, target.expectedPath)
-    const livePages = parsePdfPagesFromText(paper.docId, fs.readFileSync(paper.fsPath, 'utf8'))
+    const livePages = readLivePages(paper)
     const pageObj = livePages.find((p) => p.page === target.page)
     if (!pageObj) {
       throw new UniPapersRuntimeError('STALE_SOURCE', `文献 ${paper.title} 中未找到第 ${target.page} 页`)
@@ -758,7 +841,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
     state.activeDocId = paper.docId
     state.activePage = pageObj.page
     persistStore(wsId)
-    refreshPanelForDoc(paper.docId)
+    refreshPanelForDoc(paper.docId, pageObj.page)
 
     return {
       ok: true,
@@ -826,20 +909,82 @@ export async function setup(api: SubpluginApi): Promise<void> {
   })
 
   api.onDispose(() => {
+    disposed = true
     selSub.dispose()
-    for (const panel of [...openPanelsByDocId.values(), ...openPanelsByUri.values()]) {
+    for (const panel of readers.keys()) {
       try {
         panel.dispose()
       } catch {
         // ignore already disposed panels
       }
     }
-    openPanelsByDocId.clear()
-    openPanelsByUri.clear()
+    readers.clear()
   })
 
+  function bindReader(panel: VscodeWebviewPanelLike, paper: PaperDocumentRecord) {
+    const reader: ReaderSession = { workspace: getWorkspaceId(), paper, page: paper.lastPage, drafts: new Map() }
+    readers.set(panel, reader)
+    const web = panel.webview as unknown as import('vscode').Webview
+    if (vscodeApi?.Uri && web.asWebviewUri) {
+      const base = vscodeApi.Uri.file(pdfDir)
+      web.options = { enableScripts: true, localResourceRoots: [base] }
+      assets.set(panel, { reader: web.asWebviewUri(vscodeApi.Uri.joinPath(base, 'pdfReader.mjs')).toString(), source: web.cspSource })
+    }
+    const listener = panel.webview.onDidReceiveMessage?.((raw) => {
+      if (disposed || reader.workspace !== getWorkspaceId() || readers.get(panel) !== reader) return
+      const msg = raw as { type: string; page: number; selectedText: string; startOffset: number; endOffset: number; note: string }
+      try {
+        const current = readStore().papers.find(p => p.docId === paper.docId)
+        if (!current || current.fsPath !== paper.fsPath || current.binaryDigest !== paper.binaryDigest) {
+          throw new Error('PDF 已变更，请重新打开')
+        }
+        if (msg?.type === 'ready' && paper.binaryDigest) {
+          const bytes = fs.readFileSync(paper.fsPath)
+          if (createHash('sha256').update(bytes).digest('hex') !== paper.binaryDigest) {
+            throw new Error('PDF 已变更，请重新打开')
+          }
+          return panel.webview.postMessage?.({type: 'pdf', bytes: bytes.toString('base64')})
+        }
+        if (!Number.isInteger(msg?.page) || msg.page < 1 || msg.page > paper.pages.length) return
+        if (msg.type === 'draft' && msg.page === reader.page && typeof msg.note === 'string') {
+          const draft: ReaderDraft = { note: msg.note }
+          const source = paper.pages.find(p => p.page === msg.page)
+          if (source && Number.isInteger(msg.startOffset) && Number.isInteger(msg.endOffset) &&
+              msg.startOffset >= 0 && msg.startOffset < msg.endOffset && msg.endOffset <= source.text.length) {
+            draft.startOffset = msg.startOffset
+            draft.endOffset = msg.endOffset
+          }
+          if (draft.note || draft.startOffset !== undefined) reader.drafts.set(msg.page, draft)
+          else reader.drafts.delete(msg.page)
+        } else if (msg.type === 'page') {
+          const state = readStore()
+          state.activeDocId = paper.docId
+          state.activePage = msg.page
+          state.papers = state.papers.map(p => p.docId === paper.docId ? {...p,lastPage:msg.page} : p)
+          persistStore()
+          refreshPanelForDoc(paper.docId, msg.page, panel)
+        } else if (msg.type === 'annotate' && msg.page === reader.page && typeof msg.note === 'string' && msg.note.trim() &&
+          typeof msg.selectedText === 'string' && Number.isInteger(msg.startOffset) && Number.isInteger(msg.endOffset)) {
+          const selected = selectPassage({docId: paper.docId, page: msg.page, selectedText: msg.selectedText,
+            startOffset: msg.startOffset, endOffset: msg.endOffset}, false)
+          annotateSelection({selection: selected, note: msg.note}, false)
+          reader.drafts.delete(msg.page)
+          refreshPanelForDoc(paper.docId)
+        }
+      } catch (error) {
+        void panel.webview.postMessage?.({type:'error', message: error instanceof Error ? error.message : '操作失败'})
+      }
+    })
+    panel.onDidDispose(() => {
+      listener?.dispose()
+      readers.delete(panel)
+      reader.drafts.clear()
+    })
+    refreshPanelForDoc(paper.docId, reader.page, panel)
+  }
+
   // ---------- Custom Editor: unipapers.pdfViewer ----------
-  api.registerContribution('customEditor', PDF_VIEWER_VIEW_TYPE, (rawPayload: unknown) => {
+  api.registerContribution('customEditor', PDF_VIEWER_VIEW_TYPE, async (rawPayload: unknown) => {
     const payload = rawPayload as {
       readonly uri: string
       readonly fsPath?: string
@@ -849,28 +994,11 @@ export async function setup(api: SubpluginApi): Promise<void> {
       payload.fsPath ||
       (payload.uri.startsWith('file://') ? decodeURIComponent(payload.uri.slice('file://'.length)) : payload.uri)
 
-    const { paper, restoredPage } = loadPdfFromDisk(fsPath)
+    const { paper, restoredPage } = await loadPdfFromDisk(fsPath)
     const state = readStore()
     const anns = state.annotations.filter((a) => a.docId === paper.docId)
 
-    payload.webviewPanel.webview.options = { enableScripts: false }
-    payload.webviewPanel.webview.html = renderPdfViewerHtml({
-      paper,
-      page: restoredPage,
-      activeSelection: state.activeSelection,
-      annotations: anns,
-    })
-
-    openPanelsByDocId.set(paper.docId, payload.webviewPanel)
-    openPanelsByUri.set(payload.uri, payload.webviewPanel)
-    payload.webviewPanel.onDidDispose(() => {
-      if (openPanelsByDocId.get(paper.docId) === payload.webviewPanel) {
-        openPanelsByDocId.delete(paper.docId)
-      }
-      if (openPanelsByUri.get(payload.uri) === payload.webviewPanel) {
-        openPanelsByUri.delete(payload.uri)
-      }
-    })
+    bindReader(payload.webviewPanel, paper)
 
     return {
       ok: true,
@@ -935,7 +1063,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
   })
 
   // ---------- Commands (8 declared) ----------
-  api.registerContribution('command', 'unipapers.openPdfForAnnotation', (arg?: unknown) => {
+  api.registerContribution('command', 'unipapers.openPdfForAnnotation', async (arg?: unknown) => {
     const opts = (arg && typeof arg === 'object' ? arg : {}) as {
       readonly fsPath?: string
       readonly pdfPath?: string
@@ -956,7 +1084,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
       }
     }
 
-    const { paper, restoredPage } = loadPdfFromDisk(rawPath, {
+    const { paper, restoredPage } = await loadPdfFromDisk(rawPath, {
       docId: opts.docId,
       title: opts.title,
       page: opts.page,
@@ -974,12 +1102,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
         annotations: anns,
       }),
     })
-    openPanelsByDocId.set(paper.docId, panel)
-    openPanelsByUri.set(paper.uriString, panel)
-    panel.onDidDispose(() => {
-      if (openPanelsByDocId.get(paper.docId) === panel) openPanelsByDocId.delete(paper.docId)
-      if (openPanelsByUri.get(paper.uriString) === panel) openPanelsByUri.delete(paper.uriString)
-    })
+    bindReader(panel, paper)
 
     return {
       ok: true,
@@ -1269,7 +1392,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
           activeSelection: state.activeSelection,
           workingDir: state.workingDir,
           mountsCount: state.mounts.length,
-          openPanelCount: openPanelsByDocId.size,
+          openPanelCount: [...readers.values()].filter(reader => reader.workspace === wsId).length,
         }
       }
     }

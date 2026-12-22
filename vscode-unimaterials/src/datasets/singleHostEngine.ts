@@ -2,6 +2,10 @@ import * as crypto from 'node:crypto'
 import * as vm from 'node:vm'
 import { GatewayClientError, GatewayRemoteClient } from '@uni/gateway-client'
 import { SHARED_DATASET_COMMAND_MAP } from '../datasetAliases'
+import {
+    CATEGORY_CONFIG, DATASET_CATEGORIES, PRIMARY_DB_CATEGORIES, deriveUniqueDatasetName,
+    extractDatasetId, isDatasetCategory, newDatasetPayload, type DatasetCategory,
+} from './datasetModel'
 import { buildDynamicsHtml } from './dynamicsHtml'
 import { buildEditorHtml, editorKindOf } from './editorHtml'
 import { buildQueryConsoleHtml } from './queryConsoleHtml'
@@ -132,6 +136,8 @@ export interface HostSessionBridgeFacade {
 }
 
 export interface HostWebviewPanelLike {
+    readonly active?: boolean
+    onDidChangeViewState?(listener: () => unknown): { dispose(): void }
     readonly viewType: string
     title: string
     readonly webview: {
@@ -285,16 +291,7 @@ export function getTableRendererApi(): TableRendererApi {
 
 // ---------- TableDB Session & Controller ----------
 
-export type DatasetCategory =
-    | 'tables'
-    | 'graphs'
-    | 'excerpts'
-    | 'docs'
-    | 'code'
-    | 'literature'
-    | 'web'
-    | 'materials'
-    | 'mixed'
+export type { DatasetCategory } from './datasetModel'
 
 export interface DatasetReadListApi {
     read?(params: { category: string; id: string; includeTensor?: boolean }): Promise<unknown>
@@ -371,6 +368,7 @@ export interface TensorBindingModel {
 }
 
 export interface TableSessionRecord {
+    readonly serverUrl?: string
     readonly sessionId: string
     readonly category: DatasetCategory
     readonly id: string
@@ -462,11 +460,8 @@ function normalizeRows(raw: unknown, cols: readonly TableColumnModel[]): TableRo
                 cells[k] = v
             }
         }
-        for (const c of cols) {
-            if (!Object.prototype.hasOwnProperty.call(cells, c.id)) {
-                cells[c.id] = ''
-            }
-        }
+        // Missing cells are deleted references. Only an explicit editor
+        // insert may turn one into an existing cell with an empty value.
         let cellTypes: Record<string, TableCellType> | undefined
         if (rec.cellTypes && typeof rec.cellTypes === 'object') {
             const ct: Record<string, TableCellType> = {}
@@ -614,6 +609,105 @@ export class DatasetRuntimeController {
         return client
     }
 
+    /** Shared command path for the owner and its compatibility aliases. */
+    async editorCommand(commandId: string, raw?: unknown) {
+        const meta = { commandId, moduleId: this.#shortId, canonicalId: this.#api.id }
+        const reject = (reason: string) => ({ ...meta, ok: false, reason })
+        const opts = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+        const action = commandId.split('.').at(-1)
+        const create = action === 'createDatasetItem' || action === 'newDataset'
+        const rename = action === 'renameDatasetItem'
+        const window = tryGetVscodeApi()?.window
+        const active = this.getActiveSession()
+        if (action === 'saveDatasetItem' || action === 'reloadDatasetItem') {
+            if (!active?.panel || active.panel.active === false) return reject('NO_ACTIVE_SESSION')
+            // The in-progress input lives in the webview until it posts a save.
+            // Writing the host cache here would overwrite that input.
+            if (action === 'saveDatasetItem') {
+                const posted = await active.panel.webview.postMessage?.({ type: 'request-save' })
+                return posted ? { ...meta, ok: true, posted } : reject('EDITOR_UNAVAILABLE')
+            }
+            if (active.dirty) {
+                await active.panel.webview.postMessage?.({ type: 'external-change', kind: 'changed' })
+                return reject('UNSAVED_CHANGES')
+            }
+            const data = await this.loadFromGateway(active.sessionId, active.serverUrl)
+            const posted = await active.panel.webview.postMessage?.({ type: 'external-change', kind: 'changed', data })
+            return posted ? { ...meta, ok: true, data } : reject('EDITOR_UNAVAILABLE')
+        }
+        const byFocus = rename && !opts.id ? active : null
+        let category = isDatasetCategory(opts.category) ? opts.category : byFocus?.category
+        if (opts.category && !category) return reject('INVALID_CATEGORY')
+        let id = typeof opts.id === 'string' ? opts.id.trim() : byFocus?.id
+        let name = typeof opts.name === 'string' ? opts.name.trim() : byFocus?.name
+        const serverUrl = typeof opts.serverUrl === 'string' ? opts.serverUrl : byFocus?.serverUrl
+        const client = this.getGatewayClient(serverUrl)
+        if (!id && !create) {
+            if (!window?.showQuickPick) return reject('NO_DATASET_SELECTED')
+            const items = []
+            for (const group of category ? [category] : DATASET_CATEGORIES) {
+                for (const value of await client.dataset.list({ category: group })) {
+                    if (!value || typeof value !== 'object') continue
+                    const item = value as Record<string, unknown>
+                    const key = extractDatasetId(item)
+                    if (key) items.push({ id: key, category: group,
+                        label: String(item.name || item.title || key), description: group + '/' + key })
+                }
+            }
+            if (!items.length) {
+                void window.showInformationMessage('当前工作区还没有数据集，请先新建。')
+                return reject('EMPTY_DATASET_LIST')
+            }
+            const picked = await window.showQuickPick(items, { placeHolder: '选择数据集' })
+            if (!picked) return reject('CANCELLED')
+            category = picked.category
+            id = picked.id
+            name = picked.label
+        }
+        if (create && !category && !id && !name) {
+            if (!window?.showQuickPick) return reject('NO_DATASET_SELECTED')
+            const picked = await window.showQuickPick(PRIMARY_DB_CATEGORIES.map(category =>
+                ({ category, label: CATEGORY_CONFIG[category].label })), { placeHolder: '选择数据库分类' })
+            if (!picked) return reject('CANCELLED')
+            category = picked.category
+        }
+        category ??= 'tables'
+        id ||= crypto.randomUUID()
+        if (create || rename) {
+            const desired = (rename ? typeof opts.newName === 'string' ? opts.newName : undefined : name)
+                ?? await window?.showInputBox?.({ prompt: rename ? '数据集新名称' : '新建数据集名称', value: name })
+            if (!desired?.trim()) return reject('CANCELLED')
+            if (/[/\\:\x00]/.test(desired)) return reject('INVALID_NAME')
+            const sessions = [...this.#sessions.values()].filter(session => session.id === id &&
+                session.category === category && this.resolveServerUrl(session.serverUrl) === this.resolveServerUrl(serverUrl))
+            if (sessions.some(session => session.dirty)) return reject('UNSAVED_CHANGES')
+            const current = await loadDatasetFromApi(client.dataset, category, id)
+            if (current && create) return reject('DATASET_EXISTS')
+            if (!current && rename) return reject('DATASET_NOT_FOUND')
+            const taken = new Set<string>()
+            for (const value of await client.dataset.list({ category })) {
+                if (!value || typeof value !== 'object') continue
+                const item = value as Record<string, unknown>
+                if (extractDatasetId(item) !== id) taken.add(String(item.name || item.title || ''))
+            }
+            name = deriveUniqueDatasetName(desired.trim(), taken)
+            const data = current ? { ...current, id, name, updatedAt: Date.now() } : newDatasetPayload(category, id, name)
+            await client.dataset.save({ category, id, data })
+            if (rename) {
+                for (const session of sessions) {
+                    if (!session.panel || session.disposed) continue
+                    session.name = name
+                    session.panel.title = name + ' (' + category + ')'
+                    await session.panel.webview.postMessage?.({ type: 'external-change', kind: 'changed',
+                        ...(session.dirty ? {} : { data }) })
+                }
+                return { ...meta, ok: true, category, id, name }
+            }
+        }
+        const session = await this.openSession({ category, id, name, serverUrl, autoLoad: opts.autoLoad !== false })
+        return { ...meta, ok: true, sessionId: session.sessionId, snapshot: this.getSnapshot(session.sessionId) }
+    }
+
     async openCustomEditor(input: {
         readonly uri: string
         readonly fsPath?: string
@@ -674,6 +768,7 @@ export class DatasetRuntimeController {
         })
 
         const session: TableSessionRecord = {
+            serverUrl: input.serverUrl,
             sessionId,
             category,
             id,
@@ -699,21 +794,32 @@ export class DatasetRuntimeController {
         this.#activeSessionId = sessionId
 
         if (input.autoLoad) {
-            await this.loadFromGateway(sessionId, input.serverUrl).catch(() => undefined)
+            try {
+                await this.loadFromGateway(sessionId, input.serverUrl)
+            } catch (error) {
+                this.#cleanupSession(session, true)
+                throw error
+            }
         }
         return session
     }
 
     #attachPanel(session: TableSessionRecord, panel: HostWebviewPanelLike, serverUrl?: string): void {
         panel.webview.options = { enableScripts: true }
+        if (panel.onDidChangeViewState) {
+            session.disposables.push(panel.onDidChangeViewState(() => {
+                if (session.disposed) return
+                if (panel.active) this.#activeSessionId = session.sessionId
+                else if (this.#activeSessionId === session.sessionId) this.#activeSessionId = null
+            }))
+        }
         if (panel.webview.onDidReceiveMessage) {
             const sub = panel.webview.onDidReceiveMessage((rawMsg) => {
                 if (!rawMsg || typeof rawMsg !== 'object') return
                 const msg = rawMsg as Record<string, unknown>
                 switch (String(msg.type)) {
                     case 'ready':
-                        void this.#handleWebviewReady(session, serverUrl)
-                        break
+                        return this.#handleWebviewReady(session, serverUrl)
                     case 'dirty':
                         session.dirty = msg.value === true
                         if (session.dirty) {
@@ -725,11 +831,9 @@ export class DatasetRuntimeController {
                         }
                         break
                     case 'save':
-                        void this.#handleWebviewSave(session, msg, serverUrl)
-                        break
+                        return this.#handleWebviewSave(session, msg, serverUrl)
                     case 'reload':
-                        void this.#handleWebviewReady(session, serverUrl)
-                        break
+                        return this.#handleWebviewReady(session, serverUrl)
                     case 'copy-cell-ref':
                         void this.copyCellRef(session.sessionId, String(msg.rowId ?? ''), String(msg.colId ?? ''))
                         break
@@ -847,7 +951,7 @@ export class DatasetRuntimeController {
 
     async loadFromGateway(sessionId: string, serverUrl?: string): Promise<Record<string, unknown>> {
         const session = this.#requireSession(sessionId)
-        const client = this.getGatewayClient(serverUrl)
+        const client = this.getGatewayClient(serverUrl ?? session.serverUrl)
         const loaded = await loadDatasetFromApi(
             client.dataset as {
                 read?(params: { category: string; id: string; includeTensor?: boolean }): Promise<unknown>
@@ -909,7 +1013,7 @@ export class DatasetRuntimeController {
             this.#commitEditingDraft(session)
         }
         const payload = this.#buildPayload(session)
-        const client = this.getGatewayClient(serverUrl)
+        const client = this.getGatewayClient(serverUrl ?? session.serverUrl)
         if (session.category === 'tables') {
             const res = await client.call<{ tensorBinding?: TensorBindingModel }>('dataset', 'save', {
                 category: session.category,
@@ -944,6 +1048,7 @@ export class DatasetRuntimeController {
             html: '',
         })
         const next: TableSessionRecord = {
+            serverUrl: options?.serverUrl ?? old.serverUrl,
             sessionId: `${this.#shortId}:${category}:${id}:${++this.#seq}`,
             category,
             id,
@@ -963,10 +1068,10 @@ export class DatasetRuntimeController {
             disposed: false,
             rawPayload: { id, name },
         }
-        this.#attachPanel(next, panel, options?.serverUrl)
+        this.#attachPanel(next, panel, next.serverUrl)
         this.#sessions.set(next.sessionId, next)
         this.#activeSessionId = next.sessionId
-        await this.loadFromGateway(next.sessionId, options?.serverUrl)
+        await this.loadFromGateway(next.sessionId, next.serverUrl)
         return next
     }
 

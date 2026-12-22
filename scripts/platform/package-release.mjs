@@ -1,4 +1,5 @@
 import { build } from 'esbuild'
+import { computeUiBundleDigest, verifyUiBundle } from '../../packages/gateway-packages/src/uiInstall.mjs'
 import { readPublisher } from './release-key.mjs'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -18,6 +19,7 @@ const bootstrap=`#!/bin/sh
 set -eu
 ROOT="\$(CDPATH= cd -P -- "\$(/usr/bin/dirname -- "$0")" && pwd)"
 export UNI_GATEWAY_CONFIG="\${UNI_GATEWAY_CONFIG:-$ROOT/config.json}"
+if [ "\${1:-}" = serve ]; then set -- "$@" --with-ui; fi
 exec "$ROOT/runtime/node" "$ROOT/bin/console.mjs" "$@"
 `
 
@@ -48,7 +50,7 @@ function collect(meta,notices) {
 
 async function bundle(path,notices) {
   const result=await build({absWorkingDir:root,entryPoints:[path],platform:'node',format:'esm',target:'node24',mainFields:['module','main'],
-    bundle:true,write:false,minify:true,metafile:true,legalComments:'eof',define:{'import.meta.main':'false'},
+    bundle:true,write:false,minify:true,metafile:true,legalComments:'eof',define:{'import.meta.main':'false','import.meta.unionReleaseVersion':JSON.stringify(release)},
     banner:{js:"import {createRequire as __requireModule} from 'node:module';const require=__requireModule(import.meta.url),__filename=import.meta.filename,__dirname=import.meta.dirname;"},
   })
   collect(result.metafile,notices)
@@ -70,6 +72,22 @@ export async function packageGateway({base,nodeLicense,rehearsal=false,signingKe
   copyFileSync(join(root,'LICENSE'),join(base,'LICENSE'))
   cpSync(join(root,'packages/gateway-console/public'),join(base,'public'),{recursive:true})
   const put=(path,bytes,mode=0o644)=>writeFileSync(join(base,path),bytes,{mode,flag:'wx'})
+  // Retain the 2.0 pages and selectors. The current loader requires a verified
+  // manifest and relative script URLs even for the legacy all-in-one archive.
+  mkdirSync(join(base,'dist-ui'))
+  const assets=Object.entries({'index.html':'text/html','app.js':'text/javascript','style.css':'text/css'}).map(([path,mime])=>{
+    let bytes=readFileSync(join(base,'public',path))
+    if (path==='index.html') bytes=Buffer.from(bytes.toString('utf8')
+      .replace('src="/app.js"','src="./app.js"').replace('href="/style.css"','href="./style.css"'))
+    put('dist-ui/'+path,bytes)
+    return {path,size:bytes.length,sha256:hash(bytes),contentType:mime+'; charset=utf-8'}
+  })
+  put('dist-ui/manifest.json',JSON.stringify({
+    schemaVersion:1,id:'unigateway.management-ui',kind:'management-ui',version:release,entrypoint:'index.html',
+    managementApiCompat:{protocol:'unigateway-management-api',minVersion:1,maxVersion:1,supportedVersions:[1]},
+    assets,bundleDigest:computeUiBundleDigest(assets),
+  },null,2))
+  verifyUiBundle(join(base,'dist-ui'))
   put('README.md',read('scripts/platform/START-HERE.md'))
   put('licenses/Upstream.md',read('THIRD_PARTY_NOTICES.md').toString()
     .replace(/\]\((?!https?:)([^)]+)\)/g,'](https://github.com/Phenol1145/Union/blob/v'+release+'/$1)'))
@@ -77,7 +95,7 @@ export async function packageGateway({base,nodeLicense,rehearsal=false,signingKe
   put('licenses/Pi.txt',read('packages/pi-agent/LICENSE'))
   put('licenses/TypeBox.txt',read('packages/pi-agent/THIRD_PARTY_NOTICES/typebox-LICENSE'))
   put('unigateway',bootstrap,0o755)
-  put('UniGateway.command',bootstrap.replace(' "$@"',' serve --open'),0o755)
+  put('UniGateway.command',bootstrap.replace('console.mjs" "$@"','console.mjs" serve --with-ui --open'),0o755)
   put('bin/console.mjs',await bundle('packages/gateway-console/bin/console.mjs',notices))
   put('bin/worker.mjs',await bundle('packages/gateway-supervisor/src/worker.mjs',notices))
   put('bin/recover.mjs',read('packages/gateway-packages/src/recover.mjs'))

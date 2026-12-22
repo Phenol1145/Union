@@ -896,7 +896,7 @@ test('positive (Gate 2 fix 3.3): migration retry sweeps stale .tmp-* artifacts a
     const staleFiles = [
       path.join(migDir, '.tmp-stale-mig'),
       path.join(snapDir, '.tmp-stale-snap'),
-      path.join(targetUserDir, '.tmp-stale-user'),
+      path.join(targetUserDir, '.tmp-union-migration-999999999-12345678-1234-4234-9234-123456789abc'),
       path.join(subpluginMigratedDir, '.tmp-stale-subplugin'),
     ];
     for (const sf of staleFiles) {
@@ -904,10 +904,17 @@ test('positive (Gate 2 fix 3.3): migration retry sweeps stale .tmp-* artifacts a
       assert.equal(fs.existsSync(sf), true);
     }
 
-    // Retry must succeed and sweep all stale .tmp-* files
+    const foreign = path.join(targetUserDir, 'globalStorage', 'other.plugin', '.tmp-saved-draft');
+    fs.mkdirSync(path.dirname(foreign), { recursive: true });
+    fs.writeFileSync(foreign, 'user edit');
+    const manual = path.join(targetUserDir, '.tmp-settings');
+    fs.writeFileSync(manual, 'unsaved');
+    // Only clean migration-owned names inside a shared profile.
     const retryRes = executeStateMigration(migOpts);
     assert.equal(retryRes.ok, true);
     assert.equal(retryRes.status, 'verified');
+    assert.equal(fs.readFileSync(foreign, 'utf8'), 'user edit');
+    assert.equal(fs.readFileSync(manual, 'utf8'), 'unsaved');
     for (const sf of staleFiles) {
       assert.equal(fs.existsSync(sf), false, `Expected stale temp file to be swept: ${sf}`);
     }
@@ -915,3 +922,85 @@ test('positive (Gate 2 fix 3.3): migration retry sweeps stale .tmp-* artifacts a
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+for (const change of ['keys', 'backup', 'draft', 'delete']) {
+  test('rollback and retry refuse post-migration changes before touching any target: ' + change, (t) => {
+    const root = makeTempDir('union-migration-conflict-');
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const legacyUserDataDir = path.join(root, 'old');
+    const targetUserDataDir = path.join(root, 'new');
+    for (const dir of [legacyUserDataDir, targetUserDataDir]) fs.mkdirSync(path.join(dir, 'User'), { recursive: true });
+    const bindings = (dir) => path.join(dir, 'User', 'keybindings.json');
+    const keys = bindings(targetUserDataDir);
+    const original = '[{"key":"ctrl+j","command":"existing"}]';
+    fs.writeFileSync(keys, original);
+    fs.writeFileSync(bindings(legacyUserDataDir), '[{"key":"alt+u","command":"unikeys.leader","_unikeys":true}]');
+    const opts = {
+      legacyUserDataDir, targetUserDataDir, targetStateRoot: path.join(root, 'state'),
+      userId: 'test', workspaceId: 'w', planId: 'same',
+      explicitExportBundle: { drafts: [{ moduleId: 'unimap', documentPath: path.join(root, 'a.um'), version: 'v1', content: 'draft' }] },
+    };
+    const { journalPath } = executeStateMigration(opts);
+    const journal = JSON.parse(fs.readFileSync(journalPath));
+    const draft = Object.values(journal.completedItems).find(item => item.scopeDigest).targetFile;
+    const files = { keys, backup: keys + '.unikeys-bak', draft, delete: keys };
+    const file = files[change];
+    const before = fs.readFileSync(file);
+    if (change === 'delete') fs.unlinkSync(file);
+    else if (change === 'keys') fs.writeFileSync(file, '[{"key":"ctrl+k","command":"new.user.binding"}]');
+    else if (change === 'draft') fs.writeFileSync(file, before.toString().replace('"draft"', '"a later personal revision"'));
+    else fs.appendFileSync(file, '\n ');
+    const snapshot = () => [keys, files.backup, draft, journalPath].map(f => fs.existsSync(f) ? fs.readFileSync(f) : null);
+    const edited = snapshot();
+    assert.throws(() => rollbackStateMigration(opts), { code: 'CONFLICT' });
+    assert.deepEqual(snapshot(), edited);
+    assert.throws(() => executeStateMigration(opts), { code: 'CONFLICT' });
+    assert.deepEqual(snapshot(), edited);
+    fs.writeFileSync(file, before);
+    assert.equal(rollbackStateMigration(opts).status, 'rolled-back');
+    assert.equal(fs.readFileSync(keys, 'utf8'), original);
+    assert.equal(fs.existsSync(files.backup), false);
+    assert.equal(fs.existsSync(draft), false);
+    fs.writeFileSync(keys, '[]');
+    assert.equal(rollbackStateMigration(opts).status, 'rolled-back');
+    assert.equal(fs.readFileSync(keys, 'utf8'), '[]');
+    executeStateMigration(opts);
+    rollbackStateMigration(opts);
+    assert.equal(fs.readFileSync(keys, 'utf8'), '[]');
+  });
+}
+
+for (const mode of ['in-place', 'sensitive-target', 'interrupted-existing', 'interrupted-new']) {
+  test('settings migration protects secrets and edits during interruption: ' + mode, t => {
+    const root = makeTempDir('union-guard-');
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const oldDir = path.join(root, 'old');
+    const newDir = mode === 'in-place' ? oldDir : path.join(root, 'new');
+    for (const dir of [oldDir, newDir]) fs.mkdirSync(path.join(dir, 'User'), { recursive: true });
+    const file = dir => path.join(dir, 'User', 'settings.json');
+    const token = JSON.stringify({ 'unimap.serverToken': 'synthetic-do-not-copy' });
+    fs.writeFileSync(file(oldDir), token);
+    const opts = { userId: 'test', workspaceId: 'w', planId: 'guard', legacyUserDataDir: oldDir,
+      targetUserDataDir: newDir, targetStateRoot: path.join(root, 'state') };
+    if (mode === 'in-place') {
+      executeStateMigration(opts);
+      assert.equal(fs.readFileSync(file(oldDir), 'utf8'), token);
+      assert.equal(rollbackStateMigration(opts).restoredFiles, 0);
+    } else if (mode === 'sensitive-target') {
+      fs.writeFileSync(file(newDir), token);
+      assert.throws(() => executeStateMigration(opts), { code: 'PLAINTEXT_SECRET_FORBIDDEN' });
+    } else {
+      if (mode === 'interrupted-existing') fs.writeFileSync(file(newDir), '{}');
+      assert.throws(() => executeStateMigration({ ...opts, faultInjector(stage) {
+        if (stage === 'mid-write') throw new Error('interrupted');
+      } }), /interrupted/);
+      const revision = '{"editor.fontSize": 17}';
+      fs.writeFileSync(file(newDir), revision);
+      assert.throws(() => executeStateMigration(opts), { code: 'CONFLICT' });
+      assert.equal(fs.readFileSync(file(newDir), 'utf8'), revision);
+    }
+    for (const entry of fs.readdirSync(opts.targetStateRoot, { recursive: true, withFileTypes: true })) {
+      if (entry.isFile()) assert.equal(fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8').includes('synthetic-do-not-copy'), false);
+    }
+  });
+}

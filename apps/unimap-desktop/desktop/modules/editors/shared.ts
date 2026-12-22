@@ -126,3 +126,38 @@ export function sanitizeEditorError(err: unknown, fallback = '工作台编辑器
   const raw = err instanceof Error ? err.message : String(err ?? '')
   return sanitizeWorkbenchText(raw || fallback)
 }
+
+/** The standalone shell owns browser storage. SDK hosts continue to supply their bridge. */
+export function localEditorStorage(workspaceId: string): StorageLike {
+  const prefix = `union:workbench:editors:v1:${encodeURIComponent(workspaceId)}:`
+  const loaded = new Map<string, string | null>()
+  return {
+    getItem(key) {
+      const value = localStorage.getItem(prefix + key)
+      loaded.set(key, value)
+      return value
+    },
+    setItem(key, value) {
+      if (loaded.has(key) && localStorage.getItem(prefix + key) !== loaded.get(key)) {
+        throw new Error('修订冲突，请先导出当前副本，重新加载后再编辑。')
+      }
+      localStorage.setItem(prefix + key, value)
+      loaded.set(key, value)
+    },
+    removeItem(key) {
+      localStorage.removeItem(prefix + key)
+      loaded.delete(key)
+    },
+  }
+}
+
+export function downloadArtifact(artifact: { fileName: string; content: string; mimeType: string }) {
+  const link = document.createElement('a')
+  link.download = artifact.fileName
+  link.href = URL.createObjectURL(new Blob([artifact.content], { type: artifact.mimeType }))
+  try {
+    link.click()
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  }
+}

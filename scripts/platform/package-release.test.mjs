@@ -47,6 +47,9 @@ test('a portable download runs in an empty environment, with real engines, no to
     return JSON.parse((await promisify(execFile)(cli,args,{env,cwd:dir})).stdout)
   }
   const data='unidataengine', flow='uniflowengine'
+  assert.equal((await run('version','--json')).version,'2.0.0')
+  assert.equal(JSON.parse(readFileSync(join(base,'dist-ui/manifest.json'),'utf8')).version,'2.0.0')
+  assert.equal((await run('status')).uiAttached,true)
   assert.deepEqual((await run('status')).installed,[])
   async function plan(mode,...ids) {
     const preview=await run('plan',mode,...ids)

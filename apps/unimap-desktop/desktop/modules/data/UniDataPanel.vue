@@ -93,11 +93,21 @@ const writebackDraftText = ref('0.99')
 const wbError = ref('')
 
 function onCellChange(rowId: string, colId: string, value: string) {
-  props.controller.updateCellValue(activeDataset.value.id, rowId, colId, value)
+  try {
+    props.controller.updateCellValue(activeDataset.value.id, rowId, colId, value)
+    wbError.value = ''
+  } catch (err) {
+    wbError.value = err instanceof Error ? err.message : String(err)
+  }
 }
 
 function reorderRowsAndCols() {
-  props.controller.reorderDatasetRowsAndColumns(activeDataset.value.id, true, true)
+  try {
+    props.controller.reorderDatasetRowsAndColumns(activeDataset.value.id, true, true)
+    wbError.value = ''
+  } catch (err) {
+    wbError.value = err instanceof Error ? err.message : String(err)
+  }
 }
 
 function handlePreviewWriteback() {

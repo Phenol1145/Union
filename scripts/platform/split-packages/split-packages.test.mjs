@@ -495,6 +495,14 @@ test('negative verification rejects tampered payloads, forged signatures, incomp
   resignArtifactDir(leakHtmlDir, cliMan1, 'union', trustedKey.privateKey, trustedKey.publicKey)
   assert.throws(() => verifySplitDirectory(leakHtmlDir, { keys }), { code: 'UI_ASSET_LEAK_IN_CLI' })
 
+  // Re-signing Management UI as a launcher must not bypass the headless CLI boundary.
+  const leakLauncherDir = join(work, 'cli-leak-launcher')
+  extractTarGz(join(releaseDir, 'unigateway-cli.tar.gz'), leakLauncherDir)
+  writeFileSync(join(leakLauncherDir, 'payload/dist-onboarding/app.js'), readFileSync(join(DEFAULT_DIST_UI_DIR, 'app.js')))
+  const launcherMan = JSON.parse(readFileSync(join(leakLauncherDir, 'split-manifest.json'), 'utf8'))
+  resignArtifactDir(leakLauncherDir, launcherMan, 'union', trustedKey.privateKey, trustedKey.publicKey)
+  assert.throws(() => verifySplitDirectory(leakLauncherDir, { keys }), { code: 'UI_ASSET_LEAK_IN_CLI' })
+
   // 5b. Leaked real dist-ui/app.js bytes disguised under an innocent filename inside CLI
   const leakDigestDir = join(work, 'cli-leak-digest')
   extractTarGz(join(releaseDir, 'unigateway-cli.tar.gz'), leakDigestDir)
@@ -573,4 +581,129 @@ test('negative verification rejects tampered payloads, forged signatures, incomp
       JSON.parse(readFileSync(join(releaseDir, 'unigateway-cli/split-manifest.json'), 'utf8')),
     ),
   )
+})
+
+test('downloaded quickstart uses the real signed engine bundles and independent optional payloads', { timeout: 120_000 }, async t => {
+  const work = mkdtempSync(join(tmpdir(), 'union-first-launch-'))
+  t.after(() => rmSync(work, { recursive: true, force: true }))
+  const signingKey = generateKeyPairSync('ed25519')
+  const outDir = join(work, 'release')
+  await packSplitRelease({ outDir, signingKey })
+  const extracted = join(work, 'download')
+  const release = verifySplitRelease(outDir, { keys: { union: signingKey.publicKey }, extractBaseDir: extracted })
+  const artifact = name => release.results[name].archiveResult
+  const cli = artifact('unigateway-cli')
+  const bin = join(cli.dir, 'payload/unigateway')
+  const ui = join(artifact('unigateway-ui').dir, 'payload')
+  const wb = join(artifact('union-workbench').dir, 'payload')
+
+  const check = (name, body) => t.test(name, async () => {
+    const home = mkdtempSync(join(work, 'home-'))
+    const state = join(home, 'console')
+    const env = { HOME: home, TMPDIR: home, PATH: join(home, 'empty'), UNI_NODE_BIN: process.execPath, UNI_CONSOLE_STATE_DIR: state }
+    const run = (...args) => runCmd(bin, [...args, '--json'], { cwd: home, env })
+    const ok = async (...args) => {
+      const response = await run(...args)
+      assert.equal(response.code, 0, response.stderr)
+      return response.json
+    }
+    try {
+      await body({ run, ok, state, env })
+    } finally {
+      await run('stop')
+    }
+  })
+
+  await check('release version', async ({ ok }) => {
+    assert.equal((await ok('version')).version, cli.manifest.version)
+  })
+  await check('lightweight launcher assets, never Management UI', async () => {
+    assert.ok(cli.manifest.onboarding.supportedSurfaces.includes('gui-first-launch'))
+    assert.ok(existsSync(join(cli.dir, 'payload/dist-onboarding/manifest.json')))
+    assert.equal(existsSync(join(cli.dir, 'payload/dist-ui')), false)
+  })
+  await check('implicit wizard respects --engines and rejects an unknown combination', async ({ ok, run, state }) => {
+    const args = ['quickstart', '--engines', 'unidataengine', '--combination']
+    assert.notEqual((await run(...args, 'unknown', '--yes')).code, 0)
+    assert.equal(existsSync(state), false)
+    await ok(...args, 'cli-only', '--yes')
+    assert.deepEqual((await ok('status')).installed.map(p => p.id), ['unidataengine'])
+  })
+  await check('abbreviated plan shares exact server expiry and cannot be applied from another client', async ({ ok, run, state }) => {
+    await ok('quickstart', '--profile', 'research', '--yes')
+    const { plan } = await ok('remove', 'uniflowengine', '--dry-run', '--ttl-ms', '50')
+    const { pendingPlan } = await ok('plan', 'pending')
+    assert.equal(pendingPlan.id, plan.id)
+    assert.equal(pendingPlan.createdAt, plan.createdAt)
+    assert.equal(pendingPlan.expiresAt, plan.expiresAt)
+    assert.equal(plan.expiresAt - plan.createdAt, 50)
+    await new Promise(resolve => setTimeout(resolve, 60))
+    assert.equal((await run('apply', plan.id)).errorJson.error, 'PLAN_EXPIRED')
+    const { requestConsole } = await import('../../../packages/gateway-console/src/server.mjs')
+    await assert.rejects(requestConsole(state, 'apply', [plan.id]), { code: 'PLAN_EXPIRED' })
+    assert.equal((await ok('status')).installed.length, 2)
+  })
+  await check('UI installation and removal also respect CLI deadlines on a live daemon', async ({ run, ok }) => {
+    await ok('start')
+    const expired = ['--ttl-ms', '0', '--yes']
+    assert.equal((await run('ui', 'install', ui, ...expired)).errorJson?.error, 'PLAN_EXPIRED')
+    assert.equal((await ok('ui', 'status')).installed, false)
+    await ok('ui', 'install', ui, '--yes')
+    assert.equal((await run('ui', 'remove', ...expired)).errorJson?.error, 'PLAN_EXPIRED')
+    assert.equal((await ok('ui', 'status')).installed, true)
+  })
+  await check('preview digest binds the original selection across processes', async ({ run, ok, state }) => {
+    const args = ['quickstart', '--wizard', '--profile', 'research']
+    const { plan } = await ok(...args, '--dry-run')
+    const confirm = ['--yes', '--plan-digest', plan.planDigest]
+    assert.equal((await run(...args, '--engines', 'unidataengine', ...confirm)).errorJson.error, 'PLAN_DIGEST_MISMATCH')
+    assert.equal(existsSync(state), false)
+    const installed = await ok(...args, ...confirm)
+    for (const key of ['planId', 'instanceId', 'planDigest', 'createdAt', 'expiresAt']) {
+      assert.equal(installed.plan[key], plan[key])
+    }
+    assert.notEqual((await run(...args, ...confirm)).code, 0)
+  })
+  await check('absent workbench fails before writes, including when skipping the sample', async ({ run, state }) => {
+    const result = await run('quickstart', '--cli', '--combination', 'cli-plus-workbench', '--yes', '--skip-sample')
+    assert.equal(result.errorJson?.error, 'UNVERIFIED_ARTIFACT')
+    assert.equal(existsSync(state), false)
+  })
+  for (const engine of ['unidataengine', 'uniflowengine']) {
+    await check('single-engine sample: ' + engine, async ({ ok }) => {
+      const result = await ok('quickstart', '--cli', '--engines', engine, '--yes')
+      assert.equal(result.enginesReady, true)
+      assert.equal(result.sampleOperation.executed, true)
+      assert.equal(result.sampleOperation.cleanedUp, true)
+      assert.deepEqual((await ok('status')).installed.map(p => p.id), [engine])
+      assert.deepEqual(await ok('grants'), [])
+    })
+  }
+  for (const combination of ['cli-only', 'cli-plus-ui', 'cli-plus-workbench', 'cli-plus-ui-workbench']) {
+    await check('real onboarding: ' + combination, async ({ ok, state }) => {
+      const withUi = combination.includes('-ui')
+      const withWb = combination.includes('-workbench')
+      const result = await ok('quickstart', '--cli', '--combination', combination, '--yes',
+        ...(withUi ? ['--ui-dir', ui] : []), ...(withWb ? ['--workbench-dir', wb] : []))
+      assert.equal(result.sampleOperation.executed, true)
+      assert.equal(result.sampleOperation.cleanedUp, true)
+      assert.equal(result.enginesReady, true)
+      assert.equal(result.health.uiAttached, withUi)
+      assert.deepEqual(await ok('grants'), [])
+      const wbState = join(state, 'workbench/state.json')
+      assert.equal(existsSync(wbState), withWb)
+      if (withWb) {
+        const installed = JSON.parse(readFileSync(wbState))
+        assert.equal(installed.installed, true)
+        assert.equal(installed.workbenchBundleDigest, artifact('union-workbench').manifest.workbenchBundleDigest)
+        assert.deepEqual(readFileSync(join(state, 'workbench/slots', installed.slot, 'index.html')), readFileSync(join(wb, 'index.html')))
+      }
+    })
+  }
+  await check('tampered workbench fails before writes', async ({ run, state }) => {
+    writeFileSync(join(wb, 'index.html'), 'changed after verification')
+    const result = await run('quickstart', '--cli', '--with-workbench', '--workbench-dir', wb, '--yes', '--skip-sample')
+    assert.equal(result.errorJson?.error, 'UNVERIFIED_ARTIFACT')
+    assert.equal(existsSync(state), false)
+  })
 })

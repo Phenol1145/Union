@@ -225,6 +225,7 @@ export class UniditSharedTypeSession {
     readonly coordinator?: CrossWindowRevisionCoordinator
     readonly scope?: RevisionCoordinatorScope
     readonly initialSchemas?: readonly UnionTypeSchema[]
+    readonly initialRecord?: UniditTypedFieldRecord
   } = {}) {
     this.coordinator = options.coordinator ?? new CrossWindowRevisionCoordinator({ enableBroadcast: false })
     this.scope = options.scope
@@ -233,7 +234,7 @@ export class UniditSharedTypeSession {
     }
     const first = this.listSchemas()[0]
     if (first) {
-      const def = createDefaultTypedFieldRecord(first)
+      const def = options.initialRecord ?? createDefaultTypedFieldRecord(first)
       this.records.set(def.typeId, def)
     }
   }

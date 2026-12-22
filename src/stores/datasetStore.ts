@@ -2,7 +2,8 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
 import type { Dataset, DatasetColumn, DatasetRow } from '@/types'
-import { activeDatasetVol, db } from '@/services/db'
+import { activeDatasetVol, db, isLocalWorkspace } from '@/services/db'
+import { rememberWorkbenchItems, writeWorkbenchItem } from '@/services/workbenchWrites'
 import { syncDocumentViewNodes } from '@/services/tableViews'
 import { useMapStore } from './mapStore'
 
@@ -39,6 +40,7 @@ export const useDatasetStore = defineStore('datasets', () => {
         }
       } else {
         datasets.value = await db.datasets.orderBy('updatedAt').reverse().toArray()
+        if (isLocalWorkspace()) rememberWorkbenchItems(db.datasets, datasets.value)
       }
       // 初始加载完成后兜底同步一次（画布文档 watch 可能早于加载完成）
       syncViews('*')
@@ -77,6 +79,11 @@ export const useDatasetStore = defineStore('datasets', () => {
   }
 
   function scheduleFlush(id: string) {
+    if (isLocalWorkspace()) {
+      const item = byId(id)
+      if (item) void writeWorkbenchItem(db.datasets, item)
+      return
+    }
     const existing = flushTimers.get(id)
     if (existing) clearTimeout(existing)
     flushTimers.set(id, window.setTimeout(async () => {
@@ -137,6 +144,13 @@ export const useDatasetStore = defineStore('datasets', () => {
   }
 
   async function remove(id: string) {
+    if (isLocalWorkspace()) {
+      const item = byId(id)
+      if (!item) return
+      await writeWorkbenchItem(db.datasets, item, true)
+      datasets.value = datasets.value.filter(entry => entry.id !== id)
+      return
+    }
     datasets.value = datasets.value.filter(d => d.id !== id)
     const timer = flushTimers.get(id)
     if (timer) clearTimeout(timer)

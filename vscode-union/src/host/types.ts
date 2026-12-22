@@ -256,6 +256,8 @@ export interface VscodeHostAdapter {
     options?: Record<string, unknown>,
   ): VscodeWebviewPanelLike
   onDidOpenTextDocument(listener: (doc: { readonly languageId: string; readonly uri: { readonly scheme: string; readonly fsPath: string; toString(): string }; getText?(): string }) => unknown): VscodeDisposable
+  onDidChangeDocument?(listener: (doc: VscodeHostAdapter['textDocuments'][number] & {readonly isDirty: boolean}) => void): VscodeDisposable
+  onDidCloseDocument?(listener: (doc: VscodeHostAdapter['textDocuments'][number]) => void): VscodeDisposable
   onDidChangeActiveTextEditor(listener: (editor: { readonly document: { readonly languageId: string; readonly uri: { readonly scheme: string; readonly fsPath: string; toString(): string }; getText?(): string } } | undefined) => unknown): VscodeDisposable
   onDidChangeWorkspaceFolders(listener: (evt: unknown) => unknown): VscodeDisposable
   showInformationMessage(message: string, ...items: string[]): Promise<string | undefined>

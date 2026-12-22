@@ -1,7 +1,7 @@
 import * as crypto from 'crypto'
 import * as fs from 'fs/promises'
 import * as path from 'path'
-import * as vscode from 'vscode'
+import type * as vscode from 'vscode'
 import type {
     MaterialFilterAst,
     MaterialIngestResult,
@@ -12,7 +12,7 @@ import type {
     ProductBakeResult,
     ProductListEntry,
 } from '@uni/gateway-client'
-import { gatewayClient, gatewayErrorMessage, pingServer } from './gateway'
+import { gatewayClient as legacyGatewayClient, gatewayErrorMessage, pingServer as pingGateway } from './gateway'
 import {
     applyMetaFieldPatchToEntry,
     buildDefaultBaseViews,
@@ -84,6 +84,41 @@ import {
 } from './systemTablesHelpers'
 import { buildWorkbenchHtml } from './workbenchHtml'
 
+export interface OpenWorkbenchOptions {
+    domain?: StorageWorkbenchDomain
+    baseViewId?: string
+    systemTableId?: SystemTableId
+    tab?: StorageSpaceTab
+    preset?: WorkbenchFilterPreset
+    materialZone?: string
+    workspaceDir?: string
+    workspaceFile?: string
+    productDir?: string
+    productFile?: string
+}
+
+const HOST_WORKBENCH_MESSAGES = new Set([
+    'ready', 'refresh', 'search', 'selectItem', 'evalSmartCollection', 'createCollection',
+    'createSmartCollection', 'createTag', 'updateMeta', 'assignTag', 'unassignTag',
+    'addToCollection', 'removeFromCollection', 'addAnnotation', 'materialsSelectZone',
+    'switchDomain', 'systemTableQuery', 'systemTablePatchRow', 'systemTableAddField',
+    'metaGet', 'metaUpsert', 'metaPatchField', 'basesSelectView', 'basesQuery',
+    'switchSpace', 'switchTab', 'workspaceList', 'workspaceSelect', 'productList',
+    'productSelect', 'selectEntryForInspector', 'copyPhysicalId', 'copyPointerRef',
+])
+
+export interface StorageWorkbenchHost {
+    client(): ReturnType<typeof legacyGatewayClient>
+    createPanel(): vscode.WebviewPanel
+    inspector: InspectorHub
+}
+
+// One instance per activated host. Keep gateway selection, view state and
+// local fallbacks isolated across module reloads and simultaneous workspaces.
+export function createStorageWorkbench(host?: StorageWorkbenchHost) {
+const gatewayClient = host?.client ?? legacyGatewayClient
+const pingServer = () => pingGateway(gatewayClient())
+const vscodeApi = (): typeof import('vscode') => require('vscode')
 const WORKBENCH_VIEW_TYPE = 'unistorage.workbench'
 
 let activePanel: vscode.WebviewPanel | null = null
@@ -118,20 +153,7 @@ let activeProductDir = ''
 let selectedProductPath: string | null = null
 let onMutatedCallback: (() => void) | null = null
 
-export interface OpenWorkbenchOptions {
-    domain?: StorageWorkbenchDomain
-    baseViewId?: string
-    systemTableId?: SystemTableId
-    tab?: StorageSpaceTab
-    preset?: WorkbenchFilterPreset
-    materialZone?: string
-    workspaceDir?: string
-    workspaceFile?: string
-    productDir?: string
-    productFile?: string
-}
-
-export async function openSystemTableInWorkbench(tableId: SystemTableId): Promise<void> {
+async function openSystemTableInWorkbench(tableId: SystemTableId): Promise<void> {
     await openUniStorageWorkbench({
         domain: 'systemTables',
         systemTableId: tableId,
@@ -246,16 +268,16 @@ async function pushSystemTableState(panel: vscode.WebviewPanel, tableId: SystemT
     return snapshot
 }
 
-export function setWorkbenchMutationListener(cb: () => void): void {
+function setWorkbenchMutationListener(cb: () => void): void {
     onMutatedCallback = cb
 }
 
-export function getSelectedWorkbenchItemId(): string | null {
+function getSelectedWorkbenchItemId(): string | null {
     return selectedItemId
 }
 
 /** 底部面板保存元数据后：更新本地缓存并刷新当前打开的逻辑视图与 metaKeys */
-export async function handleBottomInspectorMetaSaved(saved: StorageEntryMeta): Promise<void> {
+async function handleBottomInspectorMetaSaved(saved: StorageEntryMeta): Promise<void> {
     localMetaFallback.set(saved.physicalId, saved)
     cachedFallbackEntries = cachedFallbackEntries.map((entry) =>
         entry.physicalId === saved.physicalId
@@ -301,7 +323,7 @@ export async function handleBottomInspectorMetaSaved(saved: StorageEntryMeta): P
 }
 
 /** 从底部面板或逻辑视图定位到工作台的物理位置并选中目标文件 */
-export async function locateEntryInWorkbench(target: {
+async function locateEntryInWorkbench(target: {
     physicalId?: string
     space?: StorageSpaceTab
     relPath?: string
@@ -358,7 +380,7 @@ export async function locateEntryInWorkbench(target: {
 }
 
 function broadcastEntryToInspector(entry: StorageEntryRecord | null): void {
-    const hub = InspectorHub.getInstance()
+    const hub = host?.inspector ?? InspectorHub.getInstance()
     if (!entry) {
         hub.clear()
         return
@@ -374,7 +396,7 @@ function broadcastEntryToInspector(entry: StorageEntryRecord | null): void {
 }
 
 /** 固化 Workspace 文件至 Product 区 */
-export async function bakeWorkspaceFileToProduct(
+async function bakeWorkspaceFileToProduct(
     relPath: string,
     format: ProductBakeFormat = 'markdown',
 ): Promise<ProductBakeResult> {
@@ -391,7 +413,7 @@ export async function bakeWorkspaceFileToProduct(
 }
 
 /** 将 Product 产物提升入库至受控 Materials 区 (`materialsRoot`) */
-export async function promoteProductFileToMaterial(relPath: string): Promise<MaterialIngestResult> {
+async function promoteProductFileToMaterial(relPath: string): Promise<MaterialIngestResult> {
     const cleanRel = relPath.replace(/\\/g, '/').replace(/^\/+/, '')
     const client = gatewayClient()
     const summary = await pingServer()
@@ -427,7 +449,7 @@ export async function promoteProductFileToMaterial(relPath: string): Promise<Mat
 }
 
 /** 解析任意三域条目（含自定义物理挂载 <role>://mount/<mountId>/<relPath>）为真实本地绝对路径 */
-export async function resolveEntryAbsPath(
+async function resolveEntryAbsPath(
     space: StorageSpaceTab,
     relPath: string,
     physicalId?: string,
@@ -454,7 +476,7 @@ export async function resolveEntryAbsPath(
 }
 
 /** 在 VSCode 编辑器中打开 Workspace 或 Product 文件（支持自定义物理挂载、本地直接打开与远端只读回退） */
-export async function openSpaceFileInEditor(
+async function openSpaceFileInEditor(
     space: 'workspace' | 'product',
     relPath: string,
     physicalId?: string,
@@ -467,7 +489,7 @@ export async function openSpaceFileInEditor(
         try {
             const st = await fs.stat(absPath)
             if (st.isFile()) {
-                await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(absPath))
+                await vscodeApi().commands.executeCommand('vscode.open', vscodeApi().Uri.file(absPath))
                 return
             }
         } catch {
@@ -477,14 +499,14 @@ export async function openSpaceFileInEditor(
 
     const parsed = parsePhysicalId(physicalId || buildPhysicalId(space, cleanRel))
     if (parsed?.mountId) {
-        void vscode.window.showWarningMessage(
+        void vscodeApi().window.showWarningMessage(
             `UniStorage：无法打开自定义挂载文件（本地路径不存在或未挂载）：${absPath || physicalId || cleanRel}`,
         )
         return
     }
 
     if (isLikelyBinaryFile(cleanRel)) {
-        void vscode.window.showWarningMessage(
+        void vscodeApi().window.showWarningMessage(
             `UniStorage：远端二进制文件暂不支持文本编辑器直接打开 (${cleanRel})。`,
         )
         return
@@ -499,15 +521,15 @@ export async function openSpaceFileInEditor(
         text = res.content
     }
     const ext = path.posix.extname(cleanRel).toLowerCase().replace(/^\./, '')
-    const doc = await vscode.workspace.openTextDocument({
+    const doc = await vscodeApi().workspace.openTextDocument({
         content: text,
         language: ext === 'md' ? 'markdown' : ext === 'json' ? 'json' : 'plaintext',
     })
-    await vscode.window.showTextDocument(doc, { preview: true })
+    await vscodeApi().window.showTextDocument(doc, { preview: true })
 }
 
 /** 在系统文件管理器中定位 Materials / Workspace / Product 条目（支持自定义物理挂载） */
-export async function revealSpaceEntryInOs(
+async function revealSpaceEntryInOs(
     space: StorageSpaceTab,
     relPath: string,
     physicalId?: string,
@@ -515,34 +537,34 @@ export async function revealSpaceEntryInOs(
     const cleanRel = relPath.replace(/\\/g, '/').replace(/^\/+/, '')
     const absPath = await resolveEntryAbsPath(space, cleanRel, physicalId)
     if (!absPath) {
-        void vscode.window.showWarningMessage(`UniStorage：无法解析本地路径 (${physicalId || cleanRel})。`)
+        void vscodeApi().window.showWarningMessage(`UniStorage：无法解析本地路径 (${physicalId || cleanRel})。`)
         return
     }
     try {
         await fs.stat(absPath)
-        await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(absPath))
+        await vscodeApi().commands.executeCommand('revealFileInOS', vscodeApi().Uri.file(absPath))
     } catch {
-        void vscode.window.showWarningMessage(
+        void vscodeApi().window.showWarningMessage(
             `UniStorage：本地文件系统不存在该路径（可点击「补齐空分区」自动创建，或目标位于远端服务器）：${absPath}`,
         )
     }
 }
 
 /** 根据 itemId 打开对应 PDF 进行批注（优先调用 UniPapers 命令，未安装时回退默认打开） */
-export async function openMaterialInUniPapers(itemId: string): Promise<void> {
+async function openMaterialInUniPapers(itemId: string): Promise<void> {
     const client = gatewayClient()
     const [detail, info] = await Promise.all([
         client.materials.get({ id: itemId }),
         client.materials.info(),
     ])
     if (!detail) {
-        void vscode.window.showWarningMessage(`UniStorage：未找到原料条目 (${itemId})。`)
+        void vscodeApi().window.showWarningMessage(`UniStorage：未找到原料条目 (${itemId})。`)
         return
     }
 
     let pdfPath = resolvePdfAbsPath(detail, info)
     if (!pdfPath) {
-        const pick = await vscode.window.showWarningMessage(
+        const pick = await vscodeApi().window.showWarningMessage(
             `UniStorage：「${detail.title}」尚未关联 PDF 附件，是否立即选择本地 PDF 附加到该条目？`,
             '选择本地 PDF 附加',
         )
@@ -552,47 +574,47 @@ export async function openMaterialInUniPapers(itemId: string): Promise<void> {
         const refreshed = await client.materials.get({ id: detail.id })
         pdfPath = refreshed ? resolvePdfAbsPath(refreshed, info) : null
         if (!pdfPath) {
-            void vscode.window.showWarningMessage('UniStorage：已附加文件，但未能解析本地 PDF 路径。')
+            void vscodeApi().window.showWarningMessage('UniStorage：已附加文件，但未能解析本地 PDF 路径。')
             return
         }
     }
 
-    const availableCommands = await vscode.commands.getCommands(true)
+    const availableCommands = await vscodeApi().commands.getCommands(true)
     if (availableCommands.includes('unipapers.openPdfForAnnotation')) {
         try {
-            await vscode.commands.executeCommand('unipapers.openPdfForAnnotation', {
+            await vscodeApi().commands.executeCommand('unipapers.openPdfForAnnotation', {
                 pdfPath,
                 materialId: detail.id,
                 title: detail.title,
             })
             return
         } catch (err) {
-            void vscode.window
+            void vscodeApi().window
                 .showWarningMessage(
                     `UniStorage：调用 UniPapers 打开批注失败（${err instanceof Error ? err.message : String(err)}），可尝试直接打开 PDF。`,
                     '直接打开 PDF',
                 )
                 .then((choice) => {
                     if (choice === '直接打开 PDF') {
-                        void vscode.commands.executeCommand('vscode.open', vscode.Uri.file(pdfPath!))
+                        void vscodeApi().commands.executeCommand('vscode.open', vscodeApi().Uri.file(pdfPath!))
                     }
                 })
             return
         }
     }
 
-    const fallbackChoice = await vscode.window.showWarningMessage(
+    const fallbackChoice = await vscodeApi().window.showWarningMessage(
         `UniStorage：未检测到已注册的 unipapers.openPdfForAnnotation 命令（请确认 UniPapers 插件已安装并启用）。PDF 路径：${pdfPath}`,
         '直接打开 PDF',
     )
     if (fallbackChoice === '直接打开 PDF') {
-        await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(pdfPath))
+        await vscodeApi().commands.executeCommand('vscode.open', vscodeApi().Uri.file(pdfPath))
     }
 }
 
 /** 为指定原料条目选择本地 PDF 文件并上传挂载为主附件 */
-export async function attachLocalPdfToMaterial(materialId: string): Promise<boolean> {
-    const picked = await vscode.window.showOpenDialog({
+async function attachLocalPdfToMaterial(materialId: string): Promise<boolean> {
+    const picked = await vscodeApi().window.showOpenDialog({
         canSelectFiles: true,
         canSelectFolders: false,
         canSelectMany: false,
@@ -989,6 +1011,7 @@ async function pushFullState(panel: vscode.WebviewPanel, presetApplied = false):
 }
 
 function registerWorkbenchPage(): void {
+    if (host) return
     const args: OpenWorkbenchOptions = {
         domain: activeDomain,
         tab: activeTab,
@@ -1008,6 +1031,7 @@ function registerWorkbenchPage(): void {
 }
 
 function unregisterWorkbenchPage(): void {
+    if (host) return
     void gatewayClient()
         .call('system', 'unregisterPage', {
             id: 'unistorage.workbench',
@@ -1015,12 +1039,12 @@ function unregisterWorkbenchPage(): void {
         .catch(() => {})
 }
 
-export async function refreshOpenWorkbench(): Promise<void> {
+async function refreshOpenWorkbench(): Promise<void> {
     if (!activePanel) return
     await pushFullState(activePanel, false)
 }
 
-export async function openUniStorageWorkbench(options?: OpenWorkbenchOptions): Promise<void> {
+async function openUniStorageWorkbench(options?: OpenWorkbenchOptions): Promise<void> {
     if (options?.domain) {
         activeDomain = options.domain
     }
@@ -1070,7 +1094,7 @@ export async function openUniStorageWorkbench(options?: OpenWorkbenchOptions): P
     }
 
     if (activePanel) {
-        activePanel.reveal(activePanel.viewColumn ?? vscode.ViewColumn.One)
+        activePanel.reveal?.(activePanel.viewColumn)
         registerWorkbenchPage()
         await pushFullState(activePanel, Boolean(options?.preset))
         if (options?.workspaceFile) {
@@ -1085,10 +1109,10 @@ export async function openUniStorageWorkbench(options?: OpenWorkbenchOptions): P
         return
     }
 
-    const panel = vscode.window.createWebviewPanel(
+    const panel = host?.createPanel() ?? vscodeApi().window.createWebviewPanel(
         WORKBENCH_VIEW_TYPE,
         'UniStorage 三域存储工作台',
-        vscode.ViewColumn.One,
+        vscodeApi().ViewColumn.One,
         {
             enableScripts: true,
             retainContextWhenHidden: true,
@@ -1098,16 +1122,23 @@ export async function openUniStorageWorkbench(options?: OpenWorkbenchOptions): P
     registerWorkbenchPage()
 
     panel.onDidDispose(() => {
+        listener.dispose()
         if (activePanel === panel) {
             activePanel = null
             unregisterWorkbenchPage()
         }
     })
 
-    panel.webview.onDidReceiveMessage(async (msg: Record<string, unknown>) => {
+    const listener = panel.webview.onDidReceiveMessage(async (msg: Record<string, unknown>) => {
+        if (!msg || typeof msg !== 'object' || activePanel !== panel) return
         const type = typeof msg.type === 'string' ? msg.type : ''
-        const client = gatewayClient()
         try {
+            // The single host delegates gateway operations, never arbitrary
+            // commands, local file operations or extension-wide settings.
+            if (host && !HOST_WORKBENCH_MESSAGES.has(type)) {
+                throw new Error('此操作在单宿主工作台中不可用')
+            }
+            const client = gatewayClient()
             switch (type) {
                 case 'ready':
                 case 'refresh': {
@@ -1142,13 +1173,13 @@ export async function openUniStorageWorkbench(options?: OpenWorkbenchOptions): P
                         msg.role === 'materials' || msg.role === 'workspace' || msg.role === 'product'
                             ? msg.role
                             : activeTab
-                    await vscode.commands.executeCommand('unistorage.mounts.declare', { role })
+                    await vscodeApi().commands.executeCommand('unistorage.mounts.declare', { role })
                     break
                 }
                 case 'mountsRemove': {
                     const id = typeof msg.id === 'string' ? msg.id.trim() : ''
                     if (!id) break
-                    await vscode.commands.executeCommand('unistorage.mounts.remove', {
+                    await vscodeApi().commands.executeCommand('unistorage.mounts.remove', {
                         id,
                         label: typeof msg.label === 'string' ? msg.label : undefined,
                         absPath: typeof msg.absPath === 'string' ? msg.absPath : undefined,
@@ -1160,7 +1191,7 @@ export async function openUniStorageWorkbench(options?: OpenWorkbenchOptions): P
                     if (!absPath) break
                     try {
                         await fs.stat(absPath)
-                        await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(absPath))
+                        await vscodeApi().commands.executeCommand('revealFileInOS', vscodeApi().Uri.file(absPath))
                     } catch {
                         await panel.webview.postMessage({
                             type: 'notice',
@@ -1244,6 +1275,7 @@ export async function openUniStorageWorkbench(options?: OpenWorkbenchOptions): P
                         value: msg.value,
                         column: col,
                     })
+                    if (host && patched.fallback) throw new Error('系统表未保存，请检查 UniGateway 连接及写入权限')
                     const patchKey = `${tableId}:${rowKey}`
                     const existingPatch = localSystemTablePatches.get(patchKey) || {}
                     existingPatch[field] = msg.value
@@ -1296,20 +1328,20 @@ export async function openUniStorageWorkbench(options?: OpenWorkbenchOptions): P
                 }
                 case 'openSystemTableFile': {
                     const tableId = isSystemTableId(msg.tableId) ? msg.tableId : activeSystemTableId
-                    await vscode.commands.executeCommand('unistorage.openDbSourceFile', {
+                    await vscodeApi().commands.executeCommand('unistorage.openDbSourceFile', {
                         kind: 'systemTable',
                         tableId,
                     })
                     break
                 }
                 case 'syncDbFiles': {
-                    await vscode.commands.executeCommand('unistorage.syncDbFiles')
+                    await vscodeApi().commands.executeCommand('unistorage.syncDbFiles')
                     break
                 }
                 case 'copyPhysicalId': {
                     const physicalId = typeof msg.physicalId === 'string' ? msg.physicalId.trim() : ''
                     if (!physicalId) break
-                    await vscode.env.clipboard.writeText(physicalId)
+                    await vscodeApi().env.clipboard.writeText(physicalId)
                     await panel.webview.postMessage({ type: 'notice', text: `已复制唯一标识: ${physicalId}` })
                     break
                 }
@@ -1350,7 +1382,7 @@ export async function openUniStorageWorkbench(options?: OpenWorkbenchOptions): P
                 }
                 case 'focusBottomInspector': {
                     try {
-                        await vscode.commands.executeCommand('unistorage.bottomInspector.focus')
+                        await vscodeApi().commands.executeCommand('unistorage.bottomInspector.focus')
                     } catch {
                         // ignore when panel view cannot be focused in headless test
                     }
@@ -1396,7 +1428,8 @@ export async function openUniStorageWorkbench(options?: OpenWorkbenchOptions): P
                     let saved: StorageEntryMeta
                     try {
                         saved = await upsertStorageEntryMeta(client, payload)
-                    } catch {
+                    } catch (err) {
+                        if (host) throw err
                         saved = {
                             physicalId,
                             space: parsed?.space ?? 'workspace',
@@ -1750,9 +1783,9 @@ export async function openUniStorageWorkbench(options?: OpenWorkbenchOptions): P
                     const relPath = entry.relPath || parsed?.relPath || ''
                     if (space === 'workspace' && relPath) {
                         if (!parsed?.mountId && (entry.kind === 'map' || /\.(um|olook)$/i.test(relPath))) {
-                            const cmds = await vscode.commands.getCommands(true)
+                            const cmds = await vscodeApi().commands.getCommands(true)
                             if (cmds.includes('unimap.openMap')) {
-                                await vscode.commands.executeCommand('unimap.openMap', relPath)
+                                await vscodeApi().commands.executeCommand('unimap.openMap', relPath)
                                 break
                             }
                         }
@@ -1774,7 +1807,7 @@ export async function openUniStorageWorkbench(options?: OpenWorkbenchOptions): P
                             try {
                                 const st = await fs.stat(absPath)
                                 if (st.isFile()) {
-                                    await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(absPath))
+                                    await vscodeApi().commands.executeCommand('vscode.open', vscodeApi().Uri.file(absPath))
                                     break
                                 }
                             } catch {
@@ -1919,7 +1952,7 @@ export async function openUniStorageWorkbench(options?: OpenWorkbenchOptions): P
                     const targetPath = typeof msg.path === 'string' ? msg.path : ''
                     const kind = typeof msg.kind === 'string' ? msg.kind : 'file'
                     if (!targetPath) break
-                    const confirmed = await vscode.window.showWarningMessage(
+                    const confirmed = await vscodeApi().window.showWarningMessage(
                         `确认永久删除 Workspace ${kind === 'folder' ? '文件夹' : '文件'}「${targetPath}」？`,
                         { modal: true },
                         '确认删除',
@@ -1973,7 +2006,7 @@ export async function openUniStorageWorkbench(options?: OpenWorkbenchOptions): P
                         type: 'notice',
                         text: `已固化至 Product 区: ${baked.outRelPath}`,
                     })
-                    void vscode.window
+                    void vscodeApi().window
                         .showInformationMessage(
                             `UniStorage：已将 ${relPath} 固化至 Product 区 (${baked.outRelPath})`,
                             '在 Product 标签页查看',
@@ -2032,7 +2065,7 @@ export async function openUniStorageWorkbench(options?: OpenWorkbenchOptions): P
                     const summary = await pingServer()
                     const absPath = resolveSpaceAbsPath(summary.productRoot, relPath)
                     const textToCopy = absPath || relPath
-                    await vscode.env.clipboard.writeText(textToCopy)
+                    await vscodeApi().env.clipboard.writeText(textToCopy)
                     await panel.webview.postMessage({ type: 'notice', text: `已复制路径: ${textToCopy}` })
                     break
                 }
@@ -2051,7 +2084,9 @@ export async function openUniStorageWorkbench(options?: OpenWorkbenchOptions): P
                 // -------- Materials Space Handlers (preserved) --------
                 case 'search': {
                     activeSmartCollectionId = null
-                    activeFilter = (msg.filter && typeof msg.filter === 'object' ? msg.filter : {}) as MaterialFilterAst
+                    activeFilter = typeof msg.filter === 'string'
+                        ? { query: msg.filter }
+                        : (msg.filter && typeof msg.filter === 'object' ? msg.filter : {}) as MaterialFilterAst
                     const items = await client.materials.search(buildSearchParams(activeFilter))
                     await panel.webview.postMessage({ type: 'items', items })
                     break
@@ -2261,7 +2296,7 @@ export async function openUniStorageWorkbench(options?: OpenWorkbenchOptions): P
                         type: 'notice',
                         text: `已导出 ${res.count} 条 (${res.format}) 至 Product 区: ${targetMsg}`,
                     })
-                    void vscode.window.showInformationMessage(
+                    void vscodeApi().window.showInformationMessage(
                         `UniStorage：已导出 ${res.count} 条参考文献 (${res.format}) 至 ${targetMsg}`,
                     )
                     break
@@ -2272,7 +2307,7 @@ export async function openUniStorageWorkbench(options?: OpenWorkbenchOptions): P
                     const detail = id ? await client.materials.get({ id }) : null
                     if (detail) {
                         const text = formatPointerRefCopy(detail, proj)
-                        await vscode.env.clipboard.writeText(text)
+                        await vscodeApi().env.clipboard.writeText(text)
                         await panel.webview.postMessage({
                             type: 'notice',
                             text: `已复制 pointerRef: ${text}`,
@@ -2283,7 +2318,7 @@ export async function openUniStorageWorkbench(options?: OpenWorkbenchOptions): P
                 case 'runCommand': {
                     const command = typeof msg.command === 'string' ? msg.command : ''
                     if (command) {
-                        await vscode.commands.executeCommand(command)
+                        await vscodeApi().commands.executeCommand(command)
                     }
                     break
                 }
@@ -2302,6 +2337,44 @@ export async function openUniStorageWorkbench(options?: OpenWorkbenchOptions): P
 }
 
 /** 向后兼容导出：保留 unimaterials.openWorkbench 调用签名 */
-export async function openMaterialsWorkbench(preset?: WorkbenchFilterPreset): Promise<void> {
+async function openMaterialsWorkbench(preset?: WorkbenchFilterPreset): Promise<void> {
     await openUniStorageWorkbench(preset ? { tab: 'materials', preset } : undefined)
 }
+
+return {
+    openSystemTableInWorkbench,
+    setWorkbenchMutationListener,
+    getSelectedWorkbenchItemId,
+    handleBottomInspectorMetaSaved,
+    locateEntryInWorkbench,
+    bakeWorkspaceFileToProduct,
+    promoteProductFileToMaterial,
+    resolveEntryAbsPath,
+    openSpaceFileInEditor,
+    revealSpaceEntryInOs,
+    openMaterialInUniPapers,
+    attachLocalPdfToMaterial,
+    refreshOpenWorkbench,
+    openUniStorageWorkbench,
+    openMaterialsWorkbench
+}
+}
+
+// Historical standalone extension API.
+export const {
+    openSystemTableInWorkbench,
+    setWorkbenchMutationListener,
+    getSelectedWorkbenchItemId,
+    handleBottomInspectorMetaSaved,
+    locateEntryInWorkbench,
+    bakeWorkspaceFileToProduct,
+    promoteProductFileToMaterial,
+    resolveEntryAbsPath,
+    openSpaceFileInEditor,
+    revealSpaceEntryInOs,
+    openMaterialInUniPapers,
+    attachLocalPdfToMaterial,
+    refreshOpenWorkbench,
+    openUniStorageWorkbench,
+    openMaterialsWorkbench
+} = createStorageWorkbench()

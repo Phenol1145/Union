@@ -2,7 +2,8 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
 import type { GraphDataset, GraphNode, GraphEdge, GraphNodeType, GraphEdgeType } from '@/types'
-import { activeDatasetVol, db } from '@/services/db'
+import { activeDatasetVol, db, isLocalWorkspace } from '@/services/db'
+import { rememberWorkbenchItems, writeWorkbenchItem } from '@/services/workbenchWrites'
 import { setGraphNodeCountProvider } from '@/utils/specialNodes'
 import { pickDistantColor } from '@/utils/colorPick'
 
@@ -75,6 +76,7 @@ export const useGraphStore = defineStore('graphs', () => {
         }
       } else {
         const raw = await db.graphs.orderBy('updatedAt').reverse().toArray()
+        if (isLocalWorkspace()) rememberWorkbenchItems(db.graphs, raw)
         graphs.value = raw.map(migrate)
       }
     } catch (error) {
@@ -92,6 +94,11 @@ export const useGraphStore = defineStore('graphs', () => {
   setGraphNodeCountProvider((graphId: string) => byId(graphId)?.nodes.length ?? 0)
 
   function scheduleFlush(id: string) {
+    if (isLocalWorkspace()) {
+      const item = byId(id)
+      if (item) void writeWorkbenchItem(db.graphs, item)
+      return
+    }
     const existing = flushTimers.get(id)
     if (existing) clearTimeout(existing)
     flushTimers.set(id, window.setTimeout(async () => {
@@ -104,7 +111,8 @@ export const useGraphStore = defineStore('graphs', () => {
         if (vol) {
           await vol.saveDataset('graphs', graph.id, snapshot)
         }
-        await db.graphs.put(snapshot)
+        if (isLocalWorkspace()) await writeWorkbenchItem(db.graphs, snapshot)
+        else await db.graphs.put(snapshot)
       } catch (error) {
         console.error('[graphs] 保存失败', error)
       }
@@ -144,6 +152,13 @@ export const useGraphStore = defineStore('graphs', () => {
   }
 
   async function remove(id: string) {
+    if (isLocalWorkspace()) {
+      const item = byId(id)
+      if (!item) return
+      await writeWorkbenchItem(db.graphs, item, true)
+      graphs.value = graphs.value.filter(entry => entry.id !== id)
+      return
+    }
     graphs.value = graphs.value.filter(g => g.id !== id)
     const timer = flushTimers.get(id)
     if (timer) clearTimeout(timer)
@@ -491,7 +506,8 @@ export const useGraphStore = defineStore('graphs', () => {
     graphs.value.unshift(graph)
     ;(async () => {
       try {
-        await db.graphs.put(snapshot)
+        if (isLocalWorkspace()) await writeWorkbenchItem(db.graphs, snapshot)
+        else await db.graphs.put(snapshot)
       } catch (error) {
         console.error('[graphs] 导入落盘失败', error)
       }

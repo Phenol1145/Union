@@ -71,7 +71,7 @@
           class="lep-text"
           spellcheck="false"
           :value="excerpt.text"
-          @change="store.update(excerptId, { text: ($event.target as HTMLTextAreaElement).value })"
+          @input="store.update(excerptId, { text: ($event.target as HTMLTextAreaElement).value })"
         ></textarea>
       </label>
       <div class="lep-ctx-grid">

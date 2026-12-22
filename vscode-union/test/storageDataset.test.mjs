@@ -828,3 +828,138 @@ test('3. Real UniGateway end-to-end: KaTeX matrix + multiline TS code + row/col 
 test.after(() => {
   fs.rmSync(compileDir, { recursive: true, force: true })
 })
+
+test('#73: custom editors load documents, route actions only to the active map and isolate files', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'union-map-edit-'))
+  const adapter = createMockVscodeAdapter()
+  const kernel = new SingleHostKernel({ adapter, manifestReport, packageManifest, builtinBaseDir: path.join(compileDir, 'dist') })
+  await kernel.start()
+  t.after(async () => {
+    await kernel.dispose()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  const map = { root: { data: { text: 'QA-MAP-ROOT', extra: true }, children: [] }, template: 'default', theme: 'fresh-blue', version: '1.4.43' }
+  const open = async (kind, name, content) => {
+    const fsPath = path.join(dir, name)
+    fs.writeFileSync(fsPath, content)
+    const uri = { fsPath, scheme: 'file', toString: () => pathToFileURL(fsPath).href }
+    const panel = adapter.createWebviewPanel(kind, name)
+    const ed = adapter.customEditors.get(kind)
+    const doc = await ed.openCustomDocument(uri, {}, {})
+    await ed.resolveCustomEditor(doc, panel, {})
+    assert.equal(panel.webview.options.enableScripts, true, panel.webview.html.slice(0, 180))
+    assert.ok(panel.messageListeners.length > 0)
+    return panel
+  }
+  const mmd = await open('unimap.mermaidEditor', 'sample.mmd', 'graph TD; A[QA-MERMAID]-->B;')
+  assert.match(mmd.webview.html, /QA-MERMAID/)
+  assert.match(mmd.webview.html, /mermaid\.min\.js/)
+  await mmd.webview._emitMessage({ __mmdEditor: true, type: 'ready' })
+  assert.match(mmd.postedMessages.at(-1).text, /QA-MERMAID/)
+  mmd.dispose()
+
+  const { stageMapAssets } = await import('../scripts/stage-map.mjs')
+  await stageMapAssets(compileDir)
+  const p = await open('unimap.editor', 'first.um', JSON.stringify(map))
+  assert.match(p.webview.html, /assets\/.*\.js/)
+  assert.doesNotMatch(p.webview.html, /<link[^>]+https:/)
+  const rpc = async (op, args) => {
+    await p.webview._emitMessage({ __onelookRpc: true, op, id: 1, args })
+    return p.postedMessages.at(-1)
+  }
+  const init = (await rpc('init')).result
+  assert.equal(init.document.document.root.text, 'QA-MAP-ROOT')
+  assert.equal(init.mode, 'editor')
+  const first = await adapter.executeCommand('unimap.addChildNode', 'QA-CHILD')
+  assert.equal(first.value.ok, true)
+  assert.equal(p.postedMessages.at(-1).action, 'add-child')
+  assert.equal(p.postedMessages.at(-1).payload, 'QA-CHILD')
+  await adapter.executeCommand('unimap.undo')
+  assert.equal(p.postedMessages.at(-1).action, 'undo')
+  const foreign = path.join(dir, 'not-this-file.um')
+  assert.equal((await rpc('write', { file: foreign, content: init.document })).ok, false)
+  assert.equal(fs.existsSync(foreign), false)
+
+  const wrapped = structuredClone(init.document)
+  wrapped.document.root.text = 'second'
+  const p2 = await open('unimap.editor', 'second.um', JSON.stringify(wrapped))
+  await p2.webview._emitMessage({ __onelookRpc: true, op: 'init', id: 2 })
+  assert.equal(p2.postedMessages.at(-1).result.document.document.root.text, 'second')
+  const count = p.postedMessages.length
+  await adapter.executeCommand('unimap.addChildNode', 'B')
+  assert.equal(p2.postedMessages.at(-1).payload, 'B')
+  assert.equal(p.postedMessages.length, count)
+  p2.dispose()
+  p.dispose()
+  assert.equal(p.messageListeners.length, 0)
+  assert.equal((await adapter.executeCommand('unimap.undo')).value.ok, false)
+})
+
+test('#73: UniStorage workbench ready, search and edits reach an isolated gateway, disposed listeners stop', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'union-wb-edit-'))
+  const gw = await startIsolatedGateway(dir)
+  const adapter = createMockVscodeAdapter({ serverUrl: gw.url })
+  const kernel = new SingleHostKernel({ adapter, manifestReport, packageManifest, builtinBaseDir: path.join(compileDir, 'dist') })
+  await kernel.start()
+  t.after(async () => {
+    await kernel.dispose()
+    await gw.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  await adapter.executeCommand('unistorage.openWorkbench', { serverUrl: gw.url })
+  const p = adapter.openedPanels.at(-1)
+  await p.webview._emitMessage({ type: 'ready' })
+  assert.equal(p.postedMessages.at(-1)?.type, 'state')
+  assert.equal(p.postedMessages.at(-1).error, undefined)
+  await p.webview._emitMessage({ type: 'search', filter: 'qa-empty-query' })
+  assert.deepEqual(p.postedMessages.at(-1), { type: 'items', items: [] })
+  await p.webview._emitMessage({ type: 'createCollection', name: 'QA-Collection' })
+  assert.ok(JSON.stringify(p.postedMessages.at(-1).collections).includes('QA-Collection'))
+  await p.webview._emitMessage({ type: 'runCommand', command: 'unimap.open' })
+  assert.equal(kernel.getLoadStats('unimap').loadCount, 0)
+  assert.equal(p.postedMessages.at(-1).isError, true)
+  await kernel.setModuleEnabled('unistorage', false)
+  assert.equal(p.messageListeners.length, 0)
+  assert.equal(p.disposed, true)
+})
+
+test('#73: dataset actions ask the live webview for edits, persist typed cells and rename by ID across modules', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'union-table-edit-'))
+  const gw = await startIsolatedGateway(dir)
+  const adapter = createMockVscodeAdapter({ serverUrl: gw.url })
+  const kernel = new SingleHostKernel({ adapter, manifestReport, packageManifest, builtinBaseDir: path.join(compileDir, 'dist') })
+  await kernel.start()
+  t.after(async () => {
+    await kernel.dispose()
+    await gw.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  const options = { category: 'tables', serverUrl: gw.url }
+  const created = await adapter.executeCommand('unistorage.newDataset', { ...options, name: 'Cell test' })
+  assert.ok(created.value.sessionId)
+  const id = created.value.snapshot.id
+  const panel = adapter.openedPanels.at(-1)
+  await panel.webview._emitMessage({ type: 'ready' })
+  const data = panel.postedMessages.at(-1).data
+  assert.equal(data.name, 'Cell test')
+  await panel.webview._emitMessage({ type: 'dirty', value: true })
+  await adapter.executeCommand('unistorage.saveDatasetItem')
+  assert.equal(panel.postedMessages.at(-1).type, 'request-save')
+  data.columns.push({ id: 'c2', name: 'B' })
+  data.rows.push({ id: 'r2', cells: { c1: null } }, { id: 'r3', cells: { c1: false, c2: 0 } })
+  data.rows[0].cells = { c1: 'x^2', c2: 'const n = 2;\nreturn n;' }
+  data.rows[0].cellTypes = { c1: { kind: 'formula' }, c2: { kind: 'code', language: 'typescript' } }
+  await panel.webview._emitMessage({ type: 'save', data, seq: 1 })
+  assert.equal(panel.postedMessages.at(-1).ok, true)
+  panel.dispose()
+  const rename = await adapter.executeCommand('unidataset.renameDatasetItem', { ...options, id, newName: 'Renamed table' })
+  assert.equal(rename.value.name, 'Renamed table')
+  const reopened = await adapter.executeCommand('unidataset.openDataset', { ...options, id })
+  assert.equal(reopened.value.snapshot.name, 'Renamed table')
+  assert.deepEqual(reopened.value.snapshot.rows[0].cells, data.rows[0].cells)
+  assert.deepEqual(reopened.value.snapshot.rows[1].cells, { c1: null }, 'missing cell must stay absent')
+  assert.deepEqual(reopened.value.snapshot.rows[2].cells, { c1: false, c2: 0 })
+  assert.deepEqual(reopened.value.snapshot.rows[0].cellTypes, data.rows[0].cellTypes)
+  const conflict = await adapter.executeCommand('unistorage.newDataset', { ...options, id, name: 'no overwrite' })
+  assert.equal(conflict.value.ok, false)
+})

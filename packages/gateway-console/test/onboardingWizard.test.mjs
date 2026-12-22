@@ -804,3 +804,19 @@ test('negative: invalid/unsafe paths and unreachable/unverified remote targets a
     err => err instanceof OnboardingContractError && err.code === 'UNVERIFIED_ARTIFACT',
   )
 })
+
+test('script preview binds the selection and original deadline without creating a state directory', async t => {
+  const { stateDir, configFile } = environment(t)
+  let time = 1700000000000
+  const options = { stateDir, configFile, ttlMs: 1000, dryRun: true, now: () => time }
+  const { plan } = await runNonInteractiveOnboarding(options)
+  const confirm = { ...options, planDigest: plan.planDigest }
+  time = plan.expiresAt - 1
+  const valid = await runNonInteractiveOnboarding(confirm)
+  for (const key of ['planId', 'planDigest', 'createdAt', 'expiresAt']) assert.equal(valid.plan[key], plan[key])
+  await assert.rejects(runNonInteractiveOnboarding({ ...confirm, ttlMs: 5000 }), { code: 'PLAN_DIGEST_MISMATCH' })
+  await assert.rejects(runNonInteractiveOnboarding({ ...confirm, skipSample: true }), { code: 'PLAN_DIGEST_MISMATCH' })
+  time = plan.expiresAt
+  await assert.rejects(runNonInteractiveOnboarding({ ...confirm, dryRun: false, yes: true }), { code: 'PLAN_EXPIRED' })
+  assert.equal(existsSync(stateDir), false)
+})

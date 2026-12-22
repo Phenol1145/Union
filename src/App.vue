@@ -853,10 +853,18 @@ function handleVscodeCommand(action: string, payload?: unknown): void {
     case 'add-child':
     case 'unimap.addChildNode':
       if (editSession.isTextEditing) return
+      if (typeof payload === 'string') {
+        mapStore.addChild(mapStore.focusedId || mapStore.document.root.id, payload)
+        return
+      }
       return handleAddChild()
     case 'add-sibling':
     case 'unimap.addSiblingNode':
       if (editSession.isTextEditing) return
+      if (typeof payload === 'string') {
+        mapStore.addSibling(mapStore.focusedId || mapStore.document.root.id, payload)
+        return
+      }
       return handleAddSibling()
     case 'delete-node':
     case 'unimap.deleteNode':

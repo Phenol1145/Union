@@ -198,7 +198,7 @@ export function writeFileAtomicVerified(filePath, content, rootStopDir = null) {
 
   const bytes = Buffer.isBuffer(content) ? content : Buffer.from(String(content), 'utf8');
   const expectedDigest = sha256Hex(bytes);
-  const tmpPath = path.join(dir, `.tmp-${process.pid}-${randomUUID()}`);
+  const tmpPath = path.join(dir, `.tmp-union-migration-${process.pid}-${randomUUID()}`);
   const fd = fs.openSync(tmpPath, 'wx', 0o600);
   let renamed = false;
   try {
@@ -300,7 +300,7 @@ function assertTreeHasNoSymlinks(dirPath, rootStopDir = dirPath) {
   }
 }
 
-function sweepStaleTempFiles(dirPath, rootStopDir = dirPath) {
+function sweepStaleTempFiles(dirPath, rootStopDir = dirPath, shared = false) {
   if (!dirPath) return 0;
   const absDir = path.resolve(dirPath);
   const topStat = fs.lstatSync(absDir, { throwIfNoEntry: false });
@@ -326,8 +326,14 @@ function sweepStaleTempFiles(dirPath, rootStopDir = dirPath) {
         );
       }
       if (st.isDirectory()) {
-        stack.push(fullPath);
+        if (!shared) stack.push(fullPath);
       } else if (st.isFile() && name.startsWith('.tmp-')) {
+        const owner = /^\.tmp-union-migration-(\d+)-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.exec(name);
+        if (shared && !owner) continue;
+        if (owner) {
+          try { process.kill(Number(owner[1]), 0); continue; }
+          catch (error) { if (error.code !== 'ESRCH') continue; }
+        }
         fs.unlinkSync(fullPath);
         removed += 1;
       }
@@ -1517,6 +1523,29 @@ export function exportMigrationBundle({
   return bundle;
 }
 
+// Only targets that this migration actually wrote may be undone. In particular,
+// a user's existing .unikeys-bak is observed but never owned by the migration.
+function migrationWrites(journal) {
+  const writes = new Map();
+  for (const rec of Object.values(journal.completedItems)) {
+    if (rec.targetFile) writes.set(rec.targetFile, rec.writtenSha256);
+  }
+  for (const [file, snapshot] of Object.entries(journal.fileBackups)) {
+    if (snapshot.createdSha256) writes.set(file, snapshot.createdSha256);
+  }
+  return writes;
+}
+
+function verifyMigrationWrite(file, digest, root) {
+  const stop = file.startsWith(path.join(root, 'subplugins') + path.sep) ? root : null;
+  assertNoSymlinkInChain(file, stop);
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!stat?.isFile() || sha256Hex(fs.readFileSync(file)) !== digest) {
+    throw new StateMigrationError('CONFLICT',
+      `Migration target changed or was removed: ${file}. Preserve the current revision and reconcile it with the migration snapshot before retrying.`);
+  }
+}
+
 /**
  * Execute state migration atomically and idempotently with write-ahead journal,
  * legacy source retention, and rollback support.
@@ -1562,7 +1591,6 @@ export function executeStateMigration(options) {
   if (options?.targetUserDataDir) {
     const absTargetUserData = path.resolve(options.targetUserDataDir);
     assertTreeHasNoSymlinks(absTargetUserData, absTargetUserData);
-    sweepStaleTempFiles(absTargetUserData, absTargetUserData);
   }
   const seenTargetDirs = new Set();
   for (const item of plan.items) {
@@ -1572,13 +1600,12 @@ export function executeStateMigration(options) {
       if (seenTargetDirs.has(parentDir)) continue;
       seenTargetDirs.add(parentDir);
       assertTreeHasNoSymlinks(parentDir, parentDir);
-      sweepStaleTempFiles(parentDir, parentDir);
+      sweepStaleTempFiles(parentDir, parentDir, true);
     }
   }
 
-  let journal = fs.existsSync(journalPath)
-    ? readJsonSafe(journalPath, absStateRoot).value
-    : {
+  const previous = fs.existsSync(journalPath) ? readJsonSafe(journalPath, absStateRoot).value : null;
+  const journal = previous && previous.status !== 'rolled-back' ? previous : {
         schemaVersion: SCHEMA_VERSION,
         planId: plan.planId,
         userId: plan.userId,
@@ -1589,6 +1616,21 @@ export function executeStateMigration(options) {
         draftCleanupReceipts: [],
       };
 
+  // Retrying a plan must not silently re-import over later edits either.
+  const completedWrites = migrationWrites(journal);
+  const verifyPending = file => {
+    const snapshot = journal.fileBackups[file];
+    if (!snapshot) throw new StateMigrationError('CONFLICT', 'A migration target changed before it could be snapshotted.');
+    if (snapshot.existed) verifyMigrationWrite(file, snapshot.originalSha256, absStateRoot);
+    else if (fs.lstatSync(file, { throwIfNoEntry: false })) {
+      throw new StateMigrationError('CONFLICT', 'A file was created after the migration snapshot. Preserve it before retrying.');
+    }
+  };
+  for (const [file, digest] of completedWrites) verifyMigrationWrite(file, digest, absStateRoot);
+  for (const file of Object.keys(journal.fileBackups)) {
+    if (!completedWrites.has(file)) verifyPending(file);
+  }
+
   const persistJournal = () => {
     writeFileAtomicVerified(journalPath, formatCanonicalJson(journal), absStateRoot);
   };
@@ -1597,6 +1639,13 @@ export function executeStateMigration(options) {
     if (journal.fileBackups[targetFile]) return;
     const loadedTarget = readTextSafe(targetFile);
     if (loadedTarget.exists) {
+      if (path.basename(targetFile) === 'settings.json') {
+        const settings = readJsonSafe(targetFile).value;
+        if (SECRET_BEARING_CONFIG_KEYS.some(key => String(settings[key] ?? '').trim())) {
+          throw new StateMigrationError('PLAINTEXT_SECRET_FORBIDDEN', 'Cannot snapshot a profile containing a plaintext credential');
+        }
+        assertNoPlaintextSecretInText(loadedTarget.raw, 'settings snapshot');
+      }
       const snapName = `${sha256Hex(targetFile)}.bak`;
       const snapPath = path.join(snapshotsDir, snapName);
       const snapReceipt = writeFileAtomicVerified(snapPath, loadedTarget.raw, absStateRoot);
@@ -1609,6 +1658,13 @@ export function executeStateMigration(options) {
     } else {
       journal.fileBackups[targetFile] = { existed: false };
     }
+    persistJournal();
+  };
+
+  const createBackup = (file, bytes) => {
+    verifyPending(file);
+    const receipt = writeFileAtomicVerified(file, bytes);
+    journal.fileBackups[file].createdSha256 = receipt.sha256;
     persistJournal();
   };
 
@@ -1626,7 +1682,7 @@ export function executeStateMigration(options) {
           skippedVerifiedCount += 1;
           continue;
         }
-      } else if (existingRecord.disposition === 're-auth-required') {
+      } else if (existingRecord.disposition === 're-auth-required' || existingRecord.status === 'in-place') {
         skippedVerifiedCount += 1;
         continue;
       }
@@ -1649,6 +1705,13 @@ export function executeStateMigration(options) {
     }
 
     if (item.kind === 'settings' && item.targetPath) {
+      // The original profile already contains these settings. Do not duplicate its credentials.
+      if (path.resolve(item.sourcePath) === path.resolve(item.targetPath)) {
+        journal.completedItems[item.id] = { disposition: item.disposition, itemSha256: item.sha256, status: 'in-place' };
+        persistJournal();
+        skippedVerifiedCount += 1;
+        continue;
+      }
       snapshotTargetFile(item.targetPath);
       const existingSettings = fs.existsSync(item.targetPath)
         ? readJsonSafe(item.targetPath).value
@@ -1657,6 +1720,7 @@ export function executeStateMigration(options) {
       if (typeof faultInjector === 'function') {
         faultInjector('mid-write', item, idx);
       }
+      verifyPending(item.targetPath);
       const receipt = writeFileAtomicVerified(item.targetPath, formatCanonicalJson(merged));
       journal.completedItems[item.id] = {
         disposition: item.disposition,
@@ -1671,7 +1735,7 @@ export function executeStateMigration(options) {
 
     if (item.kind === 'keybindings' && item.targetPath) {
       snapshotTargetFile(item.targetPath);
-      snapshotTargetFile(item.targetBackupPath);
+      if (!readTextSafe(item.targetBackupPath).exists) snapshotTargetFile(item.targetBackupPath);
 
       // Preserve pre-existing .unikeys-bak if present on source or target; otherwise back up current target.
       if (item.backupSourcePath) {
@@ -1687,13 +1751,13 @@ export function executeStateMigration(options) {
             );
           }
           if (!readTextSafe(item.targetBackupPath).exists) {
-            writeFileAtomicVerified(item.targetBackupPath, bakLoaded.raw);
+            createBackup(item.targetBackupPath, bakLoaded.raw);
           }
         }
       } else {
         const curKbLoaded = readTextSafe(item.targetPath);
         if (curKbLoaded.exists && !readTextSafe(item.targetBackupPath).exists) {
-          writeFileAtomicVerified(item.targetBackupPath, curKbLoaded.raw);
+          createBackup(item.targetBackupPath, curKbLoaded.raw);
         }
       }
 
@@ -1724,6 +1788,7 @@ export function executeStateMigration(options) {
       if (typeof faultInjector === 'function') {
         faultInjector('mid-write', item, idx);
       }
+      verifyPending(item.targetPath);
       const receipt = writeFileAtomicVerified(item.targetPath, mergedText);
       journal.completedItems[item.id] = {
         disposition: item.disposition,
@@ -1741,6 +1806,7 @@ export function executeStateMigration(options) {
       if (typeof faultInjector === 'function') {
         faultInjector('mid-write', item, idx);
       }
+      verifyPending(item.targetPath);
       const receipt = writeFileAtomicVerified(item.targetPath, item.rawText);
       journal.completedItems[item.id] = {
         disposition: item.disposition,
@@ -1755,9 +1821,12 @@ export function executeStateMigration(options) {
 
     // All drafts, workspace-configs, xdg-configs, and explicit mementos go into strict (user, workspace, module) isolated storage
     const entryKey = item.entryKey || item.id;
+    const entryFile = storage.resolveEntryFile(item.targetScope, 'migrated', entryKey).filePath;
+    snapshotTargetFile(entryFile);
     if (typeof faultInjector === 'function') {
       faultInjector('mid-write', item, idx);
     }
+    verifyPending(entryFile);
     const receipt = storage.writeEntry(item.targetScope, 'migrated', entryKey, item.payload, {
       kind: item.kind,
       disposition: item.disposition,
@@ -1897,6 +1966,9 @@ export function rollbackStateMigration({ targetStateRoot, planId }) {
     throw new StateMigrationError('ROLLBACK_FAILED', `Migration journal not found: ${journalPath}`);
   }
   const journal = readJsonSafe(journalPath, absRoot).value;
+  if (journal.status === 'rolled-back') {
+    return { ok: true, planId: pid, status: 'rolled-back', restoredFiles: 0, removedTargets: 0 };
+  }
   const snapshotsDir = path.join(migrationDir, 'snapshots');
   const verifiedSnapshots = [];
 
@@ -1939,29 +2011,26 @@ export function rollbackStateMigration({ targetStateRoot, planId }) {
     }
   }
 
+  const writes = migrationWrites(journal);
+  const snapshots = new Map(verifiedSnapshots.map(entry => [entry.targetFile, entry]));
+  // Preflight every target before restoring even the first one. Journals from
+  // earlier builds recorded isolated writes but did not snapshot those entries.
+  for (const [file, digest] of writes) {
+    if (!snapshots.has(file) && !path.resolve(file).startsWith(path.join(absRoot, 'subplugins') + path.sep)) {
+      throw new StateMigrationError('ROLLBACK_FAILED', `Missing pre-migration snapshot for ${file}`);
+    }
+    verifyMigrationWrite(file, digest, absRoot);
+  }
   let restoredFiles = 0;
   let removedTargets = 0;
-
-  // Phase 2: All snapshots verified — apply rollback writes/deletes.
-  for (const entry of verifiedSnapshots) {
-    if (entry.existed) {
-      writeFileAtomicVerified(entry.targetFile, entry.rawBytes);
+  for (const [file, digest] of writes) {
+    const entry = snapshots.get(file);
+    verifyMigrationWrite(file, digest, absRoot);
+    if (entry?.existed) {
+      writeFileAtomicVerified(file, entry.rawBytes);
       restoredFiles += 1;
-    } else if (fs.lstatSync(entry.targetFile, { throwIfNoEntry: false })) {
-      assertNoSymlinkInChain(entry.targetFile);
-      fs.unlinkSync(entry.targetFile);
-      removedTargets += 1;
-    }
-  }
-
-  for (const rec of Object.values(journal.completedItems || {})) {
-    if (
-      rec.targetFile &&
-      rec.targetFile.startsWith(`${path.join(absRoot, 'subplugins')}${path.sep}`) &&
-      fs.existsSync(rec.targetFile)
-    ) {
-      assertNoSymlinkInChain(rec.targetFile, absRoot);
-      fs.unlinkSync(rec.targetFile);
+    } else {
+      fs.unlinkSync(file);
       removedTargets += 1;
     }
   }

@@ -1,3 +1,4 @@
+import type { LiteratureExcerpt } from '@/types'
 import {
   BUILTIN_MODELS,
   type Card,
@@ -291,11 +292,44 @@ export class ResearchWorkspaceStore {
   private persistState(target: MutableResearchWorkspaceState = this.state): void {
     if (this.storage) {
       try {
-        this.storage.setItem(researchStorageKey(target.workspaceId), JSON.stringify(target))
+        this.storage.setItem(researchStorageKey(target.workspaceId), JSON.stringify({
+          ...target,
+          papers: target.papers.filter(p => !p.docId.startsWith('excerpt:')),
+          searchIndex: target.searchIndex.filter(i => !i.docId.startsWith('excerpt:')),
+        }))
       } catch {
         // Ignore storage quota errors in restricted environments
       }
     }
+  }
+
+  // Derive the index from the currently loaded native collection. Keep only
+  // references in the research store so deleting an excerpt removes its text.
+  public indexLocalExcerpts(excerpts: readonly LiteratureExcerpt[]): void {
+    const state = this.state
+    state.papers = state.papers.filter(p => !p.docId.startsWith('excerpt:'))
+    state.searchIndex = state.searchIndex.filter(i => !i.docId.startsWith('excerpt:'))
+    for (const excerpt of excerpts) {
+      const docId = 'excerpt:' + excerpt.id
+      const sourcePath = `excerpts/${encodeURIComponent(excerpt.id)}.txt`
+      const pages = buildSyntheticPages(docId, [{ page: 1, text: excerpt.text }])
+      const authors = excerpt.source.author ? [excerpt.source.author] : []
+      const title = excerpt.name || excerpt.source.title
+      const tags = excerpt.tags ?? []
+      state.papers.push({
+        docId, title, authors, sourcePath, status: 'available', pages, docDigest: sha256Hex(JSON.stringify(pages)),
+        tags, createdAt: excerpt.createdAt, updatedAt: excerpt.updatedAt,
+      })
+      state.searchIndex.push({
+        id: 'idx:' + docId, docId, title, authors, sourcePath, origin: 'offline-index', tags, page: 1,
+        anchor: `p=1;char=0-${excerpt.text.length}`, snippet: excerpt.text, digest: pages[0].pageDigest,
+        indexedAt: excerpt.updatedAt,
+      })
+    }
+    const selected = state.activeSelection
+    if (selected?.docId.startsWith('excerpt:') && !state.papers.some(p =>
+      p.docId === selected.docId && p.pages[0]?.pageDigest === selected.pageDigest)) state.activeSelection = null
+    this.emitChange()
   }
 
   public getWorkspaceId(): string {

@@ -1,3 +1,4 @@
+import { mapActions, UniMapEditors } from './unimapEditors.js'
 import { createHash, randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -62,6 +63,7 @@ export const SHARED_TYPE_EDITOR_VIEW_TYPE = 'unimap.sharedTypeEditor'
 export const DEFAULT_UMT_RELATIVE_PATH = 'UniMap/node-types.umt'
 
 interface VscodeUiHostFacade {
+  readonly extensionPath: string
   getModuleMetadata(moduleId: string): {
     readonly registry: ManifestModuleRegistryEntry
     readonly viewTypes: Readonly<Record<string, 'tree' | 'webview'>>
@@ -376,18 +378,6 @@ function injectHostBanner(html: string, opts: { readonly providerMode: string; r
   return html.replace('<body>', `<body>\n${banner}`)
 }
 
-function renderSimplePanelHtml(title: string, lines: readonly string[]): string {
-  const items = lines.map(l => `<li>${escapeHtml(l)}</li>`).join('')
-  return `<!DOCTYPE html>
-<html lang="zh-CN">
-<head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head>
-<body style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:16px;">
-  <h2>${escapeHtml(title)}</h2>
-  <ul>${items}</ul>
-</body>
-</html>`
-}
-
 function isModuleEnabledInHost(capabilities: CapabilitiesFacade, targetId: string): boolean {
   const mod = capabilities.getModule(targetId)
   return Boolean(mod && mod.enabled && mod.state !== 'disabled')
@@ -645,6 +635,30 @@ export async function setup(api: SubpluginApi): Promise<void> {
     return snap
   }
 
+  const editors = new UniMapEditors({
+    extensionPath: ui.extensionPath,
+    catalog: async () => (cachedCatalog ?? await refreshCatalog()).types,
+    notify: message => ui.showNotification(message),
+    openPlain: async uri => { await ui.openWithDefaultEditor?.(uri) },
+    dataset: async (op, args) => {
+      if (!isUniStorageEnabled()) throw new Error('UniStorage 已停用')
+      const raw = String(args.category ?? args.kind)
+      const category = raw === 'table' ? 'tables' : raw === 'graph' ? 'graphs' : raw
+      if (!['tables', 'graphs', 'docs', 'code', 'literature'].includes(category)) throw new Error('无效的数据集分类')
+      const id = typeof args.id === 'string' ? args.id.trim() : ''
+      if (op === 'datasetList') return getGatewayClient().dataset.list({ category })
+      if (!id) throw new Error('缺少数据集 ID')
+      if (op === 'datasetRead') return getGatewayClient().dataset.read({ category, id })
+      const code = tryGetVscodeApi()
+      if (!code) throw new Error('宿主无法打开数据集')
+      const result = await code.commands.executeCommand<{ ok: boolean; value?: { ok?: boolean } }>(
+        'unistorage.openDataset', { category, id, name: typeof args.name === 'string' ? args.name : id },
+      )
+      if (!result?.ok || !result.value?.ok) throw new Error('无法打开数据集')
+    },
+  })
+  api.registerDisposable(editors)
+
   const buildDraftsForInit = (catalog: TypeCatalogSnapshot) => {
     const ids = new Set<string>(catalog.types.map(t => t.id))
     if (currentSelection.typeId) ids.add(currentSelection.typeId)
@@ -865,6 +879,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
           preferFallback: !isUniditEnabled(),
         })
         cachedCatalog = receipt.catalog
+        editors.updateCatalog(cachedCatalog.types)
         if (receipt.status === 'conflict') {
           postToPanel({
             type: 'status',
@@ -920,6 +935,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
           preferFallback: !isUniditEnabled(),
         })
         cachedCatalog = receipt.catalog
+        editors.updateCatalog(cachedCatalog.types)
         postToPanel({
           type: 'saved',
           typeId: msg.typeId,
@@ -1083,26 +1099,14 @@ export async function setup(api: SubpluginApi): Promise<void> {
   for (const webviewId of ['unimap.toolbar', 'unimap.bottomShelf']) {
     api.registerContribution('view', webviewId, (rawView: unknown) => {
       const wv = rawView as VscodeWebviewViewLike
-      wv.webview.options = { enableScripts: false }
-      wv.webview.html = renderSimplePanelHtml(`UniMap · ${webviewId}`, [
-        `canonicalId: ${api.id}`,
-        `uniditEnabled: ${String(isUniditEnabled())}`,
-        sessionSummary,
-      ])
+      editors.sidebar(webviewId, wv)
       return { ok: true, viewId: webviewId }
     })
   }
 
   for (const ceType of meta.registry.customEditors) {
     api.registerContribution('customEditor', ceType, (rawPayload: unknown) => {
-      const payload = rawPayload as { readonly uri: string; readonly webviewPanel: VscodeWebviewPanelLike }
-      payload.webviewPanel.webview.options = { enableScripts: false }
-      payload.webviewPanel.webview.html = renderSimplePanelHtml(`UniMap · ${ceType}`, [
-        `uri: ${payload.uri}`,
-        `providerMode: ${effectiveMode()}`,
-        sessionSummary,
-      ])
-      return { ok: true, viewType: ceType, uri: payload.uri }
+      return editors.resolve(ceType, rawPayload as Parameters<UniMapEditors['resolve']>[1])
     })
   }
 
@@ -1284,19 +1288,39 @@ export async function setup(api: SubpluginApi): Promise<void> {
     return { ok: true, moduleId, uri }
   })
 
+  const openMap = async (create: boolean) => {
+    const code = tryGetVscodeApi()
+    if (!code?.window.showOpenDialog || !code.window.showSaveDialog) return { ok: false, reason: 'NO_FILE_PICKER' }
+    const filters = { UniMap: ['um', 'olook'] }
+    const target = create ? await code.window.showSaveDialog({ filters })
+      : (await code.window.showOpenDialog({ filters, canSelectMany: false }))?.[0]
+    if (!target) return { ok: false, reason: 'CANCELLED' }
+    if (create) {
+      const edit = new code.WorkspaceEdit()
+      edit.createFile(target, { overwrite: false, contents: Buffer.from(serializeUmFile(createMindMapDocument())) })
+      if (!await code.workspace.applyEdit(edit)) return { ok: false, reason: 'CREATE_FAILED' }
+    }
+    await code.commands.executeCommand('vscode.openWith', target, 'unimap.editor')
+    return { ok: true, uri: target.toString() }
+  }
+  registerCmd('unimap.newMap', () => openMap(true))
+  registerCmd('unimap.quickOpenMap', () => openMap(false))
   registerCmd('unimap.open', async () => {
-    const panel = ui.openSkeletonPanel({
-      moduleId,
-      viewType: 'unimap',
-      title: 'UniMap',
-      html: renderSimplePanelHtml('UniMap', [
-        `canonicalId: ${api.id}`,
-        `uniditEnabled: ${String(isUniditEnabled())}`,
-        sessionSummary,
-      ]),
+    const nonce = randomBytes(16).toString('hex')
+    const panel = ui.openSkeletonPanel({ moduleId, viewType: 'unimap', title: 'UniMap', html: '' })
+    panel.webview.options = { enableScripts: true }
+    const listener = panel.webview.onDidReceiveMessage?.(async raw => {
+      if (raw === 'create' || raw === 'open') await openMap(raw === 'create')
+      if (raw === 'types') await openOrFocusSharedPanel()
     })
+    panel.webview.html = `<!doctype html><html lang="zh-CN"><head>
+      <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'">
+      <style nonce="${nonce}">main{max-width:480px;margin:12vh auto}button{font:inherit;padding:8px 14px;margin:4px;border:none;color:var(--vscode-button-foreground);background:var(--vscode-button-background);cursor:pointer}button:hover{background:var(--vscode-button-hoverBackground)}</style>
+      </head><body><main><h1>UniMap</h1><p>新建思维导图，或打开本地 .um 和 .olook 文件。</p>
+      <button id="create">新建导图</button><button id="open">打开导图</button><button id="types">编辑节点类型</button></main>
+      <script nonce="${nonce}">const api=acquireVsCodeApi(); for(const button of document.querySelectorAll('button'))button.onclick=()=>api.postMessage(button.id)</script></body></html>`
     extraPanels.add(panel)
-    panel.onDidDispose(() => extraPanels.delete(panel))
+    panel.onDidDispose(() => { listener?.dispose(); extraPanels.delete(panel) })
     return { ok: true, moduleId, panelTitle: panel.title }
   })
 
@@ -1310,19 +1334,16 @@ export async function setup(api: SubpluginApi): Promise<void> {
     'unimap.inspectPointer',
     'unimap.openAsText',
     'unimap.open',
+    'unimap.newMap',
+    'unimap.quickOpenMap',
   ])
 
   for (const cmdId of meta.registry.commands) {
     if (handled.has(cmdId)) continue
-    registerCmd(cmdId, async (...args: unknown[]) => ({
-      ok: true,
-      moduleId,
-      canonicalId: api.id,
-      commandId: cmdId,
-      argsCount: args.length,
-      providerMode: effectiveMode(),
-      uniditEnabled: isUniditEnabled(),
-      sessionSummary,
+    const action = mapActions[cmdId.slice('unimap.'.length)]
+    registerCmd(cmdId, async (arg?: unknown) => ({
+      moduleId, canonicalId: api.id, commandId: cmdId,
+      ...(action ? await editors.action(action, arg) : { ok: false, reason: 'UNSUPPORTED_COMMAND' }),
     }))
   }
 
@@ -1396,6 +1417,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
           preferFallback: !isUniditEnabled(),
         })
         cachedCatalog = receipt.catalog
+        editors.updateCatalog(cachedCatalog.types)
         return { ok: true, receipt, effectiveProviderMode: effectiveMode() }
       }
       case 'getDraft':

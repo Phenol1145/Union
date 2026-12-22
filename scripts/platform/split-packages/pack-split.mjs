@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 import { build } from 'esbuild'
 import { execFileSync } from 'node:child_process'
-import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { generateKeyPairSync, sign } from 'node:crypto'
 import {
   chmodSync,
-  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -13,7 +12,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { gzipSync } from 'node:zlib'
@@ -30,35 +29,23 @@ import { readPublisher } from '../release-key.mjs'
 import { approved as dataApproved } from '../runtime/data.mjs'
 import { approved as flowApproved } from '../runtime/flow.mjs'
 
-export const SPLIT_SCHEMA_VERSION = 1
-export const SPLIT_RELEASE_VERSION = '2.1.0'
-export const DEFAULT_PUBLISHER = 'union'
-export const CLI_PACKAGE_ID = 'unigateway.cli'
-export const UI_PACKAGE_ID = 'unigateway.management-ui'
-export const WORKBENCH_PACKAGE_ID = 'union.workbench'
+import { verifyBuiltOnboardingUi } from '../../../packages/gateway-console/ui-onboarding/build.mjs'
+import {
+  SPLIT_SCHEMA_VERSION, SPLIT_RELEASE_VERSION, DEFAULT_PUBLISHER, CLI_PACKAGE_ID, UI_PACKAGE_ID,
+  WORKBENCH_PACKAGE_ID, sha256Hex, computeBundleDigest,
+} from '../../../packages/gateway-console/src/splitFormat.mjs'
+export * from '../../../packages/gateway-console/src/splitFormat.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 export const REPO_ROOT = resolve(__dirname, '../../..')
 export const DEFAULT_DIST_UI_DIR = join(REPO_ROOT, 'packages/gateway-console/dist-ui')
 export const DEFAULT_WORKBENCH_DIST_DIR = join(REPO_ROOT, 'apps/unimap-desktop/dist')
 
-export function sha256Hex(bytes) {
-  return createHash('sha256').update(bytes).digest('hex')
-}
-
 export function canonicalJson(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value)
   if (Array.isArray(value)) return '[' + value.map(item => canonicalJson(item)).join(',') + ']'
   const keys = Object.keys(value).sort()
   return '{' + keys.map(k => JSON.stringify(k) + ':' + canonicalJson(value[k])).join(',') + '}'
-}
-
-export function computeBundleDigest(files) {
-  const canonical = [...files]
-    .map(f => `${f.sha256}  ${f.path}  ${f.size}`)
-    .sort()
-    .join('\n')
-  return sha256Hex(Buffer.from(canonical + '\n', 'utf8'))
 }
 
 function readRepo(relPath) {
@@ -106,7 +93,7 @@ async function bundleNodeEntry(relPath, notices) {
     minify: true,
     metafile: true,
     legalComments: 'eof',
-    define: { 'import.meta.main': 'false' },
+    define: { 'import.meta.main': 'false', 'import.meta.unionReleaseVersion': JSON.stringify(SPLIT_RELEASE_VERSION) },
     banner: {
       js: "import {createRequire as __requireModule} from 'node:module';const require=__requireModule(import.meta.url),__filename=import.meta.filename,__dirname=import.meta.dirname;",
     },
@@ -319,6 +306,9 @@ function buildCliReadme({ candidateSha, includeNodeRuntime }) {
     '',
     '## 快速开始（无头 CLI 与离线双引擎）',
     '',
+    '- 运行 `./unigateway quickstart --gui` 打开内置首开页，或用 `./unigateway quickstart --cli` 进入终端向导。',
+    '- 安装可选包时，在上述命令后加 `--ui-dir /path/to/unigateway-ui/payload` 或 `--workbench-dir /path/to/union-workbench/payload`，保留各包原有的清单和签名。',
+    '',
     '```sh',
     './unigateway help --json',
     './unigateway quickstart --profile research --yes --json',
@@ -329,7 +319,7 @@ function buildCliReadme({ candidateSha, includeNodeRuntime }) {
     '## 按需选装可选组件',
     '',
     '- 安装可选管理界面 (`unigateway.management-ui`)：解压 `unigateway-ui.tar.gz` 后执行 `./unigateway ui install <ui-dir>/payload --yes`。',
-    '- 安装可选独立工作台 (`union.workbench`)：解压 `union-workbench.tar.gz` 后以静态目录或桌面入口运行，并通过业务 RPC 凭据连接。',
+    '- 安装可选独立工作台 (`union.workbench`)：解压 `union-workbench.tar.gz` 后运行 `./unigateway quickstart --cli --combination cli-plus-workbench --workbench-dir <workbench-dir>/payload --yes`。',
     '',
   ].join('\n')
 }
@@ -437,6 +427,10 @@ async function buildCliSplitArtifact({
   put('licenses/Pi.txt', readRepo('packages/pi-agent/LICENSE'))
   put('licenses/TypeBox.txt', readRepo('packages/pi-agent/THIRD_PARTY_NOTICES/typebox-LICENSE'))
 
+  const launcherUi = verifyBuiltOnboardingUi()
+  for (const name of ['manifest.json', ...launcherUi.manifest.assets.map(asset => asset.path)]) {
+    put('dist-onboarding/' + name, readFileSync(join(launcherUi.outDir, name)))
+  }
   put('bin/console.mjs', await bundleNodeEntry('packages/gateway-console/bin/console.mjs', notices))
   put('bin/worker.mjs', await bundleNodeEntry('packages/gateway-supervisor/src/worker.mjs', notices))
   put('bin/recover.mjs', readRepo('packages/gateway-packages/src/recover.mjs'))
@@ -594,7 +588,8 @@ async function buildCliSplitArtifact({
     onboarding: {
       schemaVersion: 1,
       entrypoint: './unigateway quickstart',
-      supportedSurfaces: ['cli-wizard', 'unattended-script'],
+      supportedSurfaces: ['cli-wizard', 'unattended-script', 'gui-first-launch'],
+      launcherDigest: launcherUi.manifest.bundleDigest,
       requiresUi: false,
       contractRef: 'packages/platform-contracts/src/onboarding.ts',
     },
@@ -702,7 +697,7 @@ function buildUiSplitArtifact({
   return { artifactDir, manifest, archive }
 }
 
-function buildWorkbenchSplitArtifact({
+export function buildWorkbenchSplitArtifact({
   outDir,
   candidateSha,
   publisher,

@@ -2,7 +2,8 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
 import type { CodeSlice } from '@/types'
-import { activeDatasetVol, db } from '@/services/db'
+import { activeDatasetVol, db, isLocalWorkspace } from '@/services/db'
+import { rememberWorkbenchItems, writeWorkbenchItem } from '@/services/workbenchWrites'
 import { sliceContent, syncDocumentCodeViews } from '@/services/codeViews'
 import { useMapStore } from './mapStore'
 import { vscodeVol, readCodeSliceSource } from '@/services/vscodeVol'
@@ -41,6 +42,7 @@ export const useCodeStore = defineStore('codeSlices', () => {
                 }
             } else {
                 slices.value = await db.codeSlices.orderBy('updatedAt').reverse().toArray()
+                if (isLocalWorkspace()) rememberWorkbenchItems(db.codeSlices, slices.value)
             }
             // 初始加载完成后兜底同步一次（画布文档 watch 可能早于加载完成）
             syncViews()
@@ -60,6 +62,11 @@ export const useCodeStore = defineStore('codeSlices', () => {
     }
 
     function scheduleFlush(id: string) {
+        if (isLocalWorkspace()) {
+            const item = byId(id)
+            if (item) void writeWorkbenchItem(db.codeSlices, item)
+            return
+        }
         const existing = flushTimers.get(id)
         if (existing) clearTimeout(existing)
         flushTimers.set(id, window.setTimeout(async () => {
@@ -182,6 +189,13 @@ export const useCodeStore = defineStore('codeSlices', () => {
     }
 
     async function remove(id: string) {
+        if (isLocalWorkspace()) {
+            const item = byId(id)
+            if (!item) return
+            await writeWorkbenchItem(db.codeSlices, item, true)
+            slices.value = slices.value.filter(entry => entry.id !== id)
+            return
+        }
         slices.value = slices.value.filter(s => s.id !== id)
         const timer = flushTimers.get(id)
         if (timer) clearTimeout(timer)

@@ -5,8 +5,8 @@
         <Database :size="15" />
         <strong>UniStorage · 存储检索与 Unique 制品</strong>
       </div>
-      <span class="status-badge" :class="{ online: state.sessionSnapshot.status !== 'disconnected' }">
-        {{ state.sessionSnapshot.status === 'disconnected' ? '离线 / 本地张量' : '网关在线' }}
+      <span class="status-badge" :class="{ online: ['connected', 'degraded'].includes(state.sessionSnapshot.status) }">
+        {{ ['connected', 'degraded'].includes(state.sessionSnapshot.status) ? '网关在线 / 本地张量' : '离线 / 本地张量' }}
       </span>
     </header>
 
@@ -87,6 +87,7 @@
     </div>
 
     <div class="offline-bar">
+      <button v-if="state.lastArtifact" class="btn-secondary" data-testid="download-unique-btn" @click="downloadUnique">下载制品</button>
       <button class="btn-secondary" data-testid="disconnect-gateway-btn" @click="controller.disconnectGatewayAndClearLiveSources()">
         <WifiOff :size="13" />
         <span>断开网关</span>
@@ -119,6 +120,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
+import { downloadArtifact } from '../editors/shared'
 import { Database, FolderOpen, Search, Sparkles, WifiOff } from 'lucide-vue-next'
 import { renderDisplayMath } from '@/utils/latex'
 import type { DataBatchWorkbenchController } from './state'
@@ -151,6 +153,16 @@ function handleCompile() {
   } catch (err) {
     localError.value = err instanceof Error ? err.message : String(err)
   }
+}
+
+function downloadUnique() {
+  const artifact = state.lastArtifact
+  if (!artifact) return
+  downloadArtifact({
+    fileName: `${artifact.artifactId}.${artifact.target}`,
+    content: artifact.content,
+    mimeType: 'application/octet-stream',
+  })
 }
 
 function handleOfflineReopen() {

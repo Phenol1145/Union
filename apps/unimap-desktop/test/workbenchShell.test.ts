@@ -237,13 +237,15 @@ describe('Union Workbench Shell — Session, Workspaces, Tabs & Modules', () => 
     const shellSrc = readFileSync(resolve(desktopRoot, 'desktop/DesktopShell.vue'), 'utf8')
     const allModulesSrc = readFileSync(resolve(desktopRoot, 'desktop/shell/AllModulesWorkbench.vue'), 'utf8')
 
-    // (a) DesktopShell syncs gatewayVol.switchWorkspace & resetVolBackend on switch & create
+    // A fresh shell binds storage and the gateway before any new workspace is used.
     expect(shellSrc).toContain('gatewayVol.switchWorkspace')
-    expect(shellSrc).toContain('syncGatewayWorkspaceScope(ws)')
-    expect(shellSrc).toContain('syncGatewayWorkspaceScope(created)')
+    expect(shellSrc).toContain('syncGatewayWorkspaceScope(activeWorkspace.value)')
+    expect(shellSrc).toContain('bindLocalWorkspace(session.activeWorkspaceId)')
+    expect(shellSrc).toContain('await waitForWorkbenchWrites()')
+    expect(shellSrc).toContain('location.reload()')
 
     // AllModulesWorkbench re-keys ComputeWorkbenchPanel by workspaceId and switches researchBatch workspace
-    expect(allModulesSrc).toContain(':key="`compute-${workspaceId}-${moduleId}`"')
+    expect(allModulesSrc).toContain(':key="`compute-${workspaceId}-${gatewayUrl}-${gatewaySessionState}-${moduleId}`"')
     expect(allModulesSrc).toContain('researchBatch?.switchWorkspace(nextWorkspaceId)')
 
     // Real runtime verification: gatewayVol.switchWorkspace + researchBatch.switchWorkspace update scope cleanly

@@ -49,7 +49,7 @@ import {
   stopDaemon,
 } from '../src/index.mjs'
 
-const DEFAULT_CLI_VERSION = '0.1.0'
+const DEFAULT_CLI_VERSION = import.meta.unionReleaseVersion ?? '0.1.0'
 const DEFAULT_PLAN_TTL_MS = 15 * 60 * 1000
 const MAX_STORED_PLANS = 32
 const DEFAULT_PROFILES = Object.freeze({
@@ -194,7 +194,7 @@ const COMMAND_HELP = Object.freeze({
   help: 'help [COMMAND] [--json] — Show CLI usage, commands, exit codes, and reserved names',
   version: 'version [--json] — Show UniGateway CLI version, Management API version, and runtime info',
   quickstart:
-    'quickstart [--wizard|--cli|--gui] [--config FILE] [--bundle FILE] [--profile NAME] [--combination NAME] [--engines LIST] [--with-ui] [--with-workbench] [--resume] [--attach-existing] [--no-browser] [--auto-fallback-cli] [--yes|--no|--dry-run] [--json] — Non-interactive, terminal wizard, or GUI first-run setup',
+    'quickstart [--wizard|--cli|--gui] [--config FILE] [--bundle FILE] [--profile NAME] [--combination NAME] [--engines LIST] [--with-ui] [--ui-dir DIR] [--with-workbench] [--workbench-dir DIR] [--resume] [--plan-digest SHA256] [--ttl S|--ttl-ms MS] [--attach-existing] [--no-browser] [--auto-fallback-cli] [--yes|--no|--dry-run] [--json] — Non-interactive, terminal wizard, or GUI first-run setup',
   serve:
     'serve [--daemon|-d] [--with-ui [--open]] [--ui-dir DIR] [--config FILE] [--port N] [--rpc-port N] [--json] — Run management server in foreground or detached daemon',
   start:
@@ -379,12 +379,13 @@ function parsePort(raw, name) {
 }
 
 function parseTtlMs(values) {
+  if (values['ttl-ms'] !== undefined && values.ttl !== undefined) fail('INVALID_REQUEST', 'Choose --ttl or --ttl-ms')
   if (values['ttl-ms'] !== undefined) {
-    if (!/^\d+$/.test(values['ttl-ms'])) fail('INVALID_REQUEST', 'Invalid --ttl-ms integer')
+    if (!/^\d+$/.test(values['ttl-ms']) || !Number.isSafeInteger(Date.now() + Number(values['ttl-ms']))) fail('INVALID_REQUEST', 'Invalid --ttl-ms integer')
     return Number(values['ttl-ms'])
   }
   if (values.ttl !== undefined) {
-    if (!/^\d+$/.test(values.ttl)) fail('INVALID_REQUEST', 'Invalid --ttl integer')
+    if (!/^\d+$/.test(values.ttl) || !Number.isSafeInteger(Date.now() + Number(values.ttl) * 1000)) fail('INVALID_REQUEST', 'Invalid --ttl integer')
     return Number(values.ttl) * 1000
   }
   return DEFAULT_PLAN_TTL_MS
@@ -454,9 +455,12 @@ async function recordCliPlan(stateDir, plan, ttlMs) {
   } catch {
     /* ignore */
   }
-  const now = Date.now()
-  const expiresAt = now + ttlMs
-  const planDigest = computePlanDigest(plan)
+  // The service owns the expiry and digest. Never grant extra time for CLI round trips.
+  const { createdAt, expiresAt, planDigest } = plan
+  if (!Number.isSafeInteger(createdAt) || !Number.isSafeInteger(expiresAt) ||
+      expiresAt - createdAt !== ttlMs || planDigest !== computePlanDigest(plan)) {
+    fail('PLAN_CONFLICT', 'Invalid plan metadata returned by daemon')
+  }
   const existing = readPlanStore(stateDir).filter(item => item && item.id !== plan.id)
   const next = [
     {
@@ -464,14 +468,14 @@ async function recordCliPlan(stateDir, plan, ttlMs) {
       mode: plan.mode,
       planDigest,
       instanceId,
-      createdAt: now,
+      createdAt,
       expiresAt,
       used: false,
     },
     ...existing,
   ].slice(0, MAX_STORED_PLANS)
   writePrivateJson(plansFilePath(stateDir), next)
-  return { ...plan, planDigest, createdAt: now, expiresAt }
+  return plan
 }
 
 async function verifyAndConsumeCliPlan(stateDir, planId, expectedDigest, fn) {
@@ -641,7 +645,7 @@ async function runPlanAndMaybeApply({ stateDir, mode, items, values, ttlMs }) {
   if (values.no || values.cancel) {
     fail('CANCELLED', `${mode} cancelled by user; no changes were made`)
   }
-  const rawPlan = await requestConsole(stateDir, 'plan', [mode, ...items])
+  const rawPlan = await requestConsole(stateDir, 'plan', [mode, ...items], undefined, { ttlMs })
   const plan = await recordCliPlan(stateDir, rawPlan, ttlMs)
   if (values['dry-run']) {
     return { dryRun: true, applied: false, plan }
@@ -737,13 +741,13 @@ function buildWizardArgv({ stateDir, configFile, withUi, values }) {
   if (configFile) argv.push('--config', configFile)
   if (values.bundle) argv.push('--bundle', values.bundle)
   if (values.profile) argv.push('--profile', values.profile)
-  if (values.combination) argv.push('--combination', values.combination)
-  if (values.engines) argv.push('--engines', values.engines)
+  if (values.combination !== undefined) argv.push('--combination', values.combination)
+  if (values.engines !== undefined) argv.push('--engines', values.engines)
   if (values['ui-dir']) argv.push('--ui-dir', values['ui-dir'])
   if (values['workbench-dir']) argv.push('--workbench-dir', values['workbench-dir'])
   if (values['remote-id']) argv.push('--remote-id', values['remote-id'])
   if (values['remote-url']) argv.push('--remote-url', values['remote-url'])
-  if (values['plan-digest']) argv.push('--plan-digest', values['plan-digest'])
+  if (values['plan-digest'] !== undefined) argv.push('--plan-digest', values['plan-digest'])
   if (values['non-interactive']) argv.push('--non-interactive')
   if (values.yes || values.confirm) argv.push('--yes')
   if (values.no) argv.push('--no')
@@ -759,8 +763,14 @@ function buildWizardArgv({ stateDir, configFile, withUi, values }) {
 }
 
 async function runQuickstart({ stateDir, configFile, port, rpcPort, withUi, uiInfo, values, ttlMs }) {
-  const useWizard = values.wizard === true || values.cli === true
   const useGui = values.gui === true
+  if (values['plan-digest'] !== undefined && !/^[a-f0-9]{64}$/.test(values['plan-digest'])) {
+    fail('PLAN_DIGEST_MISMATCH', 'Expected a SHA-256 plan digest')
+  }
+  const wizardOptions = ['engines', 'combination', 'with-workbench', 'workbench-dir', 'skip-sample',
+    'attach-existing', 'remote-id', 'remote-url', 'resume']
+  const useWizard = values.wizard === true || values.cli === true ||
+    (!useGui && wizardOptions.some(key => values[key] !== undefined))
   if (useWizard && useGui) {
     fail('INVALID_REQUEST', 'Cannot combine --wizard/--cli with --gui')
   }
@@ -771,7 +781,7 @@ async function runQuickstart({ stateDir, configFile, port, rpcPort, withUi, uiIn
     }
     const wizardArgv = buildWizardArgv({ stateDir, configFile, withUi, values })
     const result = await runOnboardingWizard(wizardArgv, {
-      overrides: { daemonEntrypoint: fileURLToPath(import.meta.url) },
+      overrides: { daemonEntrypoint: fileURLToPath(import.meta.url), ttlMs, port, rpcPort },
     })
     if (result?.cancelled) {
       fail('CANCELLED', result.message || 'Quickstart cancelled by user; no changes were made')
@@ -884,7 +894,7 @@ async function runQuickstart({ stateDir, configFile, port, rpcPort, withUi, uiIn
     }
     const installedIds = new Set((currentStatus.installed ?? []).map(p => p.id))
     const needed = profileTargets.filter(id => !installedIds.has(id))
-    const plan = needed.length > 0 ? await recordCliPlan(stateDir, await requestConsole(stateDir, 'plan', ['install', ...needed]), ttlMs) : null
+    const plan = needed.length > 0 ? await recordCliPlan(stateDir, await requestConsole(stateDir, 'plan', ['install', ...needed], undefined, { ttlMs }), ttlMs) : null
     console.log(
       JSON.stringify({
         dryRun: true,
@@ -924,7 +934,7 @@ async function runQuickstart({ stateDir, configFile, port, rpcPort, withUi, uiIn
   let applied = false
   let finalStatus = statusNow
   if (needed.length > 0) {
-    const rawPlan = await requestConsole(stateDir, 'plan', ['install', ...needed])
+    const rawPlan = await requestConsole(stateDir, 'plan', ['install', ...needed], undefined, { ttlMs })
     plan = await recordCliPlan(stateDir, rawPlan, ttlMs)
     finalStatus = await verifyAndConsumeCliPlan(stateDir, plan.id, values['plan-digest'], () =>
       requestConsole(stateDir, 'apply', [plan.id]),
@@ -1262,7 +1272,7 @@ async function main() {
         ? await requestConsole(stateDir, 'plan.preview', [
             'ui-install',
             { sourceDir, ...(expectedDigest ? { expectedDigest } : {}) },
-          ])
+          ], undefined, { ttlMs })
         : planUiInstall({ stateDir, sourceDir, expectedDigest, ttlMs })
       if (values['plan-digest'] && values['plan-digest'] !== plan.planDigest) {
         fail('PLAN_CONFLICT', 'Plan digest mismatch')
@@ -1286,7 +1296,7 @@ async function main() {
 
     if (sub === 'remove') {
       const plan = daemonState.running
-        ? await requestConsole(stateDir, 'plan.preview', ['ui-remove'])
+        ? await requestConsole(stateDir, 'plan.preview', ['ui-remove'], undefined, { ttlMs })
         : planUiRemove({ stateDir, ttlMs })
       if (values['plan-digest'] && values['plan-digest'] !== plan.planDigest) {
         fail('PLAN_CONFLICT', 'Plan digest mismatch')

@@ -6,14 +6,16 @@
         :key="tab.id"
         class="tab-btn"
         :class="{ active: activeTab === tab.id }"
+        :disabled="controller.isDisabled(tab.id)"
         :data-testid="`data-tab-${tab.id}`"
-        @click="activeTab = tab.id"
+        @click="!controller.isDisabled(tab.id) && (activeTab = tab.id)"
       >
         {{ tab.label }}
       </button>
     </nav>
 
-    <div class="tab-body">
+    <p v-if="controller.isDisabled(activeTab)" role="alert">模块已禁用</p>
+    <div v-else class="tab-body">
       <UniStoragePanel v-if="activeTab === 'unistorage'" :controller="controller" />
       <UniDataPanel v-else-if="activeTab === 'unidata'" :controller="controller" />
       <UniMapPanel v-else-if="activeTab === 'unimap'" :controller="controller" />

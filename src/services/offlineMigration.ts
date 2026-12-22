@@ -1309,8 +1309,9 @@ export class OfflineDocumentMirror {
         return 'union:workbench:offline-mirror:index:v1'
     }
 
-    private entryKey(instanceKey: string, docId: string): string {
-        const digest = sha256Hex(JSON.stringify([instanceKey, docId])).slice(0, 20)
+    private entryKey(instanceKey: string, docId: string, workspaceId?: string): string {
+        // The original unscoped keys are read through the v1 index only.
+        const digest = sha256Hex(JSON.stringify(workspaceId ? [instanceKey, docId, workspaceId] : [instanceKey, docId])).slice(0, 20)
         return `union:workbench:offline-mirror:doc:${digest}`
     }
 
@@ -1321,15 +1322,15 @@ export class OfflineDocumentMirror {
             workspaceId,
             cachedAt: Date.now(),
         }
-        const eKey = this.entryKey(instanceKey, doc.id)
+        const eKey = this.entryKey(instanceKey, doc.id, workspaceId)
         this.memoryEntries.set(eKey, entry)
         if (!this.storage) return
         try {
             this.storage.setItem(eKey, JSON.stringify(entry))
             const rawIdx = this.storage.getItem(this.indexKey())
-            const idx: Array<{ instanceKey: string; docId: string }> = rawIdx ? JSON.parse(rawIdx) : []
-            if (!idx.some(item => item.instanceKey === instanceKey && item.docId === doc.id)) {
-                idx.push({ instanceKey, docId: doc.id })
+            const idx: Array<{ instanceKey: string; docId: string; workspaceId?: string }> = rawIdx ? JSON.parse(rawIdx) : []
+            if (!idx.some(item => item.instanceKey === instanceKey && item.docId === doc.id && item.workspaceId === workspaceId)) {
+                idx.push({ instanceKey, docId: doc.id, workspaceId })
                 this.storage.setItem(this.indexKey(), JSON.stringify(idx))
             }
         } catch {
@@ -1337,18 +1338,23 @@ export class OfflineDocumentMirror {
         }
     }
 
-    public listCachedDocuments(instanceKeyFilter?: string): OfflineCachedEntry[] {
+    public listCachedDocuments(instanceKeyFilter?: string, workspaceId?: string): OfflineCachedEntry[] {
         const byKey = new Map<string, OfflineCachedEntry>(this.memoryEntries)
         if (this.storage) {
             try {
                 const rawIdx = this.storage.getItem(this.indexKey())
-                const idx: Array<{ instanceKey: string; docId: string }> = rawIdx ? JSON.parse(rawIdx) : []
+                const idx: Array<{ instanceKey: string; docId: string; workspaceId?: string }> = rawIdx ? JSON.parse(rawIdx) : []
                 for (const item of idx) {
-                    const eKey = this.entryKey(item.instanceKey, item.docId)
-                    if (!byKey.has(eKey)) {
+                    const eKey = this.entryKey(item.instanceKey, item.docId, item.workspaceId)
+                    if (!item.workspaceId || item.workspaceId === workspaceId || workspaceId === undefined) {
                         const raw = this.storage.getItem(eKey)
                         if (raw) {
-                            byKey.set(eKey, JSON.parse(raw) as OfflineCachedEntry)
+                            const entry = JSON.parse(raw) as OfflineCachedEntry
+                            if (entry.workspaceId && entry.instanceKey === item.instanceKey && entry.doc.id === item.docId) {
+                                byKey.set(eKey, entry)
+                            }
+                        } else {
+                            byKey.delete(eKey)
                         }
                     }
                 }
@@ -1357,21 +1363,28 @@ export class OfflineDocumentMirror {
             }
         }
         const all = Array.from(byKey.values())
-        return instanceKeyFilter ? all.filter(e => e.instanceKey === instanceKeyFilter) : all
+        return all.filter(e => (!instanceKeyFilter || e.instanceKey === instanceKeyFilter)
+            && (workspaceId === undefined || e.workspaceId === workspaceId))
+            .sort((a, b) => b.cachedAt - a.cachedAt)
     }
 
-    public getCachedDocument(docId: string, instanceKeyFilter?: string): AnyDocument | undefined {
-        const entries = this.listCachedDocuments(instanceKeyFilter)
+    public getCachedDocument(docId: string, instanceKeyFilter?: string, workspaceId?: string): AnyDocument | undefined {
+        const entries = this.listCachedDocuments(instanceKeyFilter, workspaceId)
             .filter(e => e.doc.id === docId)
             .sort((a, b) => b.cachedAt - a.cachedAt)
         return entries[0] ? cloneJson(entries[0].doc) : undefined
     }
 
-    public removeCachedDocument(docId: string, instanceKey?: string): void {
-        for (const [k, v] of Array.from(this.memoryEntries.entries())) {
-            if (v.doc.id === docId && (!instanceKey || v.instanceKey === instanceKey)) {
-                this.memoryEntries.delete(k)
-                this.storage?.removeItem?.(k)
+    public removeCachedDocument(docId: string, instanceKey?: string, workspaceId?: string): void {
+        for (const entry of this.listCachedDocuments(instanceKey, workspaceId)) {
+            if (entry.doc.id !== docId) continue
+            const key = this.entryKey(entry.instanceKey, docId, entry.workspaceId)
+            this.memoryEntries.delete(key)
+            this.storage?.removeItem?.(key)
+            const legacy = this.entryKey(entry.instanceKey, docId)
+            const raw = this.storage?.getItem(legacy)
+            if (raw && (JSON.parse(raw) as OfflineCachedEntry).workspaceId === entry.workspaceId) {
+                this.storage?.removeItem?.(legacy)
             }
         }
     }

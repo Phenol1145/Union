@@ -47,7 +47,8 @@ permissions:
 
 concurrency:
   group: ci-groups-${{ github.ref }}-${{ github.event_name }}-${{ inputs.group || 'auto' }}-${{ inputs.platform || 'auto' }}-${{ inputs.mode || 'auto' }}
-  cancel-in-progress: ${{ github.event_name != 'schedule' && inputs.mode != 'candidate' }}
+  cancel-in-progress: >-
+    ${{ github.event_name != 'schedule' && inputs.mode != 'candidate' && !contains(github.event.head_commit.message, 'Union-Candidate: 2.1') }}
 
 defaults:
   run:
@@ -106,7 +107,11 @@ jobs:
           if [ "$EVENT_NAME" = "pull_request" ]; then
             ARGS+=(--mode diff --base "$PR_BASE_SHA" --head "$HEAD_SHA")
           elif [ "$EVENT_NAME" = "push" ]; then
-            ARGS+=(--mode diff --base "$PUSH_BEFORE_SHA" --head "$HEAD_SHA")
+            if git log -1 --format=%B | grep -Fxq 'Union-Candidate: 2.1'; then
+              ARGS+=(--mode candidate --group all --platform all)
+            else
+              ARGS+=(--mode diff --base "$PUSH_BEFORE_SHA" --head "$HEAD_SHA")
+            fi
           elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             ARGS+=(--mode "$INPUT_MODE" --group "$INPUT_GROUP" --platform "$INPUT_PLATFORM")
           elif [ "$EVENT_NAME" = "schedule" ]; then
@@ -174,6 +179,16 @@ jobs:
           mkdir -p ci-reports
           node scripts/ci/run-group.mjs --group basic/core --platform "$TARGET_PLATFORM" --sha "$COMMIT_SHA" --log-url "$CI_LOG_URL" --out ci-reports
 
+      - name: Verify native Windows launcher, account ACL and process cleanup
+        if: needs.plan.outputs.mode == 'candidate' && runner.os == 'Windows'
+        run: |
+          node -e "if (process.platform !== 'win32' || process.arch !== 'x64') process.exit(1)"
+          node --test --test-name-pattern='^native win32:' scripts/platform/targets/windows/windows.test.mjs
+
+      - name: Verify Linux XDG, desktop launcher and headless lifecycle
+        if: needs.plan.outputs.mode == 'candidate' && runner.os == 'Linux'
+        run: node --test scripts/platform/targets/linux/linux.test.mjs
+
       - name: Upload basic/core report
         if: always()
         uses: actions/upload-artifact@v4
@@ -226,6 +241,18 @@ jobs:
       - name: Build workspace packages
         run: pnpm --filter './packages/*' --filter '!@uni/operation-entries' -r run build
 
+      - name: Prepare candidate browser
+        if: needs.plan.outputs.mode == 'candidate' && runner.os == 'Linux'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install isolated Chromium for candidate checks
+        if: needs.plan.outputs.mode == 'candidate' && runner.os == 'Linux'
+        run: |
+          python -m pip install playwright==1.63.0
+          python -m playwright install chromium
+
       - name: Run basic/plugins checks
         env:
           TARGET_PLATFORM: ${{ matrix.platform }}
@@ -235,12 +262,20 @@ jobs:
           mkdir -p ci-reports
           node scripts/ci/run-group.mjs --group basic/plugins --platform "$TARGET_PLATFORM" --sha "$COMMIT_SHA" --log-url "$CI_LOG_URL" --out ci-reports
 
+      - name: Exercise the built workbench in Chromium with a virtual Linux display
+        if: needs.plan.outputs.mode == 'candidate' && runner.os == 'Linux'
+        env:
+          UNION_TEST_HEADED: '1'
+        run: xvfb-run -a python -I -B apps/unimap-desktop/test/workspaceBrowser.py
+
       - name: Upload basic/plugins report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ci-report-basic-plugins-${{ matrix.platform }}
-          path: ci-reports/report-*.json
+          path: |
+            ci-reports/report-*.json
+            ci-reports/plugins-evidence-*.json
           retention-days: 14
           if-no-files-found: warn
 

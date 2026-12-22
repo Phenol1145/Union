@@ -11,7 +11,7 @@ export function useHistory(maxHistory = 50) {
     const redoStack = ref<string[]>([])
 
     // 是否可以撤销/重做
-    const canUndo = () => undoStack.value.length > 1
+    const canUndo = () => undoStack.value.length > 0
     const canRedo = () => redoStack.value.length > 0
 
     // 记录当前状态
@@ -34,27 +34,18 @@ export function useHistory(maxHistory = 50) {
         redoStack.value = []
     }
 
-    // 撤销
-    function undo(): MindMapDocument | null {
+    // mapStore records the tree immediately before a mutation. The live
+    // tree therefore belongs on the opposite stack when undoing/redoing.
+    function undo(current: MindMapDocument): MindMapDocument | null {
         if (!canUndo()) return null
-
-        // 当前状态移到重做栈
-        const current = undoStack.value.pop()!
-        redoStack.value.push(current)
-
-        // 返回上一个状态
-        const prev = undoStack.value[undoStack.value.length - 1]
-        return JSON.parse(prev)
+        redoStack.value.push(JSON.stringify(current))
+        return JSON.parse(undoStack.value.pop()!)
     }
 
-    // 重做
-    function redo(): MindMapDocument | null {
+    function redo(current: MindMapDocument): MindMapDocument | null {
         if (!canRedo()) return null
-
-        const next = redoStack.value.pop()!
-        undoStack.value.push(next)
-
-        return JSON.parse(next)
+        undoStack.value.push(JSON.stringify(current))
+        return JSON.parse(redoStack.value.pop()!)
     }
 
     // 清空历史
@@ -65,7 +56,7 @@ export function useHistory(maxHistory = 50) {
 
     // 获取历史记录长度
     function getUndoCount() {
-        return undoStack.value.length - 1
+        return undoStack.value.length
     }
 
     function getRedoCount() {
@@ -83,6 +74,3 @@ export function useHistory(maxHistory = 50) {
         getRedoCount,
     }
 }
-
-// 全局历史记录实例
-export const history = useHistory()

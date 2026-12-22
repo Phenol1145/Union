@@ -575,6 +575,8 @@ test('1. offline build/install/consent/mount/reopen/uninstall preserves main VSI
   // Uninstall removes from UniGateway, disposes active session, and blocks remount
   const uninstallRes = await dynMgr2.uninstallView(builtV1.manifest.id)
   assert.equal(uninstallRes.ok, true)
+  assert.equal((await adapter2.executeCommand('union.manager.getStatus')).summary.dynamicCount, 0)
+  assert.equal(kernel2.getManagerService().getModule(builtV1.manifest.id), undefined)
   assert.equal(staleSession.active, false)
   assert.throws(
     () => staleSession.receiveMessage({ op: 'view.render', status: 'ready' }),
@@ -1240,4 +1242,31 @@ test('5. per-workspace disable releases bridge & listeners immediately, blocks s
   dynMgrA.dispose()
   dynMgrB.dispose()
   await Promise.all([kernelA.dispose(), kernelB.dispose()])
+})
+
+test('signed upgrades and rollback are reachable from the public host and update the live manager', async t => {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'union-public-views-'))
+  const adapter = createMockVscodeAdapter()
+  const kernel = new SingleHostKernel({adapter, manifestReport, packageManifest,
+    builtinBaseDir: path.join(compileDir, 'dist'), dynamicViewsRoot: path.join(workDir, 'gateway')})
+  t.after(async () => { await kernel.dispose(); fs.rmSync(workDir, {recursive: true, force: true}) })
+  await kernel.start()
+  const {publicKey, privateKey} = generateKeyPairSync('ed25519')
+  const first = buildExternalDynamicHelloView(workDir, {version:'1.0.0'})
+  const second = buildExternalDynamicHelloView(workDir, {version:'1.1.0', sourceTransform: src => src + '\n// minor update\n'})
+  const {issuer, id} = first.manifest
+  const trustedIssuers = {[issuer]:publicKey.export({type:'spki',format:'pem'}).toString()}
+  const catalog = pkg => ({kind:'offline', trustedIssuers, bundle:createSignedBundle(issuer, privateKey, [pkg])})
+  const call = (op, arg) => adapter.executeCommand('union.dynamicViews.'+op, arg)
+  const version = () => kernel.getManagerService().getModule(id)?.version
+  await call('installOffline',{catalog:catalog(first), install:{packageId:id, onConsent:()=>true}})
+  assert.equal(version(),'1.0.0')
+  await call('updateOffline',{catalog:catalog(second), update:{packageId:id, onConsent:()=>true}})
+  assert.equal(version(),'1.1.0')
+  await call('rollback',id)
+  assert.equal(version(),'1.0.0')
+  await call('uninstall',id)
+  assert.equal(version(),undefined)
+  await call('installOffline',{catalog:catalog(first), install:{packageId:id, onConsent:()=>true}})
+  assert.equal(version(),'1.0.0')
 })

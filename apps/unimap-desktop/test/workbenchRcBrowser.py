@@ -12,7 +12,7 @@ Verifies:
   - Research (#130): UniSearch offline search -> UniPapers selection/annotation -> UniAnki idempotent card & jump-back
   - Compute (#131): UniLab preview (zero exec), UniTime timer & single-settlement, UniManager offline history
   - Agents (#132): UniIdentity (0 startup credential probes), UniSkills (AUTHORIZATION_REQUIRED -> grant -> invoke), UniAgents dispatch, UniMCP call & revoke replay rejection
-- VS Code co-editing conflict handling (`REVISION_CONFLICT` + draft preservation + reload & overwrite resolution)
+- Simulated VS Code co-editing conflict handling (`REVISION_CONFLICT` + draft preservation + reload & overwrite resolution)
 - Shortcuts, session persistence across reload, zero console/page errors, zero external CDN requests
 """
 
@@ -25,7 +25,7 @@ import socketserver
 import sys
 import threading
 from pathlib import Path
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 DIST_DIR = Path(__file__).resolve().parent.parent / "dist"
 
@@ -90,9 +90,10 @@ def main() -> int:
 
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            context = browser.new_context(viewport={"width": 1440, "height": 900})
-            context.route("http://127.0.0.1:47290/**", lambda route: route.abort())
+            browser = p.chromium.launch(headless=True, args=[
+                '--password-store=basic', '--use-mock-keychain', '--disable-background-networking', '--disable-sync'])
+            context = browser.new_context(service_workers='block', permissions=[], viewport={"width": 1440, "height": 900})
+            context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(f"http://127.0.0.1:{port}/") else route.abort())
             page = context.new_page()
 
             def on_request(req) -> None:
@@ -336,6 +337,14 @@ def main() -> int:
             page.locator('[data-testid="workspace-modal"] .ws-select-btn').first.click()
             page.get_by_test_id("workspace-modal").wait_for(state="hidden")
 
+            # A hidden modal may also indicate that navigation has just started.
+            # Wait for the actual new workbench before sending a global shortcut.
+            expect(page.get_by_test_id("workspace-switcher-btn")).to_contain_text("本地默认工作区")
+            page.get_by_test_id("all-modules-list").wait_for(state="visible")
+            page.get_by_test_id("catalog-module-uniagents").click()
+            expect(page.get_by_test_id("uniagents-pane")).to_contain_text("任务回执: 1")
+            expect(page.get_by_test_id("agents-grant-badge")).to_contain_text("未授权")
+
             # 10. Command palette + disable/reenable + reload persistence
             open_via_command_palette(page, "workflow", "cmd-item-workflow-data")
             page.get_by_test_id("data-workflow-panel").wait_for(state="visible")
@@ -385,7 +394,7 @@ def main() -> int:
             "all_18_modules_live_and_ready",
             "workflow_1_data_unique_offline_reopen",
             "workflow_2_research_compute_agents_single_settlement_zero_leak",
-            "vscode_coediting_revision_conflict_and_resolution",
+            "simulated_vscode_coediting_revision_conflict_and_resolution",
             "editors_unikeys_unioffice_unidesign_unichem",
             "shortcuts_disable_reenable_and_reload_persistence",
             "zero_console_page_errors_and_zero_cdn",

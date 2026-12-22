@@ -1,4 +1,5 @@
 import { ref, shallowReactive } from 'vue'
+import { loadWorkbenchDrafts, rememberWorkbenchItems, writeWorkbenchItem } from './workbenchWrites'
 import Dexie, { type Table } from 'dexie'
 import type { AnyDocument, CodeSlice, Dataset, GraphDataset, LiteratureExcerpt } from '@/types'
 import { isMindMapDocument } from '@/types'
@@ -51,8 +52,8 @@ class OneLookDB extends Dexie {
     codeSlices!: Table<CodeSlice, string>
     literature!: Table<LiteratureExcerpt, string>
 
-    constructor() {
-        super('OneLookDB')
+    constructor(name = 'OneLookDB') {
+        super(name)
 
         this.version(1).stores({
             documents: 'id, name, updatedAt',
@@ -82,7 +83,22 @@ class OneLookDB extends Dexie {
     }
 }
 
-export const db = new OneLookDB()
+export let db = new OneLookDB()
+let localWorkspace: string | undefined
+
+// Bound once per page. Workspace changes open a fresh page so delayed store
+// writes and cached Pinia instances can never be retargeted to a different DB.
+export function bindLocalWorkspace(workspaceId: string): void {
+    if (localWorkspace === workspaceId) return
+    if (localWorkspace) throw new Error('请在新页面打开另一个工作区。')
+    localWorkspace = workspaceId
+    if (workspaceId !== 'ws-local-default') db = new OneLookDB(`OneLookDB:${encodeURIComponent(workspaceId)}`)
+    loadWorkbenchDrafts(workspaceId)
+}
+
+export function isLocalWorkspace(): boolean {
+    return localWorkspace !== undefined
+}
 
 /**
  * 卷后端激活探测：
@@ -102,6 +118,7 @@ export const offlineMigrationManager = new OfflineMigrationManager()
 export const pendingOfflineMigrationCount = ref<number>(0)
 
 function currentRevisionScope() {
+    if (localWorkspace) return { instanceKey: 'local-offline', workspaceId: localWorkspace }
     const scope = gatewayBusinessSession.getScope()
     return {
         instanceKey: gatewayVol.active ? gatewayBusinessSession.getInstanceKey() : 'local-offline',
@@ -117,6 +134,7 @@ export interface DatasetVolAdapter {
 
 /** 当前活跃的数据集远端后端（VSCode 宿主优先，其次 UniEngine Gateway） */
 export function activeDatasetVol(): DatasetVolAdapter | null {
+    if (localWorkspace) return null
     if (vscodeVol.active) return vscodeVol
     if (gatewayVol.active) return gatewayVol
     return null
@@ -142,6 +160,7 @@ export function _resetDbSessionStateForTest(): void {
 }
 
 async function resolveVol(): Promise<VolBackend | null> {
+    if (localWorkspace) return null
     if (!backendReady) {
         backendReady = (async () => {
             if (await vscodeVol.probe()) {
@@ -400,6 +419,11 @@ export const documentService = {
         // 脏检查：与上次保存内容一致则跳过（避免打开即写、无编辑重存产生的噪音）
         if (overwriteRevision === undefined && !dirty.isDirty(doc)) return
         doc.updatedAt = Date.now()
+        if (localWorkspace) {
+            await writeWorkbenchItem(db.documents, doc)
+            dirty.markSaved(doc)
+            return
+        }
         const vol = await resolveVol()
         const scope = currentRevisionScope()
         await workbenchRevisionCoordinator.saveWithConflictCheck(
@@ -460,7 +484,9 @@ export const documentService = {
             console.error('[onelook] 卷读取失败，回落 IndexedDB', err)
         }
         const local = typeof indexedDB !== 'undefined' ? await db.documents.get(id) : undefined
-        const fallback = local ?? (!isVsCodeEnv() ? offlineDocumentMirror.getCachedDocument(id) : undefined)
+        if (local && localWorkspace) rememberWorkbenchItems(db.documents, [local])
+        const fallback = local ?? (!isVsCodeEnv() && !localWorkspace
+            ? offlineDocumentMirror.getCachedDocument(id, undefined, scope.workspaceId) : undefined)
         if (!fallback) return undefined
         const normalized = normalizeDocument(fallback)
         dirty.markSaved(normalized)
@@ -496,8 +522,8 @@ export const documentService = {
             ? await db.documents.orderBy('updatedAt').reverse().toArray()
             : []
         const byId = new Map<string, AnyDocument>(local.map(d => [d.id, d]))
-        if (!isVsCodeEnv()) {
-            for (const entry of offlineDocumentMirror.listCachedDocuments()) {
+        if (!isVsCodeEnv() && !localWorkspace) {
+            for (const entry of offlineDocumentMirror.listCachedDocuments(undefined, scope.workspaceId)) {
                 if (!byId.has(entry.doc.id)) {
                     byId.set(entry.doc.id, entry.doc)
                 }
@@ -521,9 +547,14 @@ export const documentService = {
     async delete(id: string): Promise<void> {
         dirty.forget(id)
         const scope = currentRevisionScope()
+        if (localWorkspace) {
+            const existing = await db.documents.get(id)
+            if (existing) await writeWorkbenchItem(db.documents, existing, true)
+            return
+        }
         if (!isVsCodeEnv()) {
             workbenchRevisionCoordinator.forgetDoc(id, scope)
-            offlineDocumentMirror.removeCachedDocument(id)
+            offlineDocumentMirror.removeCachedDocument(id, scope.instanceKey, scope.workspaceId)
         }
         const vol = await resolveVol()
         try {

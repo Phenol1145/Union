@@ -11,6 +11,7 @@
           class="agents-tab-btn"
           :class="{ active: activeTab === tab.id }"
           :data-testid="`agents-tab-${tab.id}`"
+          :disabled="disabledModules?.includes(tab.id)"
           @click="activeTab = tab.id"
         >
           {{ tab.label }}
@@ -54,7 +55,8 @@
     <p v-if="statusMessage" class="agents-status" data-testid="agents-status-msg">{{ statusMessage }}</p>
 
     <!-- UniIdentity -->
-    <div v-if="activeTab === 'uniidentity'" class="agents-pane" data-testid="uniidentity-pane">
+    <p v-if="disabledModules?.includes(activeTab)" role="alert">模块已禁用</p>
+    <div v-else-if="activeTab === 'uniidentity'" class="agents-pane" data-testid="uniidentity-pane">
       <p class="boundary-note">
         安全边界：选择或组合身份仅生成提示词上下文，绝不自动授予工具或 Agent 执行权限。
       </p>
@@ -89,6 +91,7 @@
       <p class="boundary-note">
         技能声明默认仅可浏览与排序；调用技能必须校验显式授权，未经授权触发 AUTHORIZATION_REQUIRED。
       </p>
+      <label>技能输入 <input v-model="skillQuery" data-testid="skill-query" /></label>
       <div class="item-list">
         <div
           v-for="skill in snapshot.modules.uniskills.skills"
@@ -115,7 +118,7 @@
     <!-- UniAgents -->
     <div v-else-if="activeTab === 'uniagents'" class="agents-pane" data-testid="uniagents-pane">
       <p class="boundary-note">
-        支持工作台独立派发（无需 Management UI）；实时遥测与审计日志自动脱敏。
+        当前使用本地合成运行时。历史回执仅供核对，重开后需重新授权。
       </p>
       <div class="dispatch-row">
         <input
@@ -131,12 +134,12 @@
       </div>
       <div class="stats-strip">
         <span>已注册类型: {{ snapshot.modules.uniagents.agentTypes.length }}</span>
-        <span>任务回执: {{ snapshot.modules.uniagents.receipts.length }}</span>
+        <span>任务回执: {{ receiptList.length }}</span>
         <span>总调用 Tokens: {{ snapshot.modules.uniagents.telemetry.totalTokens }}</span>
       </div>
       <ul class="receipt-list">
-        <li v-for="rec in snapshot.modules.uniagents.receipts" :key="rec.receiptId" class="receipt-item">
-          <code>{{ rec.taskId }}</code> · {{ rec.agentTypeName }} · <strong>{{ rec.status }}</strong> — {{ rec.summary }}
+        <li v-for="rec in receiptList" :key="rec.taskId" class="receipt-item">
+          <code>{{ rec.taskId }}</code> · {{ rec.agentTypeName }} · <strong>{{ rec.status }}</strong> — {{ 'summary' in rec ? rec.summary : '历史回执，仅保留状态' }}
         </li>
       </ul>
     </div>
@@ -186,6 +189,7 @@ const props = withDefaults(
   defineProps<{
     initialModule?: AgentsModuleTabId
     workspaceId?: string
+    readonly disabledModules?: string[]
     runtime?: AgentsWorkbenchBatchRuntime
   }>(),
   {
@@ -207,6 +211,20 @@ const batch = props.runtime ?? createAgentsWorkbenchBatchRuntime({ workspaceId: 
 const activeTab = ref<AgentsModuleTabId>(props.initialModule)
 const snapshot = ref<AgentsBatchUiSnapshot>(batch.getUiSnapshot())
 const activeGrantId = ref<string | null>(null)
+const skillQuery = ref('UnionWorkbench')
+// Persist audit metadata only. Historical receipts never restore a grant,
+// user objective, output pointer or a credential-bearing runtime object.
+type ReceiptInfo = { taskId: string; agentTypeName: string; status: string }
+const receiptKey = `union:workbench:receipts:v1:${encodeURIComponent(props.workspaceId)}`
+const previous = ref<ReceiptInfo[]>([])
+try {
+  const stored = JSON.parse(localStorage.getItem(receiptKey) ?? '[]')
+  if (Array.isArray(stored)) previous.value = stored.filter(r => r && typeof r.taskId === 'string')
+} catch { /* Unavailable site storage. */ }
+const receiptList = computed(() => {
+  const current = snapshot.value.modules.uniagents.receipts
+  return [...current, ...previous.value.filter(row => !current.some(r => r.taskId === row.taskId))]
+})
 const taskObjective = ref('验证工作台 18 模块合成推理路径')
 const statusMessage = ref('')
 const errorCode = ref('')
@@ -296,11 +314,11 @@ async function runSkill(skillName: string) {
     })
     const receipt = await batch.uniskills.invokeSkill({
       skillIdOrName: skillName,
-      args: { domain: 'UnionWorkbench' },
+      args: { domain: skillQuery.value, query: skillQuery.value },
       agent,
       grantId: activeGrantId.value,
     })
-    statusMessage.value = `技能 ${receipt.skillName} 执行完成: ${receipt.summary}`
+    statusMessage.value = `本地合成技能 ${receipt.skillName} 执行完成。未发起外部请求。`
     refreshSnapshot()
   } catch (err) {
     captureError(err)
@@ -315,8 +333,14 @@ async function dispatchAgentTask() {
       objective: taskObjective.value,
       grantId: activeGrantId.value,
     })
-    statusMessage.value = `已生成任务回执 ${receipt.taskId} (${receipt.status})`
     refreshSnapshot()
+    statusMessage.value = `已生成本地合成任务回执 ${receipt.taskId} (${receipt.status})`
+    try {
+      localStorage.setItem(receiptKey, JSON.stringify(receiptList.value.slice(0, 100).map(({ taskId, agentTypeName, status }) =>
+        ({ taskId, agentTypeName, status }))))
+    } catch {
+      errorMessage.value = '任务已执行，但本地历史写入失败。请保留操作号。'
+    }
   } catch (err) {
     captureError(err)
   }

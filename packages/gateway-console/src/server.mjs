@@ -200,6 +200,7 @@ export async function startConsole({
   let pendingUiPlan = null
   const usedUiPlanIds = new Set()
   const clientTokens = new Set()
+  const temporaryClients = new Map()
   let origin, rpc, owner, stopping, pidMetadata
 
   function invalidateUiSessions() {
@@ -526,9 +527,22 @@ export async function startConsole({
       }
       if (rawAction === 'client' || rawAction === 'client.issue') {
         check(Array.isArray(args) && args.length === 1, 'INVALID_REQUEST')
+        const grantId = parsed.untilGrantRevoked
+        if (grantId !== undefined) {
+          check(tokenKind !== 'management-browser' && typeof grantId === 'string' && !temporaryClients.has(grantId), 'INVALID_REQUEST')
+          const grant = (await app.execute('status', [])).grants.find(item => item.id === grantId)
+          check(grant && ['userId', 'workspaceId', 'taskId'].every(k => grant[k] === args[0][k]), 'FORBIDDEN')
+        }
         const client = connectClient(args[0])
-        const expires = Date.now() + 3600000
-        setTimeout(() => client.close(), 3600000).unref()
+        const lifetime = grantId === undefined ? 3600000 : 60_000
+        const expires = Date.now() + lifetime
+        const close = () => {
+          clearTimeout(timer)
+          if (grantId !== undefined) temporaryClients.delete(grantId)
+          client.close()
+        }
+        const timer = setTimeout(close, lifetime).unref()
+        if (grantId !== undefined) temporaryClients.set(grantId, close)
         return send(res, 200, { url: rpc.url, token: client.token, expires })
       }
       if (rawAction === 'link' || rawAction === 'link.issue') {
@@ -583,6 +597,9 @@ export async function startConsole({
       }
 
       if (rawAction === 'plan' || rawAction === 'plan.preview') {
+        if (parsed.ttlMs !== undefined) {
+          check(Number.isSafeInteger(parsed.ttlMs) && parsed.ttlMs >= 0 && Number.isSafeInteger(Date.now() + parsed.ttlMs), 'INVALID_REQUEST')
+        }
         const uiTarget =
           structuredParams?.target === 'ui' ||
           args[0] === 'ui-install' ||
@@ -599,7 +616,7 @@ export async function startConsole({
           const isRemove =
             structuredParams?.mode === 'remove' || args[0] === 'ui-remove' || args[1] === 'remove'
           if (isRemove) {
-            const plan = rememberUiPlan(planUiRemove({ stateDir: resolvedStateDir, instanceId }))
+            const plan = rememberUiPlan(planUiRemove({ stateDir: resolvedStateDir, instanceId, ttlMs: parsed.ttlMs }))
             return send(res, 200, plan)
           }
           const argOpts = args[0] === 'ui-install' ? args[1] : args[2]
@@ -613,6 +630,7 @@ export async function startConsole({
           const plan = rememberUiPlan(
             planUiInstall({
               stateDir: resolvedStateDir,
+              ttlMs: parsed.ttlMs,
               sourceDir: sourceDir ?? (signedBundle ? undefined : DEFAULT_DIST_UI_DIR),
               signedBundle,
               keys: config.keys,
@@ -795,7 +813,9 @@ export async function startConsole({
             ? { planDigest: validatedConfirmation.planDigest }
             : {}),
       }
-      return send(res, 200, await app.execute(mappedAction, args, undefined, meta))
+      const result = await app.execute(mappedAction, args, undefined, meta)
+      if (mappedAction === 'revoke') temporaryClients.get(args[0])?.()
+      return send(res, 200, result)
     } catch (error) {
       const code =
         error instanceof ManagementContractError || /^[A-Z_]{2,40}$/.test(error?.code)

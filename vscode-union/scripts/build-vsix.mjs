@@ -227,6 +227,14 @@ with zipfile.ZipFile(vsix_path) as z:
         'extension/notices/unipapers-LICENSE.txt',
         'extension/modules/unikeys/media/editor.html',
         'extension/modules/unimcp/bin/unimcp-mcp-server.js',
+        'extension/dist/pdfjs/pdf.mjs',
+        'extension/dist/pdfjs/pdf.worker.mjs',
+        'extension/dist/pdfjs/pdfReader.mjs',
+        'extension/dist/pdfjs/LICENSE.txt',
+        'extension/dist/map/index.html',
+        'extension/dist/map/sidebar.html',
+        'extension/dist/map/mermaid.min.js',
+        'extension/dist/map/mermaid-LICENSE.txt',
         'extension/dist/extension.js',
         'extension/dist/manifest-report.json',
         'extension/' + meta['icon'].removeprefix('./'),
@@ -240,6 +248,8 @@ with zipfile.ZipFile(vsix_path) as z:
     for path_item in re.findall(r'(?:modules|media)/[\\w/.-]+', json.dumps(meta.get('contributes', {}))):
         required.append('extension/' + path_item)
 
+    for suffix in ('.js', '.css'):
+        assert any(n.startswith('extension/dist/map/assets/') and n.endswith(suffix) for n in names), f'Missing UniMap {suffix}'
     name_set = set(names)
     for req in sorted(set(required)):
         assert req in name_set and z.getinfo(req).file_size > 0, f'Missing or empty required VSIX entry: {req}'
@@ -403,6 +413,8 @@ export async function buildSingleHostVsix(options = {}) {
     }
 
     if (!compileOnly) {
+      const { stageMapAssets } = await import('./stage-map.mjs');
+      await stageMapAssets(stageDir);
       const singleHostReadme = [
         '# Union (Single-Host Workbench)',
         '',
@@ -416,6 +428,19 @@ export async function buildSingleHostVsix(options = {}) {
         '',
       ].join('\n');
       fs.writeFileSync(path.join(stageDir, 'README.md'), singleHostReadme, 'utf8');
+    }
+
+    const pdfDir = path.join(reportDir, 'pdfjs');
+    const pdfSource = path.join(repoRoot, 'vscode-unipapers/node_modules/pdfjs-dist');
+    for (const part of ['pdf', 'pdf.worker']) {
+      copyCheckedRegularFile(path.join(pdfSource, 'legacy/build', part + '.min.mjs'), path.join(pdfDir, part + '.mjs'));
+    }
+    copyCheckedRegularFile(path.join(unionDir, 'src/builtins/pdfReader.mjs'), path.join(pdfDir, 'pdfReader.mjs'));
+    copyCheckedRegularFile(path.join(pdfSource, 'LICENSE'), path.join(pdfDir, 'LICENSE.txt'));
+    for (const dir of ['cmaps', 'standard_fonts']) {
+      for (const file of fs.readdirSync(path.join(pdfSource, dir))) {
+        copyCheckedRegularFile(path.join(pdfSource, dir, file), path.join(pdfDir, dir, file));
+      }
     }
 
     // 3. Bundle host entrypoint (`dist/extension.js`) & 18 separate lazy builtin entrypoints (`dist/builtins/<id>.js`)
@@ -520,6 +545,22 @@ export async function buildSingleHostVsix(options = {}) {
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     );
+
+    // vsce records local mtimes and asynchronous traversal order. Normalize
+    // only the archive metadata, then validate the actual bytes we ship.
+    execFileSync(findPython(), ['-I', '-B', '-c', String.raw`
+import os, stat, sys, zipfile
+archive = sys.argv[1]
+with zipfile.ZipFile(archive) as src, zipfile.ZipFile(archive + '.tmp', 'w') as dst:
+    for entry in sorted(src.infolist(), key=lambda e: e.filename):
+        if stat.S_ISLNK(entry.external_attr >> 16):
+            raise ValueError('symlink in package')
+        info = zipfile.ZipInfo(entry.filename, (1980, 1, 1, 0, 0, 0))
+        info.create_system = 3
+        info.external_attr = (stat.S_IFREG | 0o644) << 16
+        dst.writestr(info, src.read(entry), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+os.replace(archive + '.tmp', archive)
+`, outVsix]);
 
     // 5. Inspect packaged VSIX & emit SHA-256 + SHA256SUMS + provenance build report
     const inspection = inspectSingleHostVsix(outVsix, version);

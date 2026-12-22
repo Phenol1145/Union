@@ -839,8 +839,22 @@ async function runSingleMatrixCell({
       }
     }
 
+    // Exercise the downloaded onboarding entry in every cell. Verify its own slot
+    // before invoking any of the independent remove/reinstall rehearsal helpers.
+    const combination = cell.combination === 'cli-only' ? 'cli-only' : cell.combination.replace('cli+', 'cli-plus-').replace('+', '-')
+    const firstRun = await runShellCli(cliBin, [
+      'quickstart', '--cli', '--combination', combination, '--yes', '--json',
+      ...(cell.includeUi ? ['--ui-dir', join(uiRoot, 'payload')] : []),
+      ...(cell.includeWorkbench ? ['--workbench-dir', join(wbRoot, 'payload')] : []),
+    ], { cwd: liveRoot, env })
+    assert.equal(firstRun.code, 0, firstRun.stderr)
+    assert.equal(firstRun.json.health.uiAttached, cell.includeUi)
+    assert.equal(firstRun.json.sampleOperation.executed, true)
+    assert.equal(firstRun.json.sampleOperation.cleanedUp, true)
+    await assertRevokedAndDataIntact(cell.cellId + ':after-onboarding')
     if (cell.includeWorkbench) {
-      const wbInst = installWorkbench({ stateDir, artifactDir: wbRoot, keys, hostCompat })
+      const wbInst = inspectWorkbenchInstallation(stateDir, { hostCompat })
+      assert.equal(wbInst.verified, true)
       assert.equal(wbInst.installed, true)
       assert.equal(wbInst.version, SPLIT_RELEASE_VERSION)
       writeFileSync(
