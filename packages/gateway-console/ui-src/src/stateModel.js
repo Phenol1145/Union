@@ -139,6 +139,10 @@ export function normalizeSnapshot(raw) {
     raw.capabilities && typeof raw.capabilities === 'object' && !Array.isArray(raw.capabilities)
       ? raw.capabilities
       : {}
+  const pendingPlan =
+    raw.pendingPlan && typeof raw.pendingPlan === 'object' && !Array.isArray(raw.pendingPlan)
+      ? raw.pendingPlan
+      : null
 
   return {
     status: typeof raw.status === 'string' ? raw.status : null,
@@ -160,6 +164,7 @@ export function normalizeSnapshot(raw) {
     routes,
     grants,
     remote,
+    pendingPlan,
     history,
     capabilities,
   }

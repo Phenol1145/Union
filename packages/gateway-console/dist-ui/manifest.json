@@ -37,14 +37,14 @@
     },
     {
       "path": "app.js",
-      "size": 50675,
-      "sha256": "ddb7344299f192d4d1d2483e6aa96cf6c49399accee60d02246772f62005d4d6",
+      "size": 55678,
+      "sha256": "c0d1f3639ee12b89d1dcbf2b4fb57829e22256847cc92c2b5d1611e5916dd69a",
       "contentType": "text/javascript; charset=utf-8"
     },
     {
       "path": "style.css",
-      "size": 10956,
-      "sha256": "193f0b0057dfd2dc5d0f97477e7179e2d4c274a88c1bf720c68103faa627c7be",
+      "size": 11498,
+      "sha256": "8d95fda51773482860bddb61062f048b31068e3f12dbdcf9d295192d057d24e9",
       "contentType": "text/css; charset=utf-8"
     },
     {
@@ -60,5 +60,5 @@
       "contentType": "text/markdown; charset=utf-8"
     }
   ],
-  "bundleDigest": "2be74c40bbe3e7bf553e3327e27bebf86be76ab30470b615ef07ddc8b801f615"
+  "bundleDigest": "c3857c909fb81aa53e8fcfe0ab436aede94a16d9f5094290ff1bc24218243943"
 }

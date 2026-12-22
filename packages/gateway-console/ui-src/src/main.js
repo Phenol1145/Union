@@ -116,6 +116,23 @@ async function run(work, label = '正在处理管理请求', triggerEl = null) {
     lastFailedTask = null
   } catch (error) {
     if (dialog.open) dialog.close()
+    if (error?.code === 'PLAN_CONFLICT' || error?.code === 'PLAN_EXPIRED') {
+      try {
+        const latest = await api.request('status')
+        snapshot = normalizeSnapshot(latest)
+        lastError = null
+        lastFailedTask = null
+        render()
+        setNotice(`${error?.message ?? '变更计划冲突'} 已自动刷新最新状态。`, false)
+        return
+      } catch (refreshError) {
+        lastError = refreshError
+        lastFailedTask = retryRunner
+        render()
+        setNotice(refreshError?.message ?? '操作未完成，请重试。', true)
+        return
+      }
+    }
     lastError = error
     lastFailedTask = retryRunner
     render()
@@ -139,10 +156,10 @@ dialog.addEventListener('close', () => {
   lastFocusedBeforeDialog = null
 })
 
-async function preview(args, triggerEl) {
-  const plan = await api.request('plan', args)
-  const remove = args[0] === 'remove'
+function showPlanDialog(plan, triggerEl) {
+  const remove = plan.mode === 'remove'
   const starts =
+    !remove &&
     Array.isArray(plan.changes) &&
     snapshot &&
     plan.changes.some(p => snapshot.engines.some(engine => engine.id === p.id))
@@ -153,6 +170,13 @@ async function preview(args, triggerEl) {
 
   $('#dialog-title').textContent = remove ? '确认卸载' : '检查安装计划'
   $('#details').innerHTML =
+    `<p>计划 ID　<code id="dialog-plan-id">${escapeHtml(plan.id)}</code></p>` +
+    (plan.planDigest
+      ? `<p>计划摘要　<code id="dialog-plan-digest">${escapeHtml(plan.planDigest)}</code></p>`
+      : '') +
+    (plan.createdBy
+      ? `<p>发起端　<code>${escapeHtml(plan.createdBy === 'cli' ? 'CLI' : '浏览器 UI')}</code></p>`
+      : '') +
     renderTable(
       ['组件', '当前版本', '目标版本', '依赖', '权限'],
       (plan.changes ?? []).map(row => [
@@ -171,14 +195,30 @@ async function preview(args, triggerEl) {
     `<p>受影响组件　${escapeHtml((plan.affected ?? []).join('、'))}</p>` +
     `<small>${remove ? '只移除受管文件，保留工作区和用户数据。' : '安装不会自动授予调用权限。'}</small>`
 
-  $('#accept').textContent = remove ? '确认卸载' : starts ? '确认安装并启动' : '确认安装'
-  $('#accept').onclick = () =>
+  const acceptBtn = $('#accept')
+  acceptBtn.disabled = false
+  acceptBtn.textContent = remove ? '确认卸载' : starts ? '确认安装并启动' : '确认安装'
+  let submitting = false
+  acceptBtn.onclick = () => {
+    if (submitting || busyDepth > 0) return
+    submitting = true
+    acceptBtn.disabled = true
     run(async () => {
       dialog.close()
       await api.request('apply', [plan.id])
       await refresh()
-    }, ACTION_LABELS.apply)
+    }, ACTION_LABELS.apply).finally(() => {
+      submitting = false
+      acceptBtn.disabled = false
+    })
+  }
   openDialog(triggerEl)
+}
+
+async function preview(args, triggerEl) {
+  const plan = await api.request('plan', args)
+  if (snapshot) snapshot = { ...snapshot, pendingPlan: plan }
+  showPlanDialog(plan, triggerEl)
 }
 
 async function dispatch(action, id, triggerEl) {
@@ -206,6 +246,20 @@ async function dispatch(action, id, triggerEl) {
     }
     case 'plan':
       return preview(id.split(' '), triggerEl)
+    case 'inspect-pending': {
+      const pendingRes = await api.request('plan.pending')
+      const pendingPlan = pendingRes?.pendingPlan ?? snapshot?.pendingPlan
+      if (!pendingPlan) {
+        await refresh()
+        setNotice('当前没有待确认的变更计划（可能已被其他端确认或取消）。', false)
+        return
+      }
+      if (snapshot) snapshot = { ...snapshot, pendingPlan }
+      return showPlanDialog(pendingPlan, triggerEl)
+    }
+    case 'cancel-pending':
+      await api.request('plan.cancel', id ? [id] : [])
+      return refresh()
     case 'import':
       return $('#bundle')?.click()
     case 'export': {
@@ -301,11 +355,19 @@ document.addEventListener('submit', event => {
 refreshBtn.onclick = () => run(refresh, ACTION_LABELS.status, refreshBtn)
 $('#cancel').onclick = () => dialog.close()
 
-run(async () => {
+async function initFromHashOrRefresh() {
   if (location.hash && location.hash.length > 1) {
     const nonce = location.hash.slice(1)
     history.replaceState(null, '', location.pathname + location.search)
     await api.exchangeNonce(nonce)
   }
   await refresh()
-}, ACTION_LABELS.status)
+}
+
+window.addEventListener('hashchange', () => {
+  if (location.hash && location.hash.length > 1) {
+    run(initFromHashOrRefresh, ACTION_LABELS.session)
+  }
+})
+
+run(initFromHashOrRefresh, ACTION_LABELS.status)

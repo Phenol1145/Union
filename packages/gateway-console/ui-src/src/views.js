@@ -28,6 +28,7 @@ const permissionsText = values =>
 const codeTag = value => `<code>${escapeHtml(value)}</code>`
 const displayName = id => escapeHtml(DISPLAY_NAMES[id] ?? id)
 const emptyState = text => `<p class="empty">${escapeHtml(text)}</p>`
+const capBadge = (kind, text) => `<span class="badge cap-badge cap-${escapeHtml(kind)}">${escapeHtml(text)}</span>`
 const panel = (title, body, action = '') =>
   `<article><div class="heading"><h2>${escapeHtml(title)}</h2>${action}</div>${body}</article>`
 
@@ -38,7 +39,9 @@ export function renderTable(headers, rows, fallback = '当前没有记录') {
 }
 
 const bundleTools = () =>
-  `<div class="tools">${actionButton('import', '导入离线包')}${actionButton('refresh', '同步发行源')}</div>` +
+  `<div class="tools">${capBadge('cli-only', '导入仅限本机 CLI')}` +
+  `<button type="button" data-action="import" data-id="" data-surface="local-cli-only" title="仅限本机 CLI：unigateway import &lt;bundle&gt;">导入离线包</button>` +
+  `${actionButton('refresh', '同步发行源')}</div>` +
   `<input id="bundle" aria-label="选择签名离线包" type="file" hidden>`
 
 export function renderNav(activePage) {
@@ -77,6 +80,28 @@ export function renderStateBanner(derived) {
   </section>`
 }
 
+export function renderPendingPlanBanner(state) {
+  const pending = state?.pendingPlan
+  if (!pending || !pending.id) return ''
+  const changes = Array.isArray(pending.changes) ? pending.changes : []
+  const targetsText = changes.map(c => `${c.id} (${c.from ?? '—'} -> ${c.to ?? '移除'})`).join('、') || '无'
+  const sourceLabel = pending.createdBy === 'cli' ? 'CLI 发起' : pending.createdBy === 'browser-ui' ? '浏览器发起' : '待确认'
+  return `<section id="pending-plan-panel" class="pending-plan-card" data-plan-id="${escapeHtml(pending.id)}" aria-label="待确认变更计划">
+    <div class="state-head">
+      <div class="state-title-wrap">
+        <span class="state-pill tone-info">待确认计划</span>
+        <h2>${escapeHtml(pending.mode ?? 'plan')} · ${escapeHtml(sourceLabel)}</h2>
+      </div>
+      <div class="tools">
+        ${actionButton('inspect-pending', '检查并确认计划', pending.id, 'primary')}
+        ${actionButton('cancel-pending', '放弃待确认计划', pending.id)}
+      </div>
+    </div>
+    <p class="state-summary">计划 ID：<code id="pending-plan-id">${escapeHtml(pending.id)}</code>${pending.planDigest ? ` · 摘要：<code>${escapeHtml(pending.planDigest.slice(0, 16))}…</code>` : ''}</p>
+    <p class="panel-note">受影响变更：${escapeHtml(targetsText)} · 所需权限：${permissionsText(pending.permissions)}</p>
+  </section>`
+}
+
 function renderOnboarding(state) {
   const cards = Object.entries(state.profiles).map(([name, pkgs], i) => `
     <label class="choice">
@@ -107,20 +132,22 @@ function renderOnboarding(state) {
 function renderServices(state) {
   return panel(
     '本机引擎',
-    renderTable(
-      ['名称', '版本', '状态', '操作'],
-      state.engines.map(e => [
-        `<strong>${displayName(e.id)}</strong>`,
-        escapeHtml(e.version ?? '—'),
-        badge(e.status),
-        e.status === 'not-installed'
-          ? actionButton('plan', '安装', 'install ' + e.id)
-          : (e.alive
-              ? actionButton('stop', '停止', e.id) + actionButton('restart', '重启', e.id)
-              : actionButton('start', '启动', e.id)) + actionButton('probe', '探测', e.id),
-      ]),
-      '部署配置尚未指定可管理的引擎。',
-    ),
+    `<p class="panel-note">${capBadge('cli-only', '启停仅限本机 CLI')} <code>unigateway start|stop|restart &lt;id&gt;</code> · 浏览器支持状态查看、安装计划与 <code>probe</code> 健康探测。</p>` +
+      renderTable(
+        ['名称', '版本', '状态', '操作'],
+        state.engines.map(e => [
+          `<strong>${displayName(e.id)}</strong>`,
+          escapeHtml(e.version ?? '—'),
+          badge(e.status),
+          e.status === 'not-installed'
+            ? actionButton('plan', '安装', 'install ' + e.id)
+            : (e.alive
+                ? actionButton('stop', '停止', e.id) + actionButton('restart', '重启', e.id)
+                : actionButton('start', '启动', e.id)) + actionButton('probe', '探测', e.id),
+        ]),
+        '部署配置尚未指定可管理的引擎。',
+      ),
+    capBadge('cli-only', '控制仅限 CLI'),
   )
 }
 
@@ -138,6 +165,7 @@ function renderReports(state) {
     return panel(
       DISPLAY_NAMES[e.id] ?? e.id,
       `<div class="facts">${escapeHtml(facts)}</div>${alert}${renderTable(['能力', '结果', '处理建议'], issues, '未报告单项能力。')}`,
+      capBadge('readonly', '只读诊断'),
     )
   }).join('')
 }
@@ -183,15 +211,16 @@ function renderAccess(state) {
   return (
     panel(
       '按操作授权',
-      options
+      (options
         ? `<form id="grant">
             <label>用户 ID<input name="userId" required></label>
             <label>工作区 ID<input name="workspaceId" placeholder="可选"></label>
             <label>任务 ID<input name="taskId" placeholder="需指定工作区"></label>
             <label>业务操作<select name="operationId">${options}</select></label>
             <button type="submit" class="primary">授予权限</button>
-          </form><small>留空工作区将覆盖该用户的所有工作区。本次新增授权仅在当前进程生效。</small>`
-        : emptyState('请先运行一个已声明业务操作的服务。'),
+          </form><small>留空工作区将覆盖该用户的所有工作区。实时守护进程中授权签发与撤销仅限本机 CLI（<code>unigateway grant / revoke</code>）。</small>`
+        : emptyState('请先运行一个已声明业务操作的服务。')),
+      capBadge('cli-only', '签发/撤销仅限本机 CLI'),
     ) +
     panel(
       '当前授权',
@@ -205,6 +234,7 @@ function renderAccess(state) {
           actionButton('revoke', '撤销', g.id),
         ]),
       ),
+      capBadge('readonly', '只读视图'),
     )
   )
 }
@@ -259,6 +289,7 @@ export function renderWorkspaceContent(page, state, derived) {
             permissionsText(r.permissions),
           ]),
         ),
+        capBadge('readonly', '只读视图'),
       ),
     权限: () => renderAccess(state),
     日志: () => renderLogs(state),
@@ -281,20 +312,22 @@ export function renderWorkspaceContent(page, state, derived) {
     远端连接: () =>
       panel(
         '预配置的远端',
-        renderTable(
-          ['名称', '网络', '路由', '操作'],
-          state.remote.map(r => [
-            displayName(r.id),
-            r.connected ? '可达' : '未连通',
-            r.attached ? '已接入' : '未接入',
-            actionButton(r.attached ? 'disconnect' : 'connect', r.attached ? '断开' : '连接', r.id) +
-              actionButton('probe', '探测', r.id),
-          ]),
-          '当前没有预配置的远端。请由本机管理员提供地址和授权范围。',
-        ),
+        `<p class="panel-note">${capBadge('cli-only', '接入/断开仅限本机 CLI')} <code>unigateway connect|disconnect &lt;id&gt;</code> · 浏览器支持状态查看与 <code>probe</code> 探测。</p>` +
+          renderTable(
+            ['名称', '网络', '路由', '操作'],
+            state.remote.map(r => [
+              displayName(r.id),
+              r.connected ? '可达' : '未连通',
+              r.attached ? '已接入' : '未接入',
+              actionButton(r.attached ? 'disconnect' : 'connect', r.attached ? '断开' : '连接', r.id) +
+                actionButton('probe', '探测', r.id),
+            ]),
+            '当前没有预配置的远端。请由本机管理员提供地址和授权范围。',
+          ),
+        capBadge('readonly', '只读与探测'),
       ),
   }
 
   const renderer = views[page] ?? views.概览
-  return banner + renderer()
+  return banner + renderPendingPlanBanner(state) + renderer()
 }

@@ -229,6 +229,31 @@ test('derives and renders all 6 required operational states with next-step guida
   const connHtml = renderWorkspaceContent('概览', connSnap, conn)
   assert.match(connHtml, /data-ui-state="connected"/)
   assert.match(connHtml, /运行中的引擎/)
+  assert.match(connHtml, /仅限本机 CLI/)
+
+  // 7. pendingPlan banner & read-only / CLI-only labels
+  const pendingSnap = baseSnapshot({
+    pendingPlan: {
+      id: 'plan-cli-123',
+      mode: 'update',
+      createdBy: 'cli',
+      planDigest: 'a'.repeat(64),
+      permissions: ['read'],
+      changes: [{ id: 'unidataengine', from: '1.0.0', to: '2.0.0', dependencies: {}, permissions: ['read'] }],
+    },
+  })
+  const pendingHtml = renderWorkspaceContent('概览', pendingSnap, deriveOperationalState({ snapshot: pendingSnap }))
+  assert.match(pendingHtml, /id="pending-plan-panel"/)
+  assert.match(pendingHtml, /plan-cli-123/)
+  assert.match(pendingHtml, /CLI 发起/)
+  assert.match(pendingHtml, /检查并确认计划/)
+
+  const routesHtml = renderWorkspaceContent('路由', connSnap, conn)
+  assert.match(routesHtml, /只读视图/)
+  const accessHtml = renderWorkspaceContent('权限', connSnap, conn)
+  assert.match(accessHtml, /签发\/撤销仅限本机 CLI/)
+  const remoteHtml = renderWorkspaceContent('远端连接', connSnap, conn)
+  assert.match(remoteHtml, /接入\/断开仅限本机 CLI/)
 })
 
 test('checkApiCompatibility handles legacy v2.0.0 status payloads and explicit v1/v2 payloads', () => {

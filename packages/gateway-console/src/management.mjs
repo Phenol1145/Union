@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createGateway } from '@uni/unigateway'
 import { createPackageManager } from '@uni/gateway-packages'
 import { recoverLocal, createUpdater } from '@uni/gateway-packages/update'
@@ -16,6 +16,15 @@ export function check(condition, code) {
 }
 
 const errorCode = error => /^[A-Z_]{2,40}$/.test(error?.code) ? error.code : 'INTERNAL'
+const DEFAULT_PLAN_TTL_MS = 15 * 60 * 1000
+const MAX_RETIRED_PLANS = 512
+
+function computePlanDigest(plan) {
+  return createHash('sha256')
+    .update(JSON.stringify({ id: plan.id, mode: plan.mode, changes: plan.changes }))
+    .digest('hex')
+}
+
 const defaultProfiles = {
   knowledge: ['unidataengine'], research: ['unidataengine', 'uniflowengine'], automation: ['uniflowengine'],
 }
@@ -46,9 +55,43 @@ export async function createManagement({ stateDir, config }) {
   const grants = new Map()
   const attached = new Map()
   const faults = new Map()
+  const retiredPlans = new Map()
   const history = []
   const byId = new Map(engines.map(engine => [engine.id, engine]))
   let catalog, catalogError, pending, busy = false
+
+  function rememberRetiredPlan(id, reason) {
+    if (!id) return
+    if (retiredPlans.size >= MAX_RETIRED_PLANS) {
+      retiredPlans.delete(retiredPlans.keys().next().value)
+    }
+    retiredPlans.set(id, reason)
+  }
+
+  function retirePending(reason) {
+    if (!pending) return null
+    const oldId = pending.id
+    rememberRetiredPlan(oldId, reason)
+    pending = undefined
+    return oldId
+  }
+
+  function sanitizePendingPlan(value) {
+    if (!value) return null
+    return {
+      id: value.id,
+      planId: value.id,
+      mode: value.mode,
+      changes: value.changes,
+      permissions: value.permissions,
+      affected: value.affected,
+      bytes: value.bytes,
+      planDigest: value.planDigest,
+      createdAt: value.createdAt,
+      expiresAt: value.expiresAt,
+      createdBy: value.createdBy,
+    }
+  }
 
   function record(action, code, id) {
     history.push({ at: Date.now(), event: action, code, id: byId.has(id) ? id : undefined })
@@ -137,6 +180,7 @@ export async function createManagement({ stateDir, config }) {
         ({ id, provider, ns, method, permissions, contractVersion, entries })),
       grants: [...grants.values()],
       remote: remote.map(({ id }) => ({ ...supervisor.inspect(id), attached: attached.has(id) })),
+      pendingPlan: sanitizePendingPlan(pending),
       history: logs(),
     }
   }
@@ -146,7 +190,7 @@ export async function createManagement({ stateDir, config }) {
       .sort((a, b) => b.at - a.at).slice(0, 200)
   }
 
-  async function plan([mode, ...items]) {
+  async function plan([mode, ...items], meta = {}) {
     check(items.length && items.every(item => typeof item === 'string'), 'INVALID_REQUEST')
     let value
     if (mode === 'remove') value = manager.planRemove(items)
@@ -172,14 +216,56 @@ export async function createManagement({ stateDir, config }) {
       const extra = engine.approved.flatMap(pkg => pkg.operations.flatMap(op => op.permissions))
       return { ...change, permissions: [...new Set([...change.permissions, ...extra])] }
     })
-    pending = value
-    return { ...value, mode, changes, permissions: [...new Set(changes.flatMap(row => row.permissions))] }
+    const permissions = [...new Set(changes.flatMap(row => row.permissions))]
+    const createdAt = Date.now()
+    const ttlMs = Number.isFinite(meta?.ttlMs) && meta.ttlMs >= 0 ? meta.ttlMs : DEFAULT_PLAN_TTL_MS
+    const expiresAt = createdAt + ttlMs
+    const createdBy = meta?.createdBy === 'browser-ui' ? 'browser-ui' : 'cli'
+    const planDigest = computePlanDigest({ id: value.id, mode, changes })
+    retirePending('replaced')
+    pending = Object.assign(Object.create(null), value, {
+      mode,
+      changes,
+      permissions,
+      planDigest,
+      createdAt,
+      expiresAt,
+      createdBy,
+    })
+    // Keep handle association in WeakMap on `value` for manager.apply / updater.update while returning rich plan metadata
+    const handle = pending
+    pending._handle = value
+    return {
+      ...value,
+      planId: value.id,
+      mode,
+      changes,
+      permissions,
+      planDigest,
+      createdAt,
+      expiresAt,
+      createdBy,
+    }
   }
 
-  async function apply(confirm) {
+  async function apply(confirm, meta = {}) {
+    if (typeof confirm === 'string' && retiredPlans.has(confirm)) {
+      const reason = retiredPlans.get(confirm)
+      check(reason !== 'expired', 'PLAN_EXPIRED')
+      check(false, 'PLAN_CONFLICT')
+    }
     check(pending && confirm === pending.id, 'CONFIRMATION_REQUIRED')
+    if (meta?.planDigest && meta.planDigest !== pending.planDigest) {
+      check(false, 'PLAN_CONFLICT')
+    }
+    if (Date.now() >= pending.expiresAt) {
+      retirePending('expired')
+      check(false, 'PLAN_EXPIRED')
+    }
     const plan = pending
+    const managerPlan = plan._handle ?? plan
     pending = undefined
+    rememberRetiredPlan(plan.id, 'used')
     const targets = plan.changes.filter(change => byId.has(change.id))
     if (targets[0]?.to === null) {
       const stopped = []
@@ -189,7 +275,7 @@ export async function createManagement({ stateDir, config }) {
           check(!row.pending, 'BUSY')
           if (row.alive) { await supervisor.stop(id); stopped.push(id) }
         }
-        await manager.apply(plan, { confirm })
+        await manager.apply(managerPlan, { confirm })
         const removed = new Set(targets.flatMap(({ id }) =>
           byId.get(id).approved.flatMap(pkg => pkg.operations.map(op => op.id))))
         for (const [key, grant] of grants) {
@@ -203,27 +289,42 @@ export async function createManagement({ stateDir, config }) {
         throw error
       }
     } else if (targets.length) {
-      await updater.update(plan, { confirm })
+      await updater.update(managerPlan, { confirm })
     } else {
-      await manager.apply(plan, { confirm })
+      await manager.apply(managerPlan, { confirm })
     }
     for (const { id } of targets) faults.delete(id)
     return view()
   }
 
-  async function command(action, args, bytes) {
+  function cancelPendingPlan(targetId) {
+    if (typeof targetId === 'string' && retiredPlans.has(targetId)) {
+      check(false, 'PLAN_CONFLICT')
+    }
+    if (!pending) {
+      return { cancelled: false, planId: targetId ?? null }
+    }
+    if (typeof targetId === 'string' && targetId !== pending.id) {
+      check(false, 'PLAN_CONFLICT')
+    }
+    const cancelledId = retirePending('cancelled')
+    return { cancelled: true, planId: cancelledId }
+  }
+
+  async function command(action, args, bytes, meta = {}) {
     const [id] = args
     switch (action) {
       case 'import':
         check(bytes instanceof Uint8Array, 'INVALID_REQUEST')
         // fall through: both operations replace the current source after verification
       case 'refresh':
-        pending = undefined
+        retirePending('replaced')
         catalog = await manager.catalog(action === 'import' ? bytes : undefined)
         catalogError = undefined
         return view()
-      case 'plan': return plan(args)
-      case 'apply': return apply(id)
+      case 'plan': return plan(args, meta)
+      case 'plan.cancel': return cancelPendingPlan(id)
+      case 'apply': return apply(id, meta)
       case 'start': return start(id)
       case 'restart': return start(id, true)
       case 'stop': return supervisor.stop(id)
@@ -249,15 +350,16 @@ export async function createManagement({ stateDir, config }) {
     }
   }
 
-  async function execute(action, args = [], bytes) {
+  async function execute(action, args = [], bytes, meta = {}) {
     if (action === 'status') return view()
     if (action === 'logs') return logs()
-    check(['import','refresh','plan','apply','start','restart','stop','probe','grant','revoke','connect','disconnect']
+    if (action === 'plan.pending') return sanitizePendingPlan(pending)
+    check(['import','refresh','plan','plan.cancel','apply','start','restart','stop','probe','grant','revoke','connect','disconnect']
       .includes(action) && Array.isArray(args), 'UNKNOWN_COMMAND')
     check(!busy, 'BUSY')
     busy = true
     try {
-      const result = await command(action, args, bytes)
+      const result = await command(action, args, bytes, meta)
       record(action, 'OK', args[0])
       return result
     } catch (error) {

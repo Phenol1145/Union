@@ -290,6 +290,33 @@ h2 { font-size: 17px; font-weight: 640 }
   display: grid;
   gap: 12px;
 }
+.pending-plan-card {
+  border-radius: 14px;
+  padding: 16px 20px;
+  margin-bottom: 18px;
+  border: 1px solid var(--info-line);
+  background: var(--info-bg);
+  color: var(--info-fg);
+}
+.panel-note {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.cap-badge {
+  font-weight: 600;
+}
+.cap-cli-only {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  border: 1px solid var(--warn-line);
+}
+.cap-readonly {
+  background: #edf2f5;
+  color: #465861;
+  border: 1px solid #d5e0e6;
+}
 
 .hero {
   position: relative;
@@ -399,7 +426,7 @@ footer { justify-content: flex-end; margin-top: 20px }
   .hero p { max-width: 100% }
   .diagram { display: none }
   .choices { grid-template-columns: 1fr }
-  article, dialog, .choice, .state-banner { padding: 14px }
+  article, dialog, .choice, .state-banner, .pending-plan-card { padding: 14px }
   header { min-height: 64px }
   .metrics, .choices { gap: 9px }
   .metrics article { padding: 12px }

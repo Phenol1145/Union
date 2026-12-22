@@ -50,6 +50,8 @@ const CANONICAL_ACTIONS = Object.freeze({
   'logs.read': 'logs.read',
   plan: 'plan.preview',
   'plan.preview': 'plan.preview',
+  'plan.pending': 'plan.preview',
+  'plan.cancel': 'plan.preview',
   apply: 'plan.confirm',
   'plan.confirm': 'plan.confirm',
   probe: 'health.read',
@@ -93,7 +95,7 @@ const CLI_SCOPES = Object.freeze([
   'management:recovery',
 ])
 const BROWSER_SCOPES = Object.freeze(['management:read', 'management:plan'])
-const UI_COMPAT_BODY_KEYS = new Set(['action', 'args', 'apiVersion', 'callerSurface', 'instanceId'])
+const UI_COMPAT_BODY_KEYS = new Set(['action', 'args', 'apiVersion', 'callerSurface', 'instanceId', 'ttlMs', 'planDigest'])
 
 function send(res, status, object) {
   if (res.destroyed) return
@@ -133,9 +135,10 @@ async function body(req, limit) {
   return Buffer.concat(chunks)
 }
 
-export async function requestConsole(stateDir, action, args, bytes) {
+export async function requestConsole(stateDir, action, args, bytes, extra) {
   const { discoveryFile } = statePaths(stateDir)
   const { origin, secret } = readPrivateDiscovery(discoveryFile)
+  const bodyPayload = bytes ?? JSON.stringify({ action, args, ...(extra && typeof extra === 'object' ? extra : {}) })
   const response = await fetch(origin + (bytes ? '/import' : '/manage'), {
     method: 'POST',
     redirect: 'error',
@@ -143,7 +146,7 @@ export async function requestConsole(stateDir, action, args, bytes) {
       Authorization: 'Bearer ' + secret,
       'Content-Type': bytes ? 'application/octet-stream' : 'application/json',
     },
-    body: bytes ?? JSON.stringify({ action, args }),
+    body: bodyPayload,
   })
   const data = await response.json()
   check(response.ok, data.error ?? 'FAILED')
@@ -450,10 +453,22 @@ export async function startConsole({
       if (('apiVersion' in parsed || 'instanceId' in parsed || 'callerSurface' in parsed) && !isUiCompatBody) {
         const canonicalInputAction =
           typeof parsed.action === 'string' ? (CANONICAL_ACTIONS[parsed.action] ?? parsed.action) : parsed.action
-        const candidatePlan =
-          (canonicalInputAction === 'ui.install' || canonicalInputAction === 'ui.remove') && pendingUiPlan
-            ? toContractPlan(pendingUiPlan)
-            : undefined
+        let candidatePlan
+        if ((canonicalInputAction === 'ui.install' || canonicalInputAction === 'ui.remove') && pendingUiPlan) {
+          candidatePlan = toContractPlan(pendingUiPlan)
+        } else if (canonicalInputAction === 'plan.confirm') {
+          const currentPending = await app.execute('plan.pending')
+          if (currentPending) {
+            candidatePlan = {
+              planId: currentPending.id,
+              planDigest: currentPending.planDigest,
+              instanceId,
+              action: 'plan.confirm',
+              expiresAt: currentPending.expiresAt,
+              createdAt: currentPending.createdAt,
+            }
+          }
+        }
         const validated = validateManagementRequest(
           { ...parsed, action: canonicalInputAction },
           {
@@ -467,7 +482,11 @@ export async function startConsole({
         rawAction = parsed.action
         structuredParams = validated.params
         validatedConfirmation = validated.confirmation
-        args = Array.isArray(validated.params?.args) ? validated.params.args : []
+        args = Array.isArray(validated.params?.args)
+          ? validated.params.args
+          : validatedConfirmation?.planId
+            ? [validatedConfirmation.planId]
+            : []
       } else {
         if ('apiVersion' in parsed) {
           negotiateManagementApiVersion(parsed.apiVersion, 'apiVersion', SUPPORTED_MANAGEMENT_API_VERSIONS)
@@ -741,6 +760,14 @@ export async function startConsole({
         return send(res, 200, { rotated: true, invalidatedSessions })
       }
 
+      if (rawAction === 'plan.pending') {
+        const pendingPlan = await app.execute('plan.pending', args)
+        return send(res, 200, { pending: Boolean(pendingPlan), pendingPlan })
+      }
+      if (rawAction === 'plan.cancel') {
+        return send(res, 200, await app.execute('plan.cancel', args))
+      }
+
       const executeMap = {
         'status.read': 'status',
         'logs.read': 'logs',
@@ -752,7 +779,16 @@ export async function startConsole({
         'grants.revoke-all': 'revoke',
       }
       const mappedAction = executeMap[rawAction] ?? rawAction
-      return send(res, 200, await app.execute(mappedAction, args))
+      const meta = {
+        createdBy: tokenKind === 'management-browser' ? 'browser-ui' : 'cli',
+        ...(Number.isFinite(parsed.ttlMs) && parsed.ttlMs >= 0 ? { ttlMs: parsed.ttlMs } : {}),
+        ...(typeof parsed.planDigest === 'string' && parsed.planDigest
+          ? { planDigest: parsed.planDigest }
+          : validatedConfirmation?.planDigest
+            ? { planDigest: validatedConfirmation.planDigest }
+            : {}),
+      }
+      return send(res, 200, await app.execute(mappedAction, args, undefined, meta))
     } catch (error) {
       const code =
         error instanceof ManagementContractError || /^[A-Z_]{2,40}$/.test(error?.code)
