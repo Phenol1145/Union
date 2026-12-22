@@ -113,3 +113,37 @@ test('a handler error cannot expose credentials through the wire or audit metada
   })
   assert.doesNotMatch(JSON.stringify(audit),/private response|secret/)
 })
+
+test('delegation-only operations cannot be called or subscribed to by a business session', async t => {
+  const id = data.operations[0].id
+  const { gw, session } = fixture(t, { delegatedOnly:[id], delegations:{ [flow.operations[0].id]:[id] } })
+  gw.register(data, () => 'internal')
+  gw.register(flow, (_op,_p,ctx) => ctx.call(request(), ['read']))
+  await assert.rejects(session.call(request()), {code:'FORBIDDEN'})
+  assert.throws(() => session.subscribe(id, () => {}), {code:'FORBIDDEN'})
+  assert.equal(await session.call(request('web')), 'internal')
+})
+
+test('revoking a completed delegated read aborts the parent before a later publication or write', async t => {
+  const id = data.operations[0].id
+  const { gw, session, key } = fixture(t, { delegations:{ [flow.operations[0].id]:[id] } })
+  const loaded = Promise.withResolvers(), resume = Promise.withResolvers()
+  const events = []
+  gw.register(data, () => 'internal')
+  gw.register(flow, async (_op,_p,ctx) => {
+    const value = await ctx.call(request(), ['read'])
+    loaded.resolve(ctx.signal)
+    await resume.promise
+    ctx.publish({value})
+    return value
+  })
+  session.subscribe(flow.operations[0].id, event => events.push(event))
+  const response = session.call(request('web'))
+  const signal = await loaded.promise
+  gw.revoke(key)
+  grant(gw)
+  resume.resolve()
+  await assert.rejects(response, {code:'FORBIDDEN'})
+  assert.ok(signal.aborted)
+  assert.deepEqual(events, [])
+})

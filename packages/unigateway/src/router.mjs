@@ -13,8 +13,9 @@ function sameAudience(a, b) {
 
 // Only trusted host code can open sessions and install providers. The wire protocol never
 // accepts a caller, a destination URL, grants or a list of approved packages from a client.
-export function createGateway({approved = [], delegations = {}, audit = () => {}} = {}) {
+export function createGateway({approved = [], delegations = {}, delegatedOnly = [], audit = () => {}} = {}) {
   const manifests = validatePackages(approved)
+  const internal = new Set(delegatedOnly)
   const targets = new Map(Object.entries(delegations).map(([key,ids]) => [key, new Set(ids)]))
   const grants = new GrantStore()
   const routes = new Map()
@@ -46,6 +47,10 @@ export function createGateway({approved = [], delegations = {}, audit = () => {}
     }
     for (const call of pending) {
       if (!sessions.has(call.session) || !allowed(call.route,call.caller)) call.controller.abort()
+      // A parent may still hold data read by an earlier, completed delegation.
+      for (const [route,caller] of call.dependencies ?? []) {
+        if (!allowed(route,caller)) call.controller.abort()
+      }
     }
   }
   function register(manifest, handler) {
@@ -73,13 +78,14 @@ export function createGateway({approved = [], delegations = {}, audit = () => {}
       catch { session.subs.delete(route.op.id) }
     }
   }
-  async function run(session, request, caller, stack = [], parent) {
+  async function run(session, request, caller, stack = [], parent, dependencies = new Map()) {
     let traceId = parent?.traceId ?? randomUUID()
     let op, record, code = 'OK'
     try {
       if (!sessions.has(session)) fail('UNAUTHORIZED','session')
       const prepared = grants.prepare(operations(),request,caller)
       op = prepared.operation
+      if (!parent && internal.has(op.id)) fail('FORBIDDEN','operation')
       if (!parent && prepared.traceId && /^[\w.-]{1,100}$/.test(prepared.traceId)) traceId = prepared.traceId
       const route = routes.get(op.id)
       const controller = new AbortController()
@@ -90,7 +96,8 @@ export function createGateway({approved = [], delegations = {}, audit = () => {}
           fail('FORBIDDEN','operation')
         }
       }
-      record = {route, caller, controller, session}
+      if (parent) dependencies.set(route, caller)
+      record = {route, caller, controller, session, dependencies:parent ? undefined : dependencies}
       pending.add(record)
       const context = Object.freeze({
         userId: caller.userId, workspaceId: caller.workspaceId, taskId: caller.taskId,
@@ -103,7 +110,7 @@ export function createGateway({approved = [], delegations = {}, audit = () => {}
           if (!targets.get(op.id)?.has(target.id) || !Array.isArray(permissions) ||
               permissions.some(p => !op.permissions.includes(p) || p === 'local-admin')) fail('FORBIDDEN','delegation')
           return run(session,next,{...caller,local:false,delegatedPermissions:[...permissions]},
-            [...stack,op.id],context)
+            [...stack,op.id],context,dependencies)
         },
       })
       try {
@@ -136,6 +143,7 @@ export function createGateway({approved = [], delegations = {}, audit = () => {}
       call(request) { return run(session, request, caller) },
       subscribe(id, send) {
         if (!sessions.has(session)) fail('UNAUTHORIZED','session')
+        if (internal.has(id)) fail('FORBIDDEN','operation')
         const route = routes.get(id)
         if (!route) fail('METHOD_NOT_FOUND','operationId')
         grants.authorize(route.op,caller)
