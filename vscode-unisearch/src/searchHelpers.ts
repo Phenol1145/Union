@@ -883,3 +883,141 @@ export function computeRetinaCanvasSize(
         dpr: safeDpr,
     }
 }
+
+// ---------- Controlled Search & Offline Index Helpers (#88) ----------
+
+export const FORBIDDEN_NETWORK_BYPASS_KEYS = [
+    'bypassFlowEngine',
+    'directFetch',
+    'rawFetch',
+    'fetchFn',
+    'externalUrl',
+    'unproxied',
+    'directNetwork',
+] as const
+
+export class ControlledSearchError extends Error {
+    public readonly code: string
+    public readonly details?: Record<string, unknown>
+
+    constructor(code: string, message: string, details?: Record<string, unknown>) {
+        super(message)
+        this.name = 'ControlledSearchError'
+        this.code = code
+        this.details = details
+    }
+}
+
+export interface OfflineSearchIndexItem {
+    readonly id: string
+    readonly origin: 'offline-index' | 'flowengine-web'
+    readonly docId: string
+    readonly title: string
+    readonly authors: readonly string[]
+    readonly page: number
+    readonly anchor: string
+    readonly snippet: string
+    readonly sourcePath?: string
+    readonly sourceUrl?: string
+    readonly digest: string
+    readonly tags: readonly string[]
+    readonly indexedAt: number
+}
+
+export interface OfflineSearchHit {
+    readonly id: string
+    readonly origin: 'offline-index' | 'flowengine-web'
+    readonly docId: string
+    readonly title: string
+    readonly authors: readonly string[]
+    readonly page: number
+    readonly anchor: string
+    readonly snippet: string
+    readonly sourcePath?: string
+    readonly sourceUrl?: string
+    readonly digest: string
+    readonly tags: readonly string[]
+    readonly score: number
+}
+
+export function assertNoDirectNetworkBypass(options: Record<string, unknown> | null | undefined): void {
+    if (!options || typeof options !== 'object') return
+    for (const key of FORBIDDEN_NETWORK_BYPASS_KEYS) {
+        if (key in options && options[key] !== undefined && options[key] !== false) {
+            throw new ControlledSearchError(
+                'DIRECT_NETWORK_BYPASS_FORBIDDEN',
+                `安全边界禁止未经 FlowEngine 的直连网络请求参数 (${key})`,
+                { forbiddenKey: key },
+            )
+        }
+    }
+}
+
+export function validateSafeSearchUrl(rawUrl: string): string {
+    let parsed: URL
+    try {
+        parsed = new URL(String(rawUrl ?? '').trim())
+    } catch {
+        throw new ControlledSearchError('INVALID_INPUT', '无效的检索结果 URL')
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new ControlledSearchError('INVALID_INPUT', `不支持的检索协议: ${parsed.protocol}`)
+    }
+    if (parsed.username || parsed.password) {
+        throw new ControlledSearchError('INVALID_INPUT', '检索结果 URL 禁止包含内嵌凭据')
+    }
+    return parsed.toString()
+}
+
+export function queryOfflineIndex(
+    items: readonly OfflineSearchIndexItem[],
+    rawQuery: string,
+    options: { readonly limit?: number; readonly origin?: 'offline-index' | 'flowengine-web' } = {},
+): readonly OfflineSearchHit[] {
+    if (typeof rawQuery !== 'string') {
+        throw new ControlledSearchError('INVALID_INPUT', '检索词必须为字符串')
+    }
+    const query = rawQuery.trim()
+    if (query.length > 256) {
+        throw new ControlledSearchError('INVALID_INPUT', '检索词长度不能超过 256 个字符')
+    }
+    const limit = options.limit ?? 50
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+        throw new ControlledSearchError('INVALID_INPUT', 'limit 必须为 1..100 之间的整数')
+    }
+    const needle = query.toLowerCase()
+    const matches: OfflineSearchHit[] = []
+    for (const item of items) {
+        if (options.origin && item.origin !== options.origin) continue
+        const titleHit = item.title.toLowerCase().includes(needle)
+        const snippetHit = item.snippet.toLowerCase().includes(needle)
+        const tagHit = item.tags.some((t) => t.toLowerCase().includes(needle))
+        const authorHit = item.authors.some((a) => a.toLowerCase().includes(needle))
+        const pathHit = (item.sourcePath ?? '').toLowerCase().includes(needle)
+        if (!needle || titleHit || snippetHit || tagHit || authorHit || pathHit) {
+            const score =
+                (titleHit ? 3 : 0) +
+                (snippetHit ? 2 : 0) +
+                (tagHit ? 1 : 0) +
+                (authorHit ? 1 : 0) +
+                (pathHit ? 1 : 0)
+            matches.push({
+                id: item.id,
+                origin: item.origin,
+                docId: item.docId,
+                title: item.title,
+                authors: item.authors,
+                page: item.page,
+                anchor: item.anchor,
+                snippet: item.snippet,
+                ...(item.sourcePath ? { sourcePath: item.sourcePath } : {}),
+                ...(item.sourceUrl ? { sourceUrl: item.sourceUrl } : {}),
+                digest: item.digest,
+                tags: item.tags,
+                score,
+            })
+        }
+    }
+    matches.sort((a, b) => b.score - a.score || a.page - b.page || a.id.localeCompare(b.id))
+    return Object.freeze(matches.slice(0, limit))
+}

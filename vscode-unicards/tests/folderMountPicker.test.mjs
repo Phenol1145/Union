@@ -22,7 +22,10 @@ const {
     buildExternalMountRegisterPayload,
     buildFolderMountModeItems,
     buildUniStorageFolderItems,
+    discoverUniStorageAvailability,
     isUniStorageInstalled,
+    registerWorkingDirMount,
+    resolveUniStorageMountQuery,
 } = require('/tmp/unicards-test-folder-picker/folderMountPicker.js')
 
 test('folderMountPicker: isUniStorageInstalled detects union.unistorage and union.unimaterials', () => {
@@ -130,4 +133,44 @@ test('package.json: contributes unianki.workingDir and unianki.selectWorkingDir 
         m => m.command === 'unianki.selectWorkingDir' && m.when === 'view == unianki.templates',
     )
     assert.ok(viewTitle)
+})
+
+test('folderMountPicker: capability discovery distinguishes disabled/unauthorized/RPC failure and deduplicates mounts', async () => {
+    const disabled = discoverUniStorageAvailability({
+        getModule: id => (id === 'union.unistorage' ? { id, state: 'disabled', enabled: false } : undefined),
+    })
+    assert.equal(disabled.available, false)
+    assert.equal(disabled.reasonCode, 'UNISTORAGE_DISABLED')
+    assert.equal(disabled.alternativeAction.mode, 'external')
+
+    const disabledRes = await resolveUniStorageMountQuery(disabled, async () => ({ mounts: [] }))
+    assert.equal(disabledRes.ok, false)
+    assert.equal(disabledRes.errorCode, 'UNISTORAGE_DISABLED')
+    assert.equal(disabledRes.fallbackMode, 'external')
+
+    const unauth = discoverUniStorageAvailability({
+        getModule: id => (id === 'union.unistorage' ? { id, state: 'active', enabled: true } : undefined),
+        hasCapability: () => false,
+    })
+    assert.equal(unauth.available, false)
+    assert.equal(unauth.reasonCode, 'UNISTORAGE_UNAUTHORIZED')
+
+    const okAvail = discoverUniStorageAvailability({
+        getModule: id => (id === 'union.unistorage' ? { id, state: 'active', enabled: true } : undefined),
+        hasCapability: () => true,
+    })
+    assert.equal(okAvail.available, true)
+    const rpcFail = await resolveUniStorageMountQuery(okAvail, async () => {
+        throw new Error('ECONNREFUSED')
+    })
+    assert.equal(rpcFail.ok, false)
+    assert.equal(rpcFail.errorCode, 'UNISTORAGE_RPC_FAILED')
+
+    const first = registerWorkingDirMount([], '/tmp/anki-ws/')
+    assert.equal(first.status, 'mounted')
+    assert.equal(first.deduplicated, false)
+    const dup = registerWorkingDirMount(first.mounts, '/tmp/anki-ws')
+    assert.equal(dup.status, 'duplicate')
+    assert.equal(dup.deduplicated, true)
+    assert.equal(dup.mounts.length, 1)
 })

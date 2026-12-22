@@ -45,7 +45,10 @@ import {
   buildExternalMountRegisterPayload,
   buildFolderMountModeItems,
   buildManagedFolderCandidates,
+  discoverUniStorageAvailability,
   isUniStorageInstalled,
+  registerWorkingDirMount,
+  resolveUniStorageMountQuery,
 } from '../src/folderMountHelper.js';
 
 const pkgRoot = path.resolve(__dirname, '..');
@@ -293,5 +296,46 @@ describe('Purified UniPapers extension contract', () => {
     expect(extSrc).toContain("buildExternalMountRegisterPayload(selectedDir, 'unipapers')");
     expect(extSrc).toContain(".call('storage', 'mounts.add'");
     expect(extSrc).toContain('.catch(() => null)');
+  });
+
+  it('discovers UniStorage via optional capabilities and surfaces explicit degraded/duplicate states', async () => {
+    const disabledAvail = discoverUniStorageAvailability({
+      getModule: (id) => (id === 'union.unistorage' ? { id, state: 'disabled', enabled: false } : undefined),
+    });
+    expect(disabledAvail.available).toBe(false);
+    expect(disabledAvail.status).toBe('disabled');
+    expect(disabledAvail.reasonCode).toBe('UNISTORAGE_DISABLED');
+    expect(disabledAvail.alternativeAction.mode).toBe('external');
+
+    const disabledQuery = await resolveUniStorageMountQuery(disabledAvail, async () => ({ mounts: [], zones: [] }));
+    expect(disabledQuery.ok).toBe(false);
+    expect(disabledQuery.errorCode).toBe('UNISTORAGE_DISABLED');
+    expect(disabledQuery.fallbackMode).toBe('external');
+
+    const unauthAvail = discoverUniStorageAvailability({
+      getModule: (id) => (id === 'union.unistorage' ? { id, state: 'active', enabled: true } : undefined),
+      hasCapability: () => false,
+    });
+    expect(unauthAvail.status).toBe('unauthorized');
+    expect(unauthAvail.reasonCode).toBe('UNISTORAGE_UNAUTHORIZED');
+
+    const okAvail = discoverUniStorageAvailability({
+      getModule: (id) => (id === 'union.unistorage' ? { id, state: 'active', enabled: true } : undefined),
+      hasCapability: () => true,
+    });
+    expect(okAvail.available).toBe(true);
+    const rpcErrQuery = await resolveUniStorageMountQuery(okAvail, async () => {
+      throw new Error('403 Forbidden: missing storage grant');
+    });
+    expect(rpcErrQuery.ok).toBe(false);
+    expect(rpcErrQuery.errorCode).toBe('UNISTORAGE_UNAUTHORIZED');
+
+    const m1 = registerWorkingDirMount([], '/tmp/papers-dir/');
+    expect(m1.status).toBe('mounted');
+    expect(m1.deduplicated).toBe(false);
+    const m2 = registerWorkingDirMount(m1.mounts, '/tmp/papers-dir');
+    expect(m2.status).toBe('duplicate');
+    expect(m2.deduplicated).toBe(true);
+    expect(m2.mounts).toHaveLength(1);
   });
 });
