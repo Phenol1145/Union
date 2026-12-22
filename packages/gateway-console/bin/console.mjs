@@ -24,8 +24,20 @@ import {
   assertNoCliNameConflict,
 } from '@uni/platform-contracts'
 import {
+  inspectUiInstallation,
+  installUi,
+  planUiInstall,
+  planUiRemove,
+  removeUi,
+  rollbackUi,
+  setUiEnabled,
+} from '@uni/gateway-packages/ui'
+import {
+  DEFAULT_DIST_UI_DIR,
   checkHealth,
+  cleanupStaleState,
   getDaemonStatus,
+  launchUi,
   requestConsole,
   restartDaemon,
   startConsole,
@@ -84,6 +96,11 @@ const CODE_TO_EXIT = Object.freeze({
   NO_CHANGES: EXIT_CODES.PLAN_ERROR,
   UI_NOT_ATTACHED: EXIT_CODES.UI_MISSING,
   UI_ASSETS_MISSING: EXIT_CODES.UI_MISSING,
+  UI_DISABLED: EXIT_CODES.UI_MISSING,
+  UI_NOT_INSTALLED: EXIT_CODES.UI_MISSING,
+  DAEMON_NOT_RUNNING: EXIT_CODES.NOT_RUNNING,
+  UNTRUSTED_UI_PACKAGE: EXIT_CODES.SECURITY,
+  INVALID_UI_MANIFEST: EXIT_CODES.SECURITY,
   NOT_FOUND: EXIT_CODES.NOT_FOUND,
   NOT_INSTALLED: EXIT_CODES.NOT_FOUND,
   NO_PREVIOUS: EXIT_CODES.NOT_FOUND,
@@ -146,6 +163,7 @@ const KNOWN_COMMANDS = Object.freeze([
   'logs',
   'trace',
   'link',
+  'ui',
 ])
 
 const COMMAND_HELP = Object.freeze({
@@ -184,6 +202,7 @@ const COMMAND_HELP = Object.freeze({
   logs: 'logs [--output FILE] [--force] — Read or export redacted audit/event logs',
   trace: 'trace [--scope JSON] < scope.json — Query protected caller/workspace/task correlation trace (local CLI only)',
   link: 'link — Issue a one-time management UI launch link (requires --with-ui)',
+  ui: 'ui <status|install|enable|disable|remove|rollback|revoke|open> [DIR] [--source-dir DIR] [--expected-digest SHA256] [--plan-digest SHA256] [--ttl S|--ttl-ms MS] [--yes|--no|--dry-run|--cancel] [--start] [--no-browser] [--json] — Manage optional UniGateway UI lifecycle',
 })
 
 function fail(code, message, extra = {}) {
@@ -219,7 +238,16 @@ function recoveryHint(code) {
     case 'UI_ASSETS_MISSING':
       return 'Optional Management UI assets (dist-ui/ or public/) are not installed. Omit --with-ui for headless mode, or install the optional UI bundle and pass --ui-dir if needed.'
     case 'UI_NOT_ATTACHED':
-      return 'Daemon is running in headless mode. Restart with --with-ui (requires optional UI assets) to open or issue browser launch links.'
+      return 'Daemon is running in headless mode. Restart with --with-ui (requires optional UI assets) or run `ui install --yes` to attach optional UI.'
+    case 'UI_NOT_INSTALLED':
+      return 'Optional Management UI is not installed in this state directory. Run `ui install --yes` first.'
+    case 'UI_DISABLED':
+      return 'Optional Management UI is installed but disabled. Run `ui enable --yes` to re-enable it.'
+    case 'DAEMON_NOT_RUNNING':
+      return "Start the local UniGateway daemon with 'start' or pass --start to 'ui open'."
+    case 'UNTRUSTED_UI_PACKAGE':
+    case 'INVALID_UI_MANIFEST':
+      return 'Management UI manifest or hygiene verification failed. Use a trusted unigateway.management-ui bundle.'
     case 'PLAN_EXPIRED':
     case 'STALE_PLAN':
     case 'PLAN_CONFLICT':
@@ -260,12 +288,25 @@ function readPackageVersion() {
 function resolveUiCandidates(uiDir) {
   if (uiDir) return [resolve(uiDir)]
   return [
-    fileURLToPath(new URL('../public', import.meta.url)),
     fileURLToPath(new URL('../dist-ui', import.meta.url)),
+    fileURLToPath(new URL('../public', import.meta.url)),
   ]
 }
 
-function inspectOptionalUi(uiDir) {
+function inspectOptionalUi(uiDir, stateDir) {
+  if (!uiDir && stateDir) {
+    const installed = inspectUiInstallation(stateDir, { verify: false })
+    if (installed.installed) {
+      return {
+        installed: true,
+        enabled: installed.enabled,
+        uiVersion: installed.version,
+        bundleDigest: installed.bundleDigest,
+        generation: installed.generation,
+        source: 'installed',
+      }
+    }
+  }
   for (const dir of resolveUiCandidates(uiDir)) {
     const index = join(dir, 'index.html')
     const app = join(dir, 'app.js')
@@ -532,6 +573,7 @@ function printHelp(subcommand, asJson, uiInfo) {
       '  probe [ID] [--strict] | connect REMOTE | disconnect REMOTE\n' +
       '  grant JSON | revoke GRANT_ID | revoke --all --yes | client JSON --output FILE [--force]\n' +
       '  logs [--output FILE] [--force] | trace [--scope JSON] < scope.json | link\n' +
+      '  ui <status|install|enable|disable|remove|rollback|revoke|open> [DIR] [--yes|--no|--dry-run] [--start]\n' +
       `Reserved UniDataEngine commands (never claimed): ${RESERVED_DATA_ENGINE_COMMANDS.join(', ')}\n` +
       `Optional Management UI: ${uiInfo.installed ? 'installed' : 'not installed (headless CLI fully operational)'}`,
   )
@@ -788,6 +830,10 @@ async function main() {
       open: { type: 'boolean' },
       'with-ui': { type: 'boolean' },
       'ui-dir': { type: 'string' },
+      'source-dir': { type: 'string' },
+      'expected-digest': { type: 'string' },
+      start: { type: 'boolean' },
+      'no-browser': { type: 'boolean' },
       daemon: { type: 'boolean', short: 'd' },
       foreground: { type: 'boolean' },
       config: { type: 'string' },
@@ -811,7 +857,8 @@ async function main() {
     },
   })
 
-  const uiInfo = inspectOptionalUi(values['ui-dir'])
+  const stateDir = resolve(values['state-dir'] ?? process.env.UNI_CONSOLE_STATE_DIR ?? join(homedir(), '.union', 'console'))
+  const uiInfo = inspectOptionalUi(values['ui-dir'], stateDir)
   const asJson = values.json === true
 
   if (values.help) {
@@ -839,7 +886,6 @@ async function main() {
     return
   }
 
-  const stateDir = resolve(values['state-dir'] ?? process.env.UNI_CONSOLE_STATE_DIR ?? join(homedir(), '.union', 'console'))
   const configFile = values.config ?? process.env.UNI_GATEWAY_CONFIG
   const withUi = values['with-ui'] === true
   const port = parsePort(values.port, '--port')
@@ -953,6 +999,188 @@ async function main() {
     const status = await getDaemonStatus(stateDir)
     console.log(JSON.stringify({ ...status, optionalUi: uiInfo }))
     return
+  }
+
+  if (rawAction === 'ui') {
+    const [sub = 'status', ...rest] = args
+    const uiSubcommands = ['status', 'install', 'enable', 'disable', 'remove', 'rollback', 'revoke', 'open']
+    if (!uiSubcommands.includes(sub)) {
+      fail('UNKNOWN_COMMAND', `Unknown ui subcommand: ${sub}`)
+    }
+    if (sub !== 'install' && rest.length > 0) {
+      fail('INVALID_REQUEST', `ui ${sub} takes no extra positional arguments`)
+    }
+    if (sub === 'install' && rest.length > 1) {
+      fail('INVALID_REQUEST', 'ui install accepts at most one source directory path')
+    }
+
+    if (sub === 'status') {
+      const inspection = inspectUiInstallation(stateDir, { verify: true })
+      const daemonState = await cleanupStaleState(stateDir)
+      let liveStatus = null
+      if (daemonState.running) {
+        try {
+          liveStatus = await getDaemonStatus(stateDir)
+        } catch {
+          liveStatus = null
+        }
+      }
+      console.log(
+        JSON.stringify({
+          installed: inspection.installed,
+          enabled: inspection.enabled,
+          verified: inspection.verified,
+          attached: liveStatus ? Boolean(liveStatus.uiAttached) : false,
+          daemonRunning: daemonState.running,
+          mode: liveStatus?.mode ?? (inspection.installed && inspection.enabled ? 'with-ui' : 'headless'),
+          version: inspection.version,
+          bundleDigest: inspection.bundleDigest,
+          generation: inspection.generation,
+          previous: inspection.previous
+            ? { version: inspection.previous.version, bundleDigest: inspection.previous.bundleDigest }
+            : null,
+          error: inspection.error,
+          stateRoot: stateDir,
+        }),
+      )
+      return
+    }
+
+    if (sub === 'open') {
+      const launched = await launchUi({
+        stateDir,
+        startIfStopped: values.start === true,
+        configFile,
+        port,
+        rpcPort,
+        openBrowser: values['no-browser'] !== true,
+      })
+      if (!launched.launched) {
+        fail(launched.code ?? 'UI_NOT_ATTACHED', launched.guidance ?? launched.code, {
+          exitCode: exitCodeFor(launched.code),
+        })
+      }
+      console.log(
+        JSON.stringify({
+          launched: true,
+          reused: launched.reused,
+          startedDaemon: launched.startedDaemon,
+          instanceId: launched.instanceId,
+          pid: launched.pid,
+          origin: launched.origin,
+          stateRoot: launched.stateRoot,
+          browserOpened: launched.browserOpened,
+          ...(launched.browserError ? { browserError: launched.browserError } : {}),
+        }),
+      )
+      return
+    }
+
+    if (values.no || values.cancel) {
+      fail('CANCELLED', `ui ${sub} cancelled by user; no changes were made`)
+    }
+
+    const daemonState = await cleanupStaleState(stateDir)
+
+    if (sub === 'install') {
+      const defaultDist = existsSync(DEFAULT_DIST_UI_DIR) ? DEFAULT_DIST_UI_DIR : undefined
+      const sourceDir = rest[0] ?? values['source-dir'] ?? values['ui-dir'] ?? defaultDist
+      if (!sourceDir || !existsSync(sourceDir)) {
+        fail(
+          'UI_ASSETS_MISSING',
+          'Optional Management UI bundle not found. Pass --source-dir DIR or install a verified unigateway.management-ui bundle.',
+        )
+      }
+      const expectedDigest = values['expected-digest']
+      const plan = daemonState.running
+        ? await requestConsole(stateDir, 'plan.preview', [
+            'ui-install',
+            { sourceDir, ...(expectedDigest ? { expectedDigest } : {}) },
+          ])
+        : planUiInstall({ stateDir, sourceDir, expectedDigest, ttlMs })
+      if (values['plan-digest'] && values['plan-digest'] !== plan.planDigest) {
+        fail('PLAN_CONFLICT', 'Plan digest mismatch')
+      }
+      if (values['dry-run']) {
+        console.log(JSON.stringify({ dryRun: true, applied: false, daemonRunning: daemonState.running, plan }))
+        return
+      }
+      const confirmed = await confirmInteractive(`Install optional UniGateway UI (${plan.to ?? 'latest'})?`, values)
+      if (!confirmed) {
+        fail('CANCELLED', 'ui install cancelled by user; no changes were made')
+      }
+      const result = daemonState.running
+        ? await requestConsole(stateDir, 'ui.install', [
+            { planId: plan.planId, sourceDir, ...(expectedDigest ? { expectedDigest } : {}) },
+          ])
+        : installUi({ stateDir, sourceDir, expectedDigest, plan, confirm: plan.planId })
+      console.log(JSON.stringify({ applied: true, daemonRunning: daemonState.running, plan, ...result }))
+      return
+    }
+
+    if (sub === 'remove') {
+      const plan = daemonState.running
+        ? await requestConsole(stateDir, 'plan.preview', ['ui-remove'])
+        : planUiRemove({ stateDir, ttlMs })
+      if (values['plan-digest'] && values['plan-digest'] !== plan.planDigest) {
+        fail('PLAN_CONFLICT', 'Plan digest mismatch')
+      }
+      if (values['dry-run']) {
+        console.log(JSON.stringify({ dryRun: true, applied: false, daemonRunning: daemonState.running, plan }))
+        return
+      }
+      const confirmed = await confirmInteractive('Remove optional UniGateway UI?', values)
+      if (!confirmed) {
+        fail('CANCELLED', 'ui remove cancelled by user; no changes were made')
+      }
+      const result = daemonState.running
+        ? await requestConsole(stateDir, 'ui.remove', [{ planId: plan.planId }])
+        : removeUi({ stateDir, plan, confirm: plan.planId })
+      console.log(JSON.stringify({ applied: true, daemonRunning: daemonState.running, plan, ...result }))
+      return
+    }
+
+    if (sub === 'enable' || sub === 'disable' || sub === 'rollback') {
+      if (values['dry-run']) {
+        console.log(
+          JSON.stringify({
+            dryRun: true,
+            applied: false,
+            action: `ui.${sub}`,
+            daemonRunning: daemonState.running,
+            current: inspectUiInstallation(stateDir, { verify: false }),
+          }),
+        )
+        return
+      }
+      const confirmed = await confirmInteractive(`Execute ui ${sub}?`, values)
+      if (!confirmed) {
+        fail('CANCELLED', `ui ${sub} cancelled by user; no changes were made`)
+      }
+      const result = daemonState.running
+        ? await requestConsole(stateDir, `ui.${sub}`, [{ confirm: true }])
+        : sub === 'enable'
+          ? setUiEnabled({ stateDir, enabled: true })
+          : sub === 'disable'
+            ? setUiEnabled({ stateDir, enabled: false })
+            : rollbackUi({ stateDir })
+      console.log(JSON.stringify({ applied: true, daemonRunning: daemonState.running, ...result }))
+      return
+    }
+
+    if (sub === 'revoke') {
+      if (values['dry-run']) {
+        console.log(JSON.stringify({ dryRun: true, applied: false, action: 'ui.revoke', daemonRunning: daemonState.running }))
+        return
+      }
+      const confirmed = await confirmInteractive('Revoke all active browser UI sessions and launch links?', values)
+      if (!confirmed) {
+        fail('CANCELLED', 'ui revoke cancelled by user; no changes were made')
+      }
+      const result = await requestConsole(stateDir, 'ui.revoke', [{ sessionsOnly: true }])
+      console.log(JSON.stringify({ applied: true, ...result }))
+      return
+    }
   }
 
   if (rawAction === 'health') {

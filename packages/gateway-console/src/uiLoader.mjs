@@ -10,7 +10,7 @@ import {
   installUi,
   planUiInstall,
   verifyUiBundle,
-} from '../../gateway-packages/src/uiInstall.mjs'
+} from '@uni/gateway-packages/ui'
 import { cleanupStaleState, readPrivateDiscovery, startDaemon, statePaths } from './daemon.mjs'
 import { check } from './management.mjs'
 

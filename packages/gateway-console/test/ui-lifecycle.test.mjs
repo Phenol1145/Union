@@ -13,17 +13,61 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { startConsole, requestConsole, stopDaemon, getDaemonStatus } from '@uni/gateway-console'
+import { spawn } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import {
+  DEFAULT_DIST_UI_DIR,
+  getDaemonStatus,
+  launchUi,
+  loadUiBundle,
+  requestConsole,
+  startConsole,
+  stopDaemon,
+} from '@uni/gateway-console'
 import {
   computeUiBundleDigest,
   inspectUiInstallation,
   installUi,
-  planUiInstall,
-  removeUi,
-  setUiEnabled,
-} from '../../gateway-packages/src/uiInstall.mjs'
-import { DEFAULT_DIST_UI_DIR, launchUi, loadUiBundle } from '../src/uiLoader.mjs'
+} from '@uni/gateway-packages/ui'
 import { data, environment } from './fixture.mjs'
+
+const cliBin = fileURLToPath(new URL('../bin/console.mjs', import.meta.url))
+
+async function runCli(args, { cwd = tmpdir(), env = {} } = {}) {
+  return new Promise((resolveRun, rejectRun) => {
+    const child = spawn(process.execPath, [cliBin, ...args], {
+      cwd,
+      env: { ...process.env, ...env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.setEncoding('utf8').on('data', c => { stdout += c })
+    child.stderr.setEncoding('utf8').on('data', c => { stderr += c })
+    child.on('error', rejectRun)
+    child.on('close', code => {
+      let json = null
+      let errorJson = null
+      try {
+        if (stdout.trim()) json = JSON.parse(stdout.trim())
+      } catch {
+        /* non-JSON stdout */
+      }
+      try {
+        if (stderr.trim()) errorJson = JSON.parse(stderr.trim().split('\n').at(-1))
+      } catch {
+        /* non-JSON diagnostic */
+      }
+      resolveRun({
+        code,
+        stdout: stdout.trim(),
+        stderr: stderr.trim(),
+        json,
+        errorJson,
+      })
+    })
+  })
+}
 
 function sha256Hex(bytes) {
   return createHash('sha256').update(bytes).digest('hex')
@@ -724,4 +768,125 @@ test('standalone launcher (launchUi) reuses single daemon, avoids 2nd stateDir, 
   assert.equal(disabledLaunch.reused, true)
   assert.equal(disabledLaunch.code, 'UI_DISABLED')
   assert.equal(disabledLaunch.instanceId, firstLaunch.instanceId)
+})
+
+test('CLI `ui` subcommands wire status, install, open, revoke, disable, enable, rollback, and remove with #106 exit codes', async t => {
+  const { dir, stateDir, configFile } = environment(t)
+  t.after(async () => {
+    try {
+      await stopDaemon(stateDir)
+    } catch {
+      /* ignore */
+    }
+  })
+
+  const cli = args => runCli(['--state-dir', stateDir, ...args], { cwd: dir })
+  const v2Src = join(dir, 'cli-ui-2.1.1')
+  buildSyntheticUiBundle(v2Src, { version: '2.1.1', marker: 'cli-v211' })
+
+  // 1. Help & initial status
+  const helpUi = await cli(['help', 'ui', '--json'])
+  assert.equal(helpUi.code, 0)
+  assert.equal(helpUi.json.command, 'ui')
+
+  const badSub = await cli(['ui', 'bogus'])
+  assert.equal(badSub.code, 2)
+  assert.equal(badSub.errorJson.error, 'UNKNOWN_COMMAND')
+
+  const st0 = await cli(['ui', 'status'])
+  assert.equal(st0.code, 0)
+  assert.equal(st0.json.installed, false)
+  assert.equal(st0.json.daemonRunning, false)
+
+  // 2. `ui open` while daemon is stopped without `--start` fails exit 3 without creating state files
+  const openStopped = await cli(['ui', 'open', '--no-browser'])
+  assert.equal(openStopped.code, 3)
+  assert.equal(openStopped.errorJson.error, 'DAEMON_NOT_RUNNING')
+
+  // 3. Offline `ui install` confirmation / cancel / dry-run / plan-digest mismatch / --yes
+  assert.equal((await cli(['ui', 'install'])).code, 6)
+  assert.equal((await cli(['ui', 'install', '--no'])).code, 6)
+  const dryInstall = await cli(['ui', 'install', '--dry-run'])
+  assert.equal(dryInstall.code, 0)
+  assert.equal(dryInstall.json.dryRun, true)
+  assert.equal(dryInstall.json.applied, false)
+  assert.equal((await cli(['ui', 'status'])).json.installed, false)
+
+  const badDigest = await cli(['ui', 'install', '--plan-digest', '0'.repeat(64), '--yes'])
+  assert.equal(badDigest.code, 7)
+  assert.equal(badDigest.errorJson.error, 'PLAN_CONFLICT')
+
+  const offlineInstall = await cli(['ui', 'install', '--yes'])
+  assert.equal(offlineInstall.code, 0, offlineInstall.stderr)
+  assert.equal(offlineInstall.json.applied, true)
+  assert.equal(offlineInstall.json.version, '2.1.0')
+
+  // 4. `ui open --start --no-browser` starts detached daemon without printing sensitive #nonce, then reuses it
+  const openStart = await cli(['ui', 'open', '--start', '--config', configFile, '--no-browser'])
+  assert.equal(openStart.code, 0, openStart.stderr)
+  assert.equal(openStart.json.launched, true)
+  assert.equal(openStart.json.startedDaemon, true)
+  assert.ok(!openStart.stdout.includes('#'))
+
+  const openReuse = await cli(['ui', 'open', '--no-browser'])
+  assert.equal(openReuse.code, 0, openReuse.stderr)
+  assert.equal(openReuse.json.reused, true)
+  assert.equal(openReuse.json.startedDaemon, false)
+  assert.equal(openReuse.json.pid, openStart.json.pid)
+  assert.equal(openReuse.json.instanceId, openStart.json.instanceId)
+  assert.ok(!openReuse.stdout.includes('#'))
+
+  // 5. Online `ui install` upgrade -> `ui revoke` -> `ui rollback` -> `ui disable` -> `ui enable` -> `ui remove`
+  const onlineUpg = await cli(['ui', 'install', v2Src, '--yes'])
+  assert.equal(onlineUpg.code, 0, onlineUpg.stderr)
+  assert.equal(onlineUpg.json.version, '2.1.1')
+
+  const linkRes = await cli(['link'])
+  assert.equal(linkRes.code, 0)
+  const nonce = new URL(linkRes.json.url).hash.slice(1)
+  const { token } = await (
+    await fetch(openStart.json.origin + '/session', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + nonce, origin: openStart.json.origin },
+    })
+  ).json()
+
+  assert.equal((await cli(['ui', 'revoke'])).code, 6)
+  const revoked = await cli(['ui', 'revoke', '--yes'])
+  assert.equal(revoked.code, 0)
+  assert.equal(revoked.json.invalidatedSessions, 1)
+  assert.equal(
+    (await fetch(openStart.json.origin + '/manage', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'status', args: [] }),
+    })).status,
+    401,
+  )
+
+  const rb = await cli(['ui', 'rollback', '--yes'])
+  assert.equal(rb.code, 0, rb.stderr)
+  assert.equal(rb.json.version, '2.1.0')
+
+  const dis = await cli(['ui', 'disable', '--yes'])
+  assert.equal(dis.code, 0)
+  assert.equal(dis.json.uiAttached, false)
+  const openDisabled = await cli(['ui', 'open', '--no-browser'])
+  assert.equal(openDisabled.code, 8)
+  assert.equal(openDisabled.errorJson.error, 'UI_DISABLED')
+
+  const en = await cli(['ui', 'enable', '--yes'])
+  assert.equal(en.code, 0)
+  assert.equal(en.json.uiAttached, true)
+
+  assert.equal((await cli(['ui', 'remove'])).code, 6)
+  const rm = await cli(['ui', 'remove', '--yes'])
+  assert.equal(rm.code, 0, rm.stderr)
+  assert.equal(rm.json.installed, false)
+  assert.equal(rm.json.uiAttached, false)
+
+  const stFinal = await cli(['ui', 'status'])
+  assert.equal(stFinal.code, 0)
+  assert.equal(stFinal.json.installed, false)
+  assert.equal(stFinal.json.daemonRunning, true)
 })
