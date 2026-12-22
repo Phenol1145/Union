@@ -675,6 +675,61 @@ export function isUniStorageInstalled(getExtension: (id: string) => unknown): bo
     return Boolean(getExtension('union.unistorage') || getExtension('union.unimaterials'))
 }
 
+export interface UniStorageAvailabilityResult {
+    readonly available: boolean
+    readonly reasonCode: 'ok' | 'unistorage-disabled' | 'unistorage-missing'
+    readonly prompt: string
+    readonly mountModes: FolderMountModeItem[]
+}
+
+/**
+ * Resolve UniStorage availability inside the single-host capability registry (falling back
+ * to extension probe when running standalone) and produce a clear prompt when absent.
+ */
+export function resolveUniStorageHostAvailability(opts: {
+    readonly hasModule?: (moduleId: string) => boolean
+    readonly isModuleEnabled?: (moduleId: string) => boolean
+    readonly hasCapability?: (moduleId: string, capability: string) => boolean
+    readonly getExtension?: (id: string) => unknown
+}): UniStorageAvailabilityResult {
+    let installed = false
+    let enabled = false
+
+    if (opts.hasModule) {
+        installed = opts.hasModule('union.unistorage') || opts.hasModule('unistorage')
+        const capOk = opts.hasCapability
+            ? opts.hasCapability('union.unistorage', 'workspace.fs') || opts.hasCapability('unistorage', 'workspace.fs')
+            : true
+        const enabledOk = opts.isModuleEnabled
+            ? opts.isModuleEnabled('union.unistorage') || opts.isModuleEnabled('unistorage')
+            : true
+        enabled = installed && capOk && enabledOk
+    } else if (opts.getExtension) {
+        installed = isUniStorageInstalled(opts.getExtension)
+        enabled = installed
+    }
+
+    if (enabled) {
+        return {
+            available: true,
+            reasonCode: 'ok',
+            prompt: 'UniStorage 已就绪，可选择受管 Workspace 目录或外部文件夹。',
+            mountModes: buildFolderMountModeItems(true),
+        }
+    }
+
+    const reasonCode = installed ? 'unistorage-disabled' : 'unistorage-missing'
+    const prompt = installed
+        ? 'UniStorage 模块在当前工作区已停用，无法浏览受管 Workspace 目录；请先在 Union 插件管理中启用 UniStorage，或改用「挂载外部文件夹」。'
+        : '当前宿主未安装或未启用 UniStorage 模块，已切换为仅支持「挂载外部文件夹」。'
+    return {
+        available: false,
+        reasonCode,
+        prompt,
+        mountModes: buildFolderMountModeItems(false),
+    }
+}
+
 /**
  * Build top-level folder mount mode QuickPick items.
  * When UniStorage is not installed, only the external folder option is returned.

@@ -612,3 +612,74 @@ export function pinnedCell(cell: LabNotebookCell | undefined) {
     }
     return {projectId:ref.projectId, tensorId:ref.tensorId, elementId:ref.elementId, revision:ref.revision}
 }
+
+export interface PinnedLabCellInput {
+    readonly projectId?: unknown
+    readonly tensorId?: unknown
+    readonly elementId?: unknown
+    readonly revision?: unknown
+    readonly formatKind?: unknown
+    readonly language?: unknown
+}
+
+export interface ValidatedPinnedLabCell {
+    readonly projectId: string
+    readonly tensorId: string
+    readonly elementId: string
+    readonly revision: number
+    readonly language: 'js' | 'javascript'
+}
+
+export class LabHelperError extends Error {
+    public readonly code: string
+    constructor(code: string, message: string) {
+        super(message)
+        this.name = 'LabHelperError'
+        this.code = code
+    }
+}
+
+/**
+ * Validate a pinned-revision UniLab code cell before FlowEngine submission.
+ * - Rejects non-code cells (`formatKind !== 'code'`)
+ * - Rejects unpinned (`'live'`, `0`, negative, non-integer) revisions (`PINNED_REVISION_REQUIRED`)
+ * - Rejects unsupported languages (`python`, `bash`, etc.) (`UNSUPPORTED_LANGUAGE`)
+ */
+export function validatePinnedLabCell(input: PinnedLabCellInput): ValidatedPinnedLabCell {
+    const projectId = typeof input.projectId === 'string' ? input.projectId.trim() : ''
+    const tensorId = typeof input.tensorId === 'string' ? input.tensorId.trim() : ''
+    const elementId = typeof input.elementId === 'string' ? input.elementId.trim() : ''
+    if (!projectId || !tensorId || !elementId) {
+        throw new LabHelperError('INVALID_INPUT', 'Code cell requires non-empty projectId, tensorId, and elementId.')
+    }
+    if (input.formatKind !== 'code') {
+        throw new LabHelperError('INVALID_INPUT', `Only formatKind="code" cells can run; got ${String(input.formatKind)}.`)
+    }
+    if (typeof input.revision !== 'number' || !Number.isSafeInteger(input.revision) || input.revision < 1) {
+        throw new LabHelperError('PINNED_REVISION_REQUIRED', 'UniLab requires a fixed positive integer revision; "live" or unpinned revisions are rejected.')
+    }
+    const rawLang = typeof input.language === 'string' && input.language.trim()
+        ? input.language.trim().toLowerCase()
+        : 'javascript'
+    if (rawLang !== 'js' && rawLang !== 'javascript') {
+        throw new LabHelperError('UNSUPPORTED_LANGUAGE', `Unsupported code cell language "${rawLang}"; only js/javascript are allowed in FlowEngine.`)
+    }
+    return {
+        projectId,
+        tensorId,
+        elementId,
+        revision: input.revision,
+        language: rawLang,
+    }
+}
+
+/**
+ * Explicitly reject any attempt to bypass UniFlowEngine via local terminal, shell, or MatrixRunner.
+ */
+export function rejectLocalShellBypass(target = 'local-terminal'): never {
+    const clean = String(target ?? 'local-terminal').replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 80)
+    throw new LabHelperError(
+        'FORBIDDEN',
+        `Local terminal/shell execution (${clean}) is forbidden in UniLab; submit pinned revisions via UniFlowEngine.`,
+    )
+}

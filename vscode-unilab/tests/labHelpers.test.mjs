@@ -266,3 +266,47 @@ it('packages only approved fixed cell coordinates and drops the source',()=>{
     assert.throws(()=>helpers.pinnedCell({...cell,metadata:{}}))
     assert.throws(()=>helpers.pinnedCell({...cell,metadata:{unionCell:{...ref,revision:'live'}}}))
 })
+
+describe('Pinned revision validation and local shell bypass guard', () => {
+  it('validates pinned js/javascript cells and rejects live/non-code/unsupported languages', () => {
+    const valid = helpers.validatePinnedLabCell({
+      projectId: 'p1',
+      tensorId: 'book',
+      elementId: 'cell-1',
+      revision: 2,
+      formatKind: 'code',
+      language: 'js',
+    })
+    assert.deepEqual(valid, {
+      projectId: 'p1',
+      tensorId: 'book',
+      elementId: 'cell-1',
+      revision: 2,
+      language: 'js',
+    })
+
+    assert.throws(
+      () => helpers.validatePinnedLabCell({ projectId: 'p1', tensorId: 'book', elementId: 'c', revision: 'live', formatKind: 'code', language: 'javascript' }),
+      (err) => err.code === 'PINNED_REVISION_REQUIRED',
+    )
+    assert.throws(
+      () => helpers.validatePinnedLabCell({ projectId: 'p1', tensorId: 'book', elementId: 'c', revision: 0, formatKind: 'code', language: 'javascript' }),
+      (err) => err.code === 'PINNED_REVISION_REQUIRED',
+    )
+    assert.throws(
+      () => helpers.validatePinnedLabCell({ projectId: 'p1', tensorId: 'book', elementId: 'c', revision: 1, formatKind: 'code', language: 'python' }),
+      (err) => err.code === 'UNSUPPORTED_LANGUAGE',
+    )
+    assert.throws(
+      () => helpers.validatePinnedLabCell({ projectId: 'p1', tensorId: 'book', elementId: 'c', revision: 1, formatKind: 'markdown', language: 'javascript' }),
+      (err) => err.code === 'INVALID_INPUT',
+    )
+  })
+
+  it('rejects any local shell/terminal bypass with FORBIDDEN', () => {
+    assert.throws(
+      () => helpers.rejectLocalShellBypass('bash -c id'),
+      (err) => err.code === 'FORBIDDEN',
+    )
+  })
+})

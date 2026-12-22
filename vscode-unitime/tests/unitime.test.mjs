@@ -488,3 +488,27 @@ describe('package.json manifest declarations', () => {
         assert.equal(pkg.contributes.configuration.properties['unitime.timeZone'].default, '')
     })
 })
+
+describe('helpers.buildTimerSettlementId', () => {
+    it('produces deterministic cross-window settlement IDs and rejects empty sessionId', () => {
+        const s1 = helpers.buildTimerSettlementId({
+            workspaceId: 'ws-1',
+            sessionId: 'pom-42',
+            slotIndex: 0,
+            segmentId: 'pom-f1',
+            action: 'nextSegment',
+        })
+        const s2 = helpers.buildTimerSettlementId({
+            workspaceId: 'ws-1',
+            sessionId: 'pom-42',
+            slotIndex: 0,
+            segmentId: 'pom-f1',
+            action: 'nextSegment',
+        })
+        assert.equal(s1, s2)
+        assert.equal(s1, 'settle:ws-1:pom-42:0:pom-f1:nextSegment')
+        assert.throws(() =>
+            helpers.buildTimerSettlementId({ workspaceId: 'ws-1', sessionId: '  ', slotIndex: 0 }),
+        )
+    })
+})

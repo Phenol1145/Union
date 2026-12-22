@@ -344,3 +344,26 @@ export function isReadOnlyRpcMethod(method: string | undefined): boolean {
     if (!method) return true
     return READ_ONLY_METHOD_RE.test(method.trim())
 }
+
+/**
+ * Build a deterministic, collision-resistant settlement identifier for a timer segment/session
+ * so multiple VS Code windows recovering the same timer record converge on the exact same
+ * settlement key (`settlementCount === 1`).
+ */
+export function buildTimerSettlementId(params: {
+    readonly workspaceId: string
+    readonly sessionId: string
+    readonly slotIndex: number
+    readonly segmentId?: string | null
+    readonly action?: 'nextSegment' | 'stop'
+}): string {
+    const ws = String(params.workspaceId || 'default').trim()
+    const sid = String(params.sessionId || '').trim()
+    if (!sid) {
+        throw new Error('Timer settlement requires a non-empty sessionId.')
+    }
+    const slot = Number.isSafeInteger(params.slotIndex) && params.slotIndex >= 0 ? params.slotIndex : 0
+    const seg = params.segmentId ? String(params.segmentId).trim() : 'free'
+    const action = params.action === 'stop' ? 'stop' : 'nextSegment'
+    return `settle:${ws}:${sid}:${slot}:${seg}:${action}`
+}
