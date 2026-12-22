@@ -151,15 +151,16 @@ def main() -> int:
             page.keyboard.press("Alt+2")
             page.get_by_test_id("literature-doc-workspace").wait_for(state="visible")
 
-            # 6. Command palette (Ctrl+K) + missing-module prompt (unichem)
+            # 6. Command palette (Ctrl+K) + live UniChem module (lazy 3D scene)
             page.keyboard.press("Control+k")
             page.get_by_test_id("workbench-command-palette").wait_for(state="visible")
             cmd_input = page.get_by_test_id("workbench-command-input")
             cmd_input.fill("unichem")
             page.get_by_test_id("cmd-item-mod-unichem").wait_for(state="visible")
             page.keyboard.press("Enter")
-            page.get_by_test_id("missing-module-prompt").wait_for(state="visible")
-            assert "union.unichem" in page.get_by_test_id("missing-module-prompt").inner_text()
+            page.get_by_test_id("unichem-panel").wait_for(state="visible", timeout=15000)
+            assert page.get_by_test_id("unichem-lazy-hint").is_visible()
+            assert "union.unichem" in page.get_by_test_id("active-module-ext").inner_text()
 
             # 7. Disabled module prompt + re-enable
             page.get_by_test_id("module-catalog-btn").click()
