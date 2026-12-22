@@ -33,7 +33,8 @@ export const useDatasetStore = defineStore('datasets', () => {
           const local = await db.datasets.orderBy('updatedAt').reverse().toArray()
           datasets.value = local
           for (const item of local) {
-            void vol.saveDataset('tables', item.id, item)
+            const {tensorBinding: _binding, ...data} = item
+            void vol.saveDataset('tables', item.id, data)
           }
         }
       } else {
@@ -86,7 +87,8 @@ export const useDatasetStore = defineStore('datasets', () => {
       try {
         const vol = activeDatasetVol()
         if (vol) {
-          await vol.saveDataset('tables', dataset.id, snapshot)
+          const {tensorBinding: _binding, ...data} = snapshot
+          await vol.saveDataset('tables', dataset.id, data)
         }
         await db.datasets.put(snapshot)
       } catch (error) {
@@ -187,6 +189,7 @@ export const useDatasetStore = defineStore('datasets', () => {
     dataset.columns = dataset.columns.filter(c => c.id !== columnId)
     for (const row of dataset.rows) {
       delete row.cells[columnId]
+      if (row.cellTypes) delete row.cellTypes[columnId]
     }
     touch(dataset)
   }

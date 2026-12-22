@@ -306,7 +306,7 @@ export function normalizeDatasetCategory(raw: unknown): DatasetCategory | null {
 }
 
 export async function listDatasets<T = unknown>(category: DatasetCategory): Promise<T[]> {
-    const items = await gatewayClient().dataset.list({ category })
+    const items = await gatewayClient().dataset.list({ category, ...(category === 'tables' && {includeTensor: true}) })
     return Array.isArray(items) ? (items as T[]) : []
 }
 

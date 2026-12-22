@@ -43,13 +43,18 @@
               <button class="ds-row-del" title="删除行" @click="store.removeRow(dataset.id, row.id)">✕</button>
             </td>
             <td v-for="(column, c) in dataset.columns" :key="column.id">
-              <input
+              <textarea
                 :ref="(el) => setCellRef(row.id, column.id, el)"
+                :rows="cellLines(row, column.id)"
+                wrap="off"
+                :data-kind="row.cellTypes?.[column.id]?.kind"
+                :title="row.cellTypes?.[column.id] ? '多行编辑，Enter 换行，Shift+Enter 保存' : undefined"
+                @dblclick="startEdit(row.id, column.id)"
                 :value="isEditing(row.id, column.id) ? draft : (row.cells[column.id] ?? '')"
                 :readonly="!isEditing(row.id, column.id)"
                 :class="{ 'ds-cell-editing': isEditing(row.id, column.id) }"
                 spellcheck="false"
-                @input="draft = ($event.target as HTMLInputElement).value"
+                @input="draft = ($event.target as HTMLTextAreaElement).value"
                 @keydown="handleCellKeydown($event, r, c, row.id, column.id)"
                 @focus="focusedCell = cellKey(row.id, column.id)"
                 @blur="commitEdit(row.id, column.id)"
@@ -66,7 +71,7 @@
 
     <div class="ds-editor-footer">
       <button class="ds-add-row" @click="store.addRow(dataset.id)">＋ 添加行</button>
-      <span class="ds-editor-hint">布局：hjkl/方向键 移动 · Space/F2 编辑 · Enter 下插行 · Tab 右插列 ｜ 编辑：Shift+Enter 保存 · Esc 放弃</span>
+      <span class="ds-editor-hint">布局：hjkl/方向键 移动 · Space/F2 编辑 · Enter 下插行 · Tab 右插列 ｜ 多行编辑：Enter 换行 · Shift+Enter 保存 · Esc 放弃</span>
     </div>
   </div>
 </template>
@@ -76,6 +81,7 @@ import { ref, computed, nextTick } from 'vue'
 import { useDatasetStore } from '@/stores/datasetStore'
 import { useMapStore } from '@/stores/mapStore'
 import { countViewUsages } from '@/services/tableViews'
+import type { DatasetRow } from '@/types'
 
 const props = defineProps<{
   datasetId: string
@@ -118,12 +124,17 @@ function colLabel(index: number): string {
 
 // ---------- 单元格双模式状态机（与思维导图同构：布局态移动/结构操作，编辑态改内容） ----------
 
-const cellKey = (rowId: string, colId: string) => `${rowId}:${colId}`
-const cellRefs = new Map<string, HTMLInputElement>()
+function cellLines(row: DatasetRow, columnId: string) {
+  const text = isEditing(row.id, columnId) ? draft.value : row.cells[columnId]
+  return Math.min(7, String(text ?? '').split(/\r\n?|\n/).length)
+}
+
+const cellKey = (rowId: string, colId: string) => JSON.stringify([rowId, colId])
+const cellRefs = new Map<string, HTMLTextAreaElement>()
 
 function setCellRef(rowId: string, colId: string, el: unknown) {
   const key = cellKey(rowId, colId)
-  if (el) cellRefs.set(key, el as HTMLInputElement)
+  if (el) cellRefs.set(key, el as HTMLTextAreaElement)
   else cellRefs.delete(key)
 }
 
@@ -144,6 +155,7 @@ function cellValue(rowId: string, colId: string): string {
 }
 
 function startEdit(rowId: string, colId: string) {
+  if (isEditing(rowId, colId)) return
   draft.value = cellValue(rowId, colId)
   editingCell.value = cellKey(rowId, colId)
   nextTick(() => {
@@ -154,7 +166,12 @@ function startEdit(rowId: string, colId: string) {
 
 function commitEdit(rowId: string, colId: string) {
   if (editingCell.value !== cellKey(rowId, colId)) return
-  if (dataset.value) store.setCell(dataset.value.id, rowId, colId, draft.value)
+  const previous = cellValue(rowId, colId)
+  if (dataset.value && draft.value !== previous) {
+    // Textareas normalize newlines to LF. Preserve the source's CRLF convention when editing.
+    const value = previous.includes('\r\n') ? draft.value.replace(/\r?\n/g, '\r\n') : draft.value
+    store.setCell(dataset.value.id, rowId, colId, value)
+  }
   editingCell.value = null
 }
 
@@ -168,7 +185,7 @@ function cancelEdit(refocus = true) {
 function moveFocus(deltaRow: number, deltaCol: number) {
   const ds = dataset.value
   if (!ds || !ds.rows.length || !ds.columns.length) return
-  const [rowId, colId] = (editingCell.value ?? focusedCell.value ?? '').split(':')
+  const [rowId, colId] = JSON.parse(editingCell.value ?? focusedCell.value ?? '[]')
   const r = ds.rows.findIndex(x => x.id === rowId)
   const c = ds.columns.findIndex(x => x.id === colId)
   if (r < 0 || c < 0) return
@@ -183,9 +200,11 @@ function handleCellKeydown(event: KeyboardEvent, rowIndex: number, colIndex: num
   const ds = dataset.value
   if (!ds) return
 
-  // —— 编辑态：Enter / Shift+Enter 保存退出（单行单元格，两者等价）；Esc 由对话框捕获层处理 ——
+  // 代码、公式及已有多行内容可继续换行，Shift+Enter 提交。
   if (isEditing(rowId, colId)) {
     if (event.key === 'Enter') {
+      const row = ds.rows[rowIndex]
+      if (!event.shiftKey && (row?.cellTypes?.[colId] || /[\r\n]/.test(draft.value))) return
       event.preventDefault()
       event.stopPropagation()
       commitEdit(rowId, colId)
@@ -335,7 +354,20 @@ defineExpose({ handleEsc })
   max-width: 280px;
 }
 
-.ds-grid input {
+.ds-grid textarea {
+  display: block;
+  resize: vertical;
+  line-height: 19px;
+  font-family: inherit;
+  tab-size: 4;
+}
+
+.ds-grid textarea[data-kind] {
+  font-family: monospace;
+  min-width: 220px;
+}
+
+.ds-grid :is(input, textarea) {
   width: 100%;
   border: none;
   background: transparent;
@@ -346,19 +378,19 @@ defineExpose({ handleEsc })
   box-sizing: border-box;
 }
 
-.ds-grid input:focus {
+.ds-grid :is(input, textarea):focus {
   background: rgba(59, 130, 246, 0.06);
   box-shadow: inset 0 0 0 2px var(--color-primary);
 }
 
 /* 布局态只读格子的聚焦提示（不进入编辑，仅表示焦点位置） */
-.ds-grid input[readonly]:focus {
+.ds-grid textarea[readonly]:focus {
   box-shadow: inset 0 0 0 2px var(--color-border);
   background: var(--color-bg-secondary);
 }
 
 /* 编辑态高亮 */
-.ds-grid input.ds-cell-editing {
+.ds-grid textarea.ds-cell-editing {
   background: rgba(59, 130, 246, 0.1);
   box-shadow: inset 0 0 0 2px var(--color-primary);
 }

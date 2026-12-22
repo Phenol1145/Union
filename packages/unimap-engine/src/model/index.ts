@@ -49,6 +49,9 @@ export interface PointerRefSpec {
     params?: Record<string, unknown>
 }
 
+// 只在带类型的表格视图中记录渲染信息。原始单元格始终是文本，旧文件无需迁移。
+export type TableCellType = { kind: 'formula' } | { kind: 'code'; language: string }
+
 // 节点扩展数据
 export interface NodeData {
     note?: string
@@ -68,8 +71,8 @@ export interface NodeData {
     /** Original inline fence including delimiters, indentation and line endings. */
     codeFence?: string
     codeBlock?: { path: string; language: string; startLine: number; lines: string[]; source?: string }
-    table?: { header: string[]; rows: string[][] }
-    tableView?: { datasetId: string; rowIds: string[]; columnIds: string[] }
+    table?: { header: string[]; rows: string[][]; cellTypes?: (TableCellType | null)[][] }
+    tableView?: { datasetId: string; rowIds: string[]; columnIds: string[]; cell?: true; elements?: (string | null)[][]; revision?: number }
     graphView?: {
         graphId: string
         definition?: string

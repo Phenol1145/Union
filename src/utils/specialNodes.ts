@@ -1,6 +1,7 @@
 import type { MindMapNode, NodeData } from '@/types'
 import { previewCode, sliceContent } from '@/services/codeViews'
 import { extractMathFormula } from './latex'
+import { hasCellMath } from './tableCell'
 
 /**
  * 特殊节点（表格/代码块/公式）的判定与共享几何。
@@ -10,7 +11,7 @@ import { extractMathFormula } from './latex'
 // ---------- 判定 ----------
 
 export function isTableNode(node: MindMapNode): boolean {
-    return Array.isArray(node.data?.table?.header)
+    return !!node.data?.tableView?.cell || Array.isArray(node.data?.table?.header)
 }
 
 export function isCodeNode(node: MindMapNode): boolean {
@@ -120,6 +121,7 @@ export const TABLE_CELL_PAD_X = 12
 
 export interface TableGeometry {
     colWidths: number[]
+    rowHeights: number[]
     width: number
     height: number
     rowCount: number // 含表头
@@ -137,26 +139,42 @@ function estimateCellWidth(text: string): number {
 }
 
 export function getTableGeometry(node: MindMapNode): TableGeometry | null {
-    const table = node.data?.table
+    const compact = node.data?.tableView?.cell
+    const table = node.data?.table ?? (compact ? { header: [''], rows: [['']] } : undefined)
     if (!table || !Array.isArray(table.header)) return null
     const colCount = Math.max(1, table.header.length)
     const rows = table.rows || []
-
+    const rowCount = rows.length + 1
+    const rowHeights = new Array<number>(rowCount).fill(TABLE_ROW_HEIGHT)
     const colWidths: number[] = []
     for (let c = 0; c < colCount; c++) {
-        let max = estimateCellWidth(table.header[c] ?? '')
-        for (const row of rows) {
-            max = Math.max(max, estimateCellWidth(row?.[c] ?? ''))
+        const min = compact ? 230 : TABLE_MIN_COL_WIDTH
+        let width = Math.min(TABLE_MAX_COL_WIDTH, estimateCellWidth(table.header[c] ?? '') + TABLE_CELL_PAD_X * 2)
+        for (const [r, row] of rows.entries()) {
+            const value = row?.[c] ?? ''
+            const type = table.cellTypes?.[r]?.[c]
+            if (type?.kind === 'code') {
+                const lines = sliceContent(value).lines
+                const longest = lines.reduce((max, line) => Math.max(max, estimateCellWidth(line)), 0)
+                width = Math.max(width, 160, Math.min(CODE_MAX_WIDTH, longest + 38))
+                rowHeights[r + 1] = Math.max(rowHeights[r + 1], Math.min(CODE_MAX_HEIGHT, 36 + lines.length * CODE_LINE_HEIGHT))
+            } else if (type?.kind === 'formula' || (node.data?.tableView && hasCellMath(value))) {
+                const size = mathGeometry(value)
+                width = Math.max(width, size.width)
+                rowHeights[r + 1] = Math.max(rowHeights[r + 1], size.height)
+            } else {
+                width = Math.max(width, Math.min(TABLE_MAX_COL_WIDTH, estimateCellWidth(value) + TABLE_CELL_PAD_X * 2))
+            }
         }
-        colWidths.push(Math.min(TABLE_MAX_COL_WIDTH, Math.max(TABLE_MIN_COL_WIDTH, max + TABLE_CELL_PAD_X * 2)))
+        colWidths.push(Math.max(min, width))
     }
 
     const width = colWidths.reduce((a, b) => a + b, 0) + 2
-    const rowCount = rows.length + 1
-    const height = rowCount * TABLE_ROW_HEIGHT + 2
+    const height = rowHeights.reduce((a, b) => a + b, 0) + 2
 
     return {
         colWidths,
+        rowHeights,
         width,
         height,
         rowCount,
@@ -166,9 +184,9 @@ export function getTableGeometry(node: MindMapNode): TableGeometry | null {
             for (let c = 0; c < col; c++) x += colWidths[c]
             return {
                 x,
-                y: 1 + row * TABLE_ROW_HEIGHT,
+                y: 1 + rowHeights.slice(0, row).reduce((a, b) => a + b, 0),
                 width: colWidths[col] ?? TABLE_MIN_COL_WIDTH,
-                height: TABLE_ROW_HEIGHT,
+                height: rowHeights[row] ?? TABLE_ROW_HEIGHT,
             }
         },
     }
@@ -308,7 +326,11 @@ function estimateMathLineWidth(line: string): number {
 
 /** 公式节点尺寸（布局、拖拽包围盒与画布渲染共用） */
 export function getMathGeometry(node: MindMapNode): { width: number; height: number } {
-    const formula = extractMathFormula(node.text || '')
+    return mathGeometry(node.text || '')
+}
+
+function mathGeometry(text: string): { width: number; height: number } {
+    const formula = extractMathFormula(text)
     if (!formula) {
         return { width: MATH_MIN_WIDTH, height: MATH_MIN_HEIGHT }
     }

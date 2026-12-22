@@ -252,3 +252,18 @@ test('reordering the table preserves booleans, zero, explicit null, absent cells
   grid.press('ArrowDown',true)
   assert.deepEqual(grid.save().rows,[rows[1],rows[0],rows[2]])
 })
+
+for (const [name,raw,match] of [
+  ['fraction',String.raw`\frac{a}{b}`,/mfrac/],
+  ['local macro',String.raw`\newcommand{\sample}[1]{\sqrt{#1}}\sample{x}`,/sqrt/],
+  ['malformed formula',String.raw`\frac{a}{`,/katex-error.*title=/],
+]) test('formula cell and preview keep identical KaTeX output for '+name,()=>{
+  const grid=table([{ id:'x',cells:{a:raw,b:''},cellTypes:{a:{kind:'formula'}} }])
+  const cell=grid.find('.cell[data-r="x"][data-c="a"]')
+  const rendered=cell.parentElement.querySelector('.cell-math-display').innerHTML
+  assert.match(rendered,match)
+  cell.focus()
+  grid.press('F2',false)
+  assert.equal(grid.find('.ds-preview-body').innerHTML,rendered)
+  assert.equal(grid.save().rows[0].cells.a,raw)
+})

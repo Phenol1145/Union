@@ -126,17 +126,18 @@
               :height="node.height"
             >
               <div xmlns="http://www.w3.org/1999/xhtml" class="table-node">
-                <table class="tn-table">
+                <LinkedTableView v-if="node.node.data?.tableView" :node="node.node" />
+                <table v-else class="tn-table">
                   <thead>
                     <tr>
                       <th
                         v-for="(h, c) in node.node.data!.table!.header"
                         :key="c"
-                        :title="node.node.data?.tableView ? '表视图（只读）：双击节点调整选取' : '双击编辑；＋从该列延伸'"
+                        title="双击编辑；＋从该列延伸"
                         @dblclick.stop="startCellEdit(node, 0, c)"
                       >
                         <span class="tn-cell-text">{{ h }}</span>
-                        <button v-if="!node.node.data?.tableView" class="tn-add" title="从该列延伸子节点" @click.stop="handleCellAddChild(node, 0, c)">＋</button>
+                        <button class="tn-add" title="从该列延伸子节点" @click.stop="handleCellAddChild(node, 0, c)">＋</button>
                         <span v-if="anchorCount(node.node, 0, c)" class="tn-badge">{{ anchorCount(node.node, 0, c) }}</span>
                       </th>
                     </tr>
@@ -146,11 +147,11 @@
                       <td
                         v-for="(_, c) in row"
                         :key="c"
-                        :title="node.node.data?.tableView ? '表视图（只读）' : '双击编辑；＋从该格延伸'"
+                        title="双击编辑；＋从该格延伸"
                         @dblclick.stop="startCellEdit(node, r + 1, c)"
                       >
                         <span class="tn-cell-text">{{ row[c] }}</span>
-                        <button v-if="!node.node.data?.tableView" class="tn-add" title="从该格延伸子节点" @click.stop="handleCellAddChild(node, r + 1, c)">＋</button>
+                        <button class="tn-add" title="从该格延伸子节点" @click.stop="handleCellAddChild(node, r + 1, c)">＋</button>
                         <span v-if="anchorCount(node.node, r + 1, c)" class="tn-badge">{{ anchorCount(node.node, r + 1, c) }}</span>
                       </td>
                     </tr>
@@ -286,7 +287,7 @@
             >
               <div xmlns="http://www.w3.org/1999/xhtml" class="tn-controls">
                 <template v-if="node.node.data?.tableView">
-                  <span class="tn-view-tag">表视图</span>
+                  <span class="tn-view-tag">{{ node.node.data.tableView.cell ? '单元格' : '表视图' }}</span>
                   <button title="调整行/列选取" @click.stop="viewPicker = { mode: 'edit', nodeId: node.id }">编辑选取</button>
                   <button title="打开数据库编辑数据" @click.stop="openDatasetManager">数据集</button>
                 </template>
@@ -832,7 +833,8 @@ import { createRefNode, createRefTree, isVaultScoped } from '@/services/vault'
 import { enabledLanguages, scoreLanguage } from '@/utils/highlight'
 import { useDatasetStore } from '@/stores/datasetStore'
 import { useGraphStore } from '@/stores/graphStore'
-import { materializeViewTable, syncDocumentViewNodes } from '@/services/tableViews'
+import { bindView, materializeViewTable, parseCellViewUri, syncDocumentViewNodes, type TableViewDef } from '@/services/tableViews'
+import LinkedTableView from './LinkedTableView.vue'
 import { materializeCodeBlock, syncDocumentCodeViews } from '@/services/codeViews'
 import { materializeExcerpt, syncDocumentExcerptViews } from '@/services/literatureViews'
 import { documentKey } from '@/services/dirtyTracker'
@@ -1699,7 +1701,7 @@ function openViewPicker(relation: 'sibling' | 'child') {
   viewPicker.value = { mode: 'insert', relation }
 }
 
-function handleViewPickerConfirm(payload: { datasetId: string; rowIds: string[]; columnIds: string[] }) {
+function handleViewPickerConfirm(payload: TableViewDef) {
   const picker = viewPicker.value
   viewPicker.value = null
   if (!picker) return
@@ -3171,6 +3173,22 @@ function performNodePaste(clipboardData: DataTransfer | null): boolean {
   }
 
   if (parsed?.kind === 'text') {
+    const view = parseCellViewUri(parsed.text)
+    if (view) {
+      const datasets = useDatasetStore()
+      const data = datasets.byId(view.datasetId)
+      const bound = data && bindView(data,view)
+      const table = materializeViewTable(data, bound ?? view)
+      const node = mapStore.addChild(targetId, parsed.text)
+      if (!node) return false
+      node.data = { ...node.data, tableView: bound ?? view, table }
+      lastClipboardOp.paste = Date.now()
+      setKeymapMessage(table ? '已引用单元格' : '已保留单元格引用，正在查找来源')
+      // A copied cell may be newer than the last dataset-change notification.
+      if (datasets.loaded) void datasets.reloadFromVault()
+      else void datasets.load()
+      return true
+    }
     const added = mapStore.addChild(targetId, parsed.text)
     if (!added) return false
     lastClipboardOp.paste = Date.now()

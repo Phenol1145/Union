@@ -14,6 +14,7 @@ export type {
     NodeStyle,
     LiteratureSource,
     NodeData,
+    TableCellType,
     NodeSummary,
     MindMapNode,
     LayoutType,
@@ -92,7 +93,7 @@ export {
 } from '@uni/unimap-engine/sdk'
 
 // 本文件内部也使用引擎的 LiteratureSource
-import type { LiteratureSource } from '@uni/unimap-engine'
+import type { LiteratureSource, TableCellType } from '@uni/unimap-engine'
 
 // Wave 1 增量类型化编辑：扩展 MindMapNode.data 共享契约字段（.um 经 ::data(...) 自动无损持久化）
 declare module '@uni/unimap-engine' {
@@ -119,9 +120,11 @@ export interface DatasetColumn {
 export interface DatasetRow {
     id: string
     cells: Record<string, string>
+    cellTypes?: Record<string, TableCellType>
 }
 
 export interface Dataset {
+    tensorBinding?: {revision: number; elements: {rowId:string;columnId:string;elementId:string}[]} | null
     id: string
     name: string
     columns: DatasetColumn[]

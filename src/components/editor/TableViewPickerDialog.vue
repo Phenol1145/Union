@@ -69,8 +69,15 @@
 
           <div class="tvp-footer">
             <button class="tvp-manage" @click="openManager">管理数据库…</button>
-            <span class="tvp-hint">展示顺序跟随数据集；视图随数据改动实时更新</span>
-            <button class="tvp-confirm" :disabled="!datasetId" @click="confirm">
+            <label v-if="single" class="tvp-hint">
+              <input v-model="asCell" type="checkbox"> 作为单元格引用
+            </label>
+            <span v-else class="tvp-hint">选中一行一列即可引用单元格，也可将单元格链接粘贴到画布</span>
+            <label v-if="current?.tensorBinding" class="tvp-hint">
+              <input v-model="pin" type="checkbox"> 固定当前版本 v{{ current.tensorBinding.revision }}
+            </label>
+            <span v-if="unavailable" role="status">元素已失效，请重新选择</span>
+            <button class="tvp-confirm" :disabled="!datasetId || !rowSel.size || !colSel.size" @click="confirm">
               {{ mode === 'insert' ? '插入' : '保存' }}
             </button>
           </div>
@@ -85,21 +92,26 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useDatasetStore } from '@/stores/datasetStore'
 import { beginSession, endSession, isImeComposing } from '@/services/editSession'
 import type { DatasetRow } from '@/types'
+import { bindView, type TableViewDef } from '@/services/tableViews'
 
 const props = defineProps<{
   mode: 'insert' | 'edit'
-  initial?: { datasetId: string; rowIds: string[]; columnIds: string[] }
+  initial?: TableViewDef
 }>()
 
 const emit = defineEmits<{
   close: []
-  confirm: [payload: { datasetId: string; rowIds: string[]; columnIds: string[] }]
+  confirm: [payload: TableViewDef]
 }>()
 
 const store = useDatasetStore()
 const datasetId = ref<string>('')
 const rowSel = ref<Set<string>>(new Set())
 const colSel = ref<Set<string>>(new Set())
+const single = computed(() => rowSel.value.size === 1 && colSel.value.size === 1)
+const pin = ref(props.initial?.revision !== undefined)
+const unavailable = ref(false)
+const asCell = ref(props.initial?.cell === true)
 
 const current = computed(() => store.datasets.find(d => d.id === datasetId.value) ?? null)
 const allRows = computed(() => !!current.value && rowSel.value.size === current.value.rows.length && current.value.rows.length > 0)
@@ -107,7 +119,7 @@ const allCols = computed(() => !!current.value && colSel.value.size === current.
 
 /** 行没有独立名称：取第一个非空单元格，否则「行 N」 */
 function rowLabel(row: DatasetRow): string {
-  const first = Object.values(row.cells).find(v => v && v.trim())
+  const first = Object.values(row.cells).find(v => typeof v === 'string' && v.trim())
   return first ? first.trim().slice(0, 24) : '（空行）'
 }
 
@@ -144,11 +156,23 @@ function selectDataset(id: string) {
 function confirm() {
   if (!datasetId.value || !current.value) return
   // 展示顺序跟随数据集顺序，不跟随勾选顺序
-  emit('confirm', {
+  const selected = {
     datasetId: datasetId.value,
+    ...(single.value && asCell.value ? { cell: true as const } : {}),
     rowIds: current.value.rows.filter(r => rowSel.value.has(r.id)).map(r => r.id),
     columnIds: current.value.columns.filter(c => colSel.value.has(c.id)).map(c => c.id),
-  })
+  }
+  const old = props.initial
+  const sameSelection = old?.datasetId === selected.datasetId &&
+    old.rowIds.length === selected.rowIds.length && old.rowIds.every(id => rowSel.value.has(id)) &&
+    old.columnIds.length === selected.columnIds.length && old.columnIds.every(id => colSel.value.has(id))
+  if (sameSelection && old?.elements && !bindView(current.value,old,pin.value)) {
+    unavailable.value = true
+    return
+  }
+  const bound = bindView(current.value,selected,pin.value)
+  if (!bound) { unavailable.value = true; return }
+  emit('confirm',bound)
 }
 
 function openManager() {

@@ -31,6 +31,7 @@ import type { DocNode } from '@uni/presentation';
 import { bake, DocExportError, reopenOffline, type DocExportOptions, type Target } from './docExport.js';
 
 export * from './docExport.js';
+export * from '../abstract/unique/index.js';
 export * from './directories.js';
 export * from './materialsStorage.js';
 

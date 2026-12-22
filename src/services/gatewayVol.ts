@@ -908,7 +908,7 @@ export const gatewayVol: GatewayVolBackend = {
     // ---------- Dataset 数据集直连 ----------
 
     async listDatasets<T = unknown>(category: GatewayDatasetCategory): Promise<T[]> {
-        const list = await gatewayRpc<unknown>('dataset', 'list', { category })
+        const list = await gatewayRpc<unknown>('dataset', 'list', { category, ...(category === 'tables' && {includeTensor: true}) })
         return Array.isArray(list) ? (list as T[]) : []
     },
 
