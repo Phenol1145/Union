@@ -28,6 +28,11 @@ import {
   normalizeModuleId,
 } from './migrationHooks.js'
 import { createSessionBridgeHostService } from './sessionHostService.js'
+import {
+  SubpluginManagerService,
+  type ManagerToggleOptions,
+} from '../manager/managerService.js'
+import { ManagerWebviewController } from '../manager/managerView.js'
 import type {
   CoexistenceWarning,
   CommandDispatchResult,
@@ -121,6 +126,8 @@ export class SingleHostKernel {
   #stateStore!: WorkspaceModuleStateStore
   #stateRouter!: IsolatedSubpluginStateRouter
   #sessionBridgeService!: ReturnType<typeof createSessionBridgeHostService>
+  #managerService!: SubpluginManagerService
+  #managerView!: ManagerWebviewController
   #coexistenceWarnings: readonly CoexistenceWarning[] = []
   #startupMs = 0
   #traceSeq = 0
@@ -276,6 +283,43 @@ export class SingleHostKernel {
       apiVersion: FRONTEND_SDK_API_VERSION,
       resourceBaseDir: this.#adapter.extensionPath,
       hostServices: combinedHostServices,
+    })
+
+    const frontendServices = this.#frontendServices
+    this.#managerService = new SubpluginManagerService({
+      extensionId: this.#adapter.extensionId,
+      version: this.#adapter.version,
+      get workspaceId() {
+        return frontendServices.bus.activeWorkspace.workspaceId
+      },
+      get workspaceLabel() {
+        return (
+          frontendServices.bus.activeWorkspace.label ||
+          frontendServices.bus.activeWorkspace.workspaceId
+        )
+      },
+      manifestReport: this.#manifestReport,
+      frontendHost: this.#frontendHost,
+      frontendServices: this.#frontendServices,
+      getModuleEntries: () => this.#moduleEntries,
+      isModuleDisabled: (shortId) => this.#stateStore.isDisabled(shortId),
+      getCoexistenceWarnings: () => this.#coexistenceWarnings,
+      getTextDocuments: () => this.#adapter.textDocuments,
+      performSetModuleEnabled: (modId, enabled, opts) =>
+        this.setModuleEnabled(modId, enabled, opts),
+      performRetryModule: (modId, trigger) => this.retryModule(modId, trigger),
+      onModuleCleanedUp: (modId) => {
+        this.#sessionBridgeService.disposeModule(modId)
+      },
+    })
+    this.#managerView = new ManagerWebviewController({
+      service: this.#managerService,
+      onFallbackOpenRequested: async () => {
+        const activeDoc = this.#adapter.activeTextEditor?.document
+        if (activeDoc) {
+          await this.#adapter.executeCommand('vscode.openWith', activeDoc.uri, 'default')
+        }
+      },
     })
   }
 
@@ -508,6 +552,34 @@ export class SingleHostKernel {
           const { canonicalId } = normalizeModuleId(String(moduleId ?? ''))
           return this.#frontendServices.modules.inspectDisableImpact(canonicalId)
         },
+      ],
+      ['union.manager.open', (opts?: unknown) => this.openManager((opts as { initialSelectedId?: string } | undefined) ?? undefined)],
+      ['union.manager.getStatus', () => this.#managerService.getSnapshot()],
+      ['union.manager.listModules', () => this.#managerService.listModules()],
+      [
+        'union.manager.inspectDisable',
+        (moduleId: unknown) => this.#managerService.inspectDisableImpact(String(moduleId ?? '')),
+      ],
+      [
+        'union.manager.inspectEnable',
+        (moduleId: unknown) => this.#managerService.inspectEnableImpact(String(moduleId ?? '')),
+      ],
+      [
+        'union.manager.setModuleEnabled',
+        (moduleId: unknown, enabled: unknown, opts?: unknown) =>
+          this.#managerService.setModuleEnabled(
+            String(moduleId ?? ''),
+            Boolean(enabled),
+            (opts as ManagerToggleOptions | undefined) ?? undefined,
+          ),
+      ],
+      [
+        'union.manager.retryModule',
+        (moduleId: unknown, trigger?: unknown) =>
+          this.#managerService.retryModule(
+            String(moduleId ?? ''),
+            typeof trigger === 'string' ? trigger : undefined,
+          ),
       ],
     ]
     for (const [cmdId, fn] of hostCommands) {
@@ -788,12 +860,20 @@ export class SingleHostKernel {
     options: { readonly cascade?: boolean } = {},
   ): Promise<void> {
     const { shortId, canonicalId } = normalizeModuleId(moduleId)
-    await this.#stateStore.setDisabled(shortId, !enabled)
-    await this.#adapter.executeCommand('setContext', `union.module.${shortId}.disabled`, !enabled)
 
     if (!enabled) {
-      await this.deactivateModule(canonicalId, { cascade: options.cascade ?? true })
+      const deactivated = await this.deactivateModule(canonicalId, { cascade: options.cascade ?? true })
+      const disabledTargets = new Set<string>([shortId])
+      for (const decId of deactivated) {
+        disabledTargets.add(normalizeModuleId(decId).shortId)
+      }
+      for (const targetShort of disabledTargets) {
+        await this.#stateStore.setDisabled(targetShort, true)
+        await this.#adapter.executeCommand('setContext', `union.module.${targetShort}.disabled`, true)
+      }
     } else {
+      await this.#stateStore.setDisabled(shortId, false)
+      await this.#adapter.executeCommand('setContext', `union.module.${shortId}.disabled`, false)
       if (this.#frontendServices.modules.getModule(canonicalId)) {
         this.#frontendServices.modules.enableModule(canonicalId)
       }
@@ -1172,6 +1252,17 @@ export class SingleHostKernel {
     }
   }
 
+  getManagerService(): SubpluginManagerService {
+    return this.#managerService
+  }
+
+  openManager(options: { readonly initialSelectedId?: string } = {}): VscodeWebviewPanelLike {
+    return this.#managerView.open(
+      (viewType, title, panelOpts) => this.#adapter.createWebviewPanel(viewType, title, panelOpts),
+      options,
+    )
+  }
+
   getIsolatedState(scope: {
     readonly userId: string
     readonly workspaceId: string
@@ -1256,6 +1347,7 @@ export class SingleHostKernel {
         // ignore dispose errors
       }
     }
+    this.#managerView.dispose()
     this.#sessionBridgeService.disposeAll()
     await this.#frontendHost.dispose().catch(() => {})
     await this.#frontendServices.dispose().catch(() => {})
