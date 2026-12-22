@@ -28,6 +28,7 @@ import {
   startDaemon,
   stopDaemon,
 } from '@uni/gateway-console'
+import { ensurePrivateDir } from '../src/daemon.mjs'
 import { data, environment } from './fixture.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -239,6 +240,26 @@ test('channel isolation enforces #104 validateChannelIsolation between business-
     assert.equal(res.status, 403, `expected 403 for browser calling ${forbiddenAction}`)
     assert.equal((await res.json()).error, 'LOCAL_CLI_ONLY')
   }
+
+  // Browser session MUST NOT invoke ui-install / ui-remove planning via plan / plan.preview
+  for (const uiPlanReq of [
+    { action: 'plan', args: ['ui-install'] },
+    { action: 'plan.preview', args: ['ui-install'] },
+    { action: 'plan', args: ['ui-remove'] },
+    { action: 'plan.preview', args: ['ui', 'install'] },
+    { action: 'plan.preview', args: ['ui', 'remove'] },
+    { apiVersion: 1, instanceId: withUi.instanceId, callerSurface: 'browser-ui', action: 'plan.preview', params: { target: 'ui', mode: 'install' } },
+  ]) {
+    const res = await fetch(withUi.origin + '/manage', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + browserToken, 'content-type': 'application/json' },
+      body: JSON.stringify(uiPlanReq),
+    })
+    assert.equal(res.status, 403, `expected 403 for browser UI plan ${JSON.stringify(uiPlanReq)}`)
+    assert.equal((await res.json()).error, 'LOCAL_CLI_ONLY')
+  }
+  const pendingCheck = await requestConsole(stateDir, 'plan.pending', [])
+  assert.equal(pendingCheck.pending, false)
 })
 
 test('detached background daemon survives parent shell exit, supports start/status/restart/stop and preserves engine autoStart/probe', async t => {
@@ -422,4 +443,13 @@ test('single-instance lock rejects duplicate/concurrent starts, isolates multipl
   await assert.rejects(requestConsole(envA.stateDir, 'status', []), { code: 'UNSAFE_STATE' })
   chmodSync(join(envA.stateDir, 'console.json'), 0o600)
   await openStart.close()
+
+  // Pre-existing 0o755 stateDir is rejected with UNSAFE_STATE by ensurePrivateDir and startConsole.
+  if (process.platform !== 'win32') {
+    const wideDir = join(envA.dir, 'precreated-0755-state')
+    mkdirSync(wideDir, { mode: 0o755 })
+    chmodSync(wideDir, 0o755)
+    assert.throws(() => ensurePrivateDir(wideDir), { code: 'UNSAFE_STATE' })
+    await assert.rejects(startConsole({ stateDir: wideDir, config: envA.config }), { code: 'UNSAFE_STATE' })
+  }
 })

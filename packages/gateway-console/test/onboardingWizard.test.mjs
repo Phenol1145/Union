@@ -597,6 +597,28 @@ test('negative: bad SHA-256 and bad Ed25519 signature reject bundle with UNVERIF
     err => err instanceof OnboardingContractError && err.code === 'UNVERIFIED_ARTIFACT',
   )
   assert.equal(existsSync(badHashState), false)
+
+  // 3) Empty config.keys must fail closed with UNVERIFIED_ARTIFACT (never report signatureVerified: true)
+  const noKeysState = join(fixture.dir, 'state-no-keys')
+  await assert.rejects(
+    detectOnboardingEnvironment({
+      stateDir: noKeysState,
+      config: { engines: fixture.config.engines, keys: {} },
+      bundlePath: fixture.bundlePath,
+    }),
+    err => err instanceof OnboardingContractError && err.code === 'UNVERIFIED_ARTIFACT',
+  )
+  await assert.rejects(
+    runNonInteractiveOnboarding({
+      stateDir: noKeysState,
+      config: { engines: fixture.config.engines, keys: {} },
+      bundlePath: fixture.bundlePath,
+      profile: 'knowledge',
+      yes: true,
+    }),
+    err => err instanceof OnboardingContractError && err.code === 'UNVERIFIED_ARTIFACT',
+  )
+  assert.equal(existsSync(noKeysState), false)
 })
 
 test('negative & recovery: mid-apply crash writes 0600 checkpoint and resume skips already-verified steps', async t => {

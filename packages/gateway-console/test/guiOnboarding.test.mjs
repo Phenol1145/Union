@@ -25,6 +25,7 @@ import {
   launchGuiOnboarding,
   loadOnboardingUiBundle,
   startGuiOnboardingServer,
+  startWorkbenchStaticServer,
 } from '../src/guiOnboarding.mjs'
 import {
   ONBOARDING_STATE_FILENAME,
@@ -900,4 +901,87 @@ with sync_playwright() as p:
   const resumedStatus = await getDaemonStatus(resumeDir)
   assert.equal(resumedStatus.running, true)
   assertNoSecretsInStateDir(resumeDir)
+})
+
+test('Gate 2 regressions: fail closed on empty config.keys, workbench Host/URI hardening, and package.json dist-onboarding packaging', async t => {
+  // 1. package.json files must include dist-onboarding
+  const pkgJson = JSON.parse(
+    readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+  )
+  assert.ok(Array.isArray(pkgJson.files) && pkgJson.files.includes('dist-onboarding'))
+
+  // 2. Empty config.keys must fail closed with UNVERIFIED_ARTIFACT in /api/import-bundle and /api/import-bundle-path
+  const fixture = makeSignedDataBundle(t)
+  const stateDir = join(fixture.dir, 'state-empty-keys')
+  const serverNoKeys = await startGuiOnboardingServer({
+    stateDir,
+    config: { keys: {}, engines: fixture.config.engines },
+    uiSourceDir: DEFAULT_DIST_UI_DIR,
+  })
+  t.after(() => serverNoKeys.close())
+
+  const sessRes = await fetch(serverNoKeys.origin + '/api/session', {
+    method: 'POST',
+    headers: { authorization: 'Bearer ' + serverNoKeys.nonce },
+  })
+  const { token } = await sessRes.json()
+
+  const uploadRes = await fetch(serverNoKeys.origin + '/api/import-bundle', {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer ' + token,
+      'content-type': 'application/octet-stream',
+      'x-bundle-filename': 'offline-data-bundle.json',
+    },
+    body: readFileSync(fixture.bundlePath),
+  })
+  assert.equal(uploadRes.status, 400)
+  const uploadBody = await uploadRes.json()
+  assert.equal(uploadBody.code, 'UNVERIFIED_ARTIFACT')
+
+  const pathImportRes = await fetch(serverNoKeys.origin + '/api/import-bundle-path', {
+    method: 'POST',
+    headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify({ bundlePath: fixture.bundlePath }),
+  })
+  assert.equal(pathImportRes.status, 400)
+  const pathImportBody = await pathImportRes.json()
+  assert.equal(pathImportBody.code, 'UNVERIFIED_ARTIFACT')
+  assert.equal(existsSync(stateDir), false)
+
+  // 3. startWorkbenchStaticServer enforces exact Host match and handles malformed % URI cleanly (400)
+  const wbDir = join(fixture.dir, 'wb-dist')
+  mkdirSync(wbDir, { recursive: true })
+  writeFileSync(join(wbDir, 'index.html'), '<!doctype html><html><body>OK</body></html>\n')
+  const wbServer = await startWorkbenchStaticServer({ workbenchDir: wbDir })
+  t.after(() => wbServer.close())
+
+  const okRes = await fetch(wbServer.url)
+  assert.equal(okRes.status, 200)
+
+  const wbUrl = new URL(wbServer.origin)
+  const http = await import('node:http')
+
+  const spoofHostRes = await new Promise((resolveReq, rejectReq) => {
+    const req = http.request(
+      {
+        hostname: '127.0.0.1',
+        port: Number(wbUrl.port),
+        path: '/index.html',
+        method: 'GET',
+        headers: { Host: `127.0.0.1:${wbUrl.port}.evil.com` },
+      },
+      res => {
+        res.resume()
+        res.on('end', () => resolveReq(res.statusCode))
+      },
+    )
+    req.on('error', rejectReq)
+    req.end()
+  })
+  assert.equal(spoofHostRes, 403)
+
+  const badUriRes = await fetch(wbServer.origin + '/%E0%A4%A')
+  assert.equal(badUriRes.status, 400)
+  assert.equal((await badUriRes.json()).error, 'INVALID_REQUEST')
 })
