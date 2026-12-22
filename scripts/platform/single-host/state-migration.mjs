@@ -255,6 +255,87 @@ function readJsonSafe(filePath, rootStopDir = null) {
   }
 }
 
+function readTextSafe(filePath, rootStopDir = null) {
+  assertNoSymlinkInChain(filePath, rootStopDir);
+  const stat = fs.lstatSync(filePath, { throwIfNoEntry: false });
+  if (!stat) return { exists: false, raw: undefined, sha256: undefined };
+  if (stat.isSymbolicLink()) {
+    throw new StateMigrationError('SYMLINK_DETECTED', `Refusing symbolic link at ${filePath}`);
+  }
+  if (!stat.isFile()) {
+    throw new StateMigrationError('UNSAFE_STATE', `Non-regular file at ${filePath}`);
+  }
+  const raw = fs.readFileSync(filePath, 'utf8');
+  return { exists: true, raw, sha256: sha256Hex(raw) };
+}
+
+function assertTreeHasNoSymlinks(dirPath, rootStopDir = dirPath) {
+  const absDir = path.resolve(dirPath);
+  const topStat = fs.lstatSync(absDir, { throwIfNoEntry: false });
+  if (!topStat) return;
+  if (topStat.isSymbolicLink()) {
+    throw new StateMigrationError('SYMLINK_DETECTED', `Refusing symbolic link in state path: ${absDir}`);
+  }
+  assertNoSymlinkInChain(absDir, rootStopDir);
+  if (!topStat.isDirectory()) return;
+
+  const stack = [absDir];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    const entries = fs.readdirSync(current);
+    for (const name of entries) {
+      const fullPath = path.join(current, name);
+      const st = fs.lstatSync(fullPath, { throwIfNoEntry: false });
+      if (!st) continue;
+      if (st.isSymbolicLink()) {
+        throw new StateMigrationError(
+          'SYMLINK_DETECTED',
+          `Refusing symbolic link in state path: ${fullPath}`
+        );
+      }
+      if (st.isDirectory()) {
+        stack.push(fullPath);
+      }
+    }
+  }
+}
+
+function sweepStaleTempFiles(dirPath, rootStopDir = dirPath) {
+  if (!dirPath) return 0;
+  const absDir = path.resolve(dirPath);
+  const topStat = fs.lstatSync(absDir, { throwIfNoEntry: false });
+  if (!topStat) return 0;
+  if (topStat.isSymbolicLink()) {
+    throw new StateMigrationError('SYMLINK_DETECTED', `Refusing symbolic link in state path: ${absDir}`);
+  }
+  assertNoSymlinkInChain(absDir, rootStopDir);
+  if (!topStat.isDirectory()) return 0;
+
+  let removed = 0;
+  const stack = [absDir];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    for (const name of fs.readdirSync(current)) {
+      const fullPath = path.join(current, name);
+      const st = fs.lstatSync(fullPath, { throwIfNoEntry: false });
+      if (!st) continue;
+      if (st.isSymbolicLink()) {
+        throw new StateMigrationError(
+          'SYMLINK_DETECTED',
+          `Refusing symbolic link in state path: ${fullPath}`
+        );
+      }
+      if (st.isDirectory()) {
+        stack.push(fullPath);
+      } else if (st.isFile() && name.startsWith('.tmp-')) {
+        fs.unlinkSync(fullPath);
+        removed += 1;
+      }
+    }
+  }
+  return removed;
+}
+
 export function stripJsoncComments(content) {
   let out = '';
   let inString = false;
@@ -494,8 +575,8 @@ export class SubpluginIsolatedStorage {
     const { norm, scopeDir } = this.resolveScopeDir(scope);
     const ns = ensureSafeNonEmptyId(namespace, 'namespace');
     const nsDir = path.join(scopeDir, ns);
-    if (!fs.existsSync(nsDir)) return [];
-    assertNoSymlinkInChain(nsDir, this.stateRoot);
+    if (!fs.lstatSync(nsDir, { throwIfNoEntry: false })) return [];
+    assertTreeHasNoSymlinks(nsDir, this.stateRoot);
     const out = [];
     for (const fileName of fs.readdirSync(nsDir).sort(cmp)) {
       if (!/^[0-9a-f]{64}\.json$/.test(fileName)) continue;
@@ -995,10 +1076,32 @@ export function previewStateMigration(options) {
   const warnings = [];
   let secretsDetectedCount = 0;
 
+  // Pre-scan all source/target trees recursively so symlinked auxiliary or backup entries
+  // (e.g. User/keybindings.json.unikeys-bak) are rejected before any read or copy.
+  if (legacyUserDataDir) {
+    assertNoSymlinkInChain(legacyUserDataDir, legacyUserDataDir);
+    assertTreeHasNoSymlinks(path.join(legacyUserDataDir, 'User'), legacyUserDataDir);
+  }
+  if (legacyGlobalStorageDir) {
+    assertTreeHasNoSymlinks(legacyGlobalStorageDir, legacyGlobalStorageDir);
+  }
+  if (workspaceDir) {
+    assertNoSymlinkInChain(workspaceDir, workspaceDir);
+    assertTreeHasNoSymlinks(path.join(workspaceDir, '.unimap'), workspaceDir);
+  }
+  if (xdgConfigDir) {
+    assertNoSymlinkInChain(xdgConfigDir, xdgConfigDir);
+    assertTreeHasNoSymlinks(path.join(xdgConfigDir, 'unimap'), xdgConfigDir);
+  }
+  if (targetUserDataDir) {
+    assertNoSymlinkInChain(targetUserDataDir, targetUserDataDir);
+    assertTreeHasNoSymlinks(path.join(targetUserDataDir, 'User'), targetUserDataDir);
+  }
+
   // 1. Legacy VS Code settings.json (if legacyUserDataDir provided)
   if (legacyUserDataDir) {
     const legacySettingsPath = path.join(legacyUserDataDir, 'User', 'settings.json');
-    if (fs.existsSync(legacySettingsPath)) {
+    if (fs.lstatSync(legacySettingsPath, { throwIfNoEntry: false })) {
       const loaded = readJsonSafe(legacySettingsPath, legacyUserDataDir);
       const rawSettings = loaded.value;
       if (!rawSettings || typeof rawSettings !== 'object' || Array.isArray(rawSettings)) {
@@ -1056,28 +1159,27 @@ export function previewStateMigration(options) {
       ? path.join(targetUserDataDir, 'User', 'keybindings.json')
       : legacyKbPath;
 
-    if (fs.existsSync(legacyKbPath)) {
-      assertNoSymlinkInChain(legacyKbPath, legacyUserDataDir);
-      const rawKb = fs.readFileSync(legacyKbPath, 'utf8');
-      const parsedKb = parseKeybindingsJsonc(rawKb);
+    const loadedKb = readTextSafe(legacyKbPath, legacyUserDataDir);
+    const loadedBak = readTextSafe(legacyBakPath, legacyUserDataDir);
+    if (loadedKb.exists) {
+      const parsedKb = parseKeybindingsJsonc(loadedKb.raw);
       items.push({
         id: `keybindings:user:${sha256Hex(legacyKbPath)}`,
         kind: 'keybindings',
         moduleId: 'unikeys',
         disposition: 'inheritable',
         sourcePath: legacyKbPath,
-        backupSourcePath: fs.existsSync(legacyBakPath) ? legacyBakPath : null,
+        backupSourcePath: loadedBak.exists ? legacyBakPath : null,
+        backupSha256: loadedBak.exists ? loadedBak.sha256 : null,
         targetPath: targetKbPath,
         targetBackupPath: `${targetKbPath}.unikeys-bak`,
         targetScope: { userId: uId, workspaceId: wId, moduleId: 'unikeys' },
         entryCount: parsedKb.length,
-        rawText: rawKb,
-        sha256: sha256Hex(rawKb),
+        rawText: loadedKb.raw,
+        sha256: loadedKb.sha256,
         action: 'preserve-user-keybindings-and-unikeys-bak',
       });
-    } else if (fs.existsSync(legacyBakPath)) {
-      assertNoSymlinkInChain(legacyBakPath, legacyUserDataDir);
-      const rawBak = fs.readFileSync(legacyBakPath, 'utf8');
+    } else if (loadedBak.exists) {
       items.push({
         id: `keybindings:bak-only:${sha256Hex(legacyBakPath)}`,
         kind: 'keybindings-backup-only',
@@ -1086,8 +1188,8 @@ export function previewStateMigration(options) {
         sourcePath: legacyBakPath,
         targetPath: `${targetKbPath}.unikeys-bak`,
         targetScope: { userId: uId, workspaceId: wId, moduleId: 'unikeys' },
-        rawText: rawBak,
-        sha256: sha256Hex(rawBak),
+        rawText: loadedBak.raw,
+        sha256: loadedBak.sha256,
         action: 'preserve-unikeys-backup',
       });
     }
@@ -1449,10 +1551,28 @@ export function executeStateMigration(options) {
   const snapshotsDir = path.join(migrationDir, 'snapshots');
   ensurePrivateDir(snapshotsDir, absStateRoot);
 
-  // Clean up any leftover temp files from a previously interrupted run before resuming.
-  for (const fname of fs.readdirSync(migrationDir)) {
-    if (fname.startsWith('.tmp-')) {
-      fs.rmSync(path.join(migrationDir, fname), { force: true });
+  // Clean up any leftover .tmp-* files across all migration/target directories before resuming.
+  assertTreeHasNoSymlinks(migrationDir, absStateRoot);
+  sweepStaleTempFiles(migrationDir, absStateRoot);
+
+  const subpluginsRoot = path.join(absStateRoot, 'subplugins');
+  assertTreeHasNoSymlinks(subpluginsRoot, absStateRoot);
+  sweepStaleTempFiles(subpluginsRoot, absStateRoot);
+
+  if (options?.targetUserDataDir) {
+    const absTargetUserData = path.resolve(options.targetUserDataDir);
+    assertTreeHasNoSymlinks(absTargetUserData, absTargetUserData);
+    sweepStaleTempFiles(absTargetUserData, absTargetUserData);
+  }
+  const seenTargetDirs = new Set();
+  for (const item of plan.items) {
+    for (const tp of [item.targetPath, item.targetBackupPath]) {
+      if (!tp) continue;
+      const parentDir = path.dirname(path.resolve(tp));
+      if (seenTargetDirs.has(parentDir)) continue;
+      seenTargetDirs.add(parentDir);
+      assertTreeHasNoSymlinks(parentDir, parentDir);
+      sweepStaleTempFiles(parentDir, parentDir);
     }
   }
 
@@ -1475,17 +1595,16 @@ export function executeStateMigration(options) {
 
   const snapshotTargetFile = (targetFile) => {
     if (journal.fileBackups[targetFile]) return;
-    const existed = fs.existsSync(targetFile);
-    if (existed) {
-      assertNoSymlinkInChain(targetFile);
-      const raw = fs.readFileSync(targetFile, 'utf8');
+    const loadedTarget = readTextSafe(targetFile);
+    if (loadedTarget.exists) {
       const snapName = `${sha256Hex(targetFile)}.bak`;
       const snapPath = path.join(snapshotsDir, snapName);
-      writeFileAtomicVerified(snapPath, raw, absStateRoot);
+      const snapReceipt = writeFileAtomicVerified(snapPath, loadedTarget.raw, absStateRoot);
       journal.fileBackups[targetFile] = {
         existed: true,
         snapshotPath: snapPath,
-        originalSha256: sha256Hex(raw),
+        originalSha256: loadedTarget.sha256,
+        snapshotSha256: snapReceipt.sha256,
       };
     } else {
       journal.fileBackups[targetFile] = { existed: false };
@@ -1555,21 +1674,33 @@ export function executeStateMigration(options) {
       snapshotTargetFile(item.targetBackupPath);
 
       // Preserve pre-existing .unikeys-bak if present on source or target; otherwise back up current target.
-      if (item.backupSourcePath && fs.existsSync(item.backupSourcePath)) {
-        if (!fs.existsSync(item.targetBackupPath)) {
-          const bakBytes = fs.readFileSync(item.backupSourcePath, 'utf8');
-          writeFileAtomicVerified(item.targetBackupPath, bakBytes);
+      if (item.backupSourcePath) {
+        const bakLoaded = readTextSafe(
+          item.backupSourcePath,
+          options?.legacyUserDataDir || path.dirname(item.backupSourcePath)
+        );
+        if (bakLoaded.exists) {
+          if (item.backupSha256 && bakLoaded.sha256 !== item.backupSha256) {
+            throw new StateMigrationError(
+              'CORRUPT_STATE',
+              `Backup source digest changed during migration: ${item.backupSourcePath}`
+            );
+          }
+          if (!readTextSafe(item.targetBackupPath).exists) {
+            writeFileAtomicVerified(item.targetBackupPath, bakLoaded.raw);
+          }
         }
-      } else if (fs.existsSync(item.targetPath) && !fs.existsSync(item.targetBackupPath)) {
-        const curKb = fs.readFileSync(item.targetPath, 'utf8');
-        writeFileAtomicVerified(item.targetBackupPath, curKb);
+      } else {
+        const curKbLoaded = readTextSafe(item.targetPath);
+        if (curKbLoaded.exists && !readTextSafe(item.targetBackupPath).exists) {
+          writeFileAtomicVerified(item.targetBackupPath, curKbLoaded.raw);
+        }
       }
 
       const sourceBindings = parseKeybindingsJsonc(item.rawText);
       const sourceUnikeysOnly = sourceBindings.filter(isUnikeysManagedBinding);
-      const targetExistingRaw = fs.existsSync(item.targetPath)
-        ? fs.readFileSync(item.targetPath, 'utf8')
-        : '[]';
+      const targetLoaded = readTextSafe(item.targetPath);
+      const targetExistingRaw = targetLoaded.exists ? targetLoaded.raw : '[]';
 
       // Preserve user non-_unikeys entries from both target and legacy source without duplicates
       const targetNonUnikeys = parseKeybindingsJsonc(targetExistingRaw).filter(
@@ -1766,17 +1897,59 @@ export function rollbackStateMigration({ targetStateRoot, planId }) {
     throw new StateMigrationError('ROLLBACK_FAILED', `Migration journal not found: ${journalPath}`);
   }
   const journal = readJsonSafe(journalPath, absRoot).value;
+  const snapshotsDir = path.join(migrationDir, 'snapshots');
+  const verifiedSnapshots = [];
+
+  // Phase 1: Verify all backup snapshots (symlink safety + path confinement + SHA-256)
+  // before mutating any target file.
+  for (const [targetFile, backupInfo] of Object.entries(journal.fileBackups || {})) {
+    assertNoSymlinkInChain(targetFile);
+    if (backupInfo.existed) {
+      if (!backupInfo.snapshotPath || typeof backupInfo.snapshotPath !== 'string') {
+        throw new StateMigrationError('ROLLBACK_FAILED', `Missing snapshotPath for ${targetFile}`);
+      }
+      const absSnap = path.resolve(backupInfo.snapshotPath);
+      if (!absSnap.startsWith(`${snapshotsDir}${path.sep}`)) {
+        throw new StateMigrationError(
+          'ISOLATION_VIOLATION',
+          `Backup snapshot path escaped snapshots directory: ${absSnap}`
+        );
+      }
+      assertNoSymlinkInChain(absSnap, absRoot);
+      const snapStat = fs.lstatSync(absSnap, { throwIfNoEntry: false });
+      if (!snapStat || !snapStat.isFile() || snapStat.isSymbolicLink()) {
+        throw new StateMigrationError('ROLLBACK_FAILED', `Backup snapshot missing or unsafe: ${absSnap}`);
+      }
+      const rawBytes = fs.readFileSync(absSnap);
+      const actualSha256 = sha256Hex(rawBytes);
+      if (
+        typeof backupInfo.originalSha256 !== 'string' ||
+        !/^[0-9a-f]{64}$/.test(backupInfo.originalSha256) ||
+        actualSha256 !== backupInfo.originalSha256 ||
+        (backupInfo.snapshotSha256 && actualSha256 !== backupInfo.snapshotSha256)
+      ) {
+        throw new StateMigrationError(
+          'BACKUP_TAMPERED',
+          `Backup snapshot SHA_MISMATCH for ${targetFile}: expected=${backupInfo.originalSha256}, actual=${actualSha256}`
+        );
+      }
+      verifiedSnapshots.push({ targetFile, existed: true, rawBytes });
+    } else {
+      verifiedSnapshots.push({ targetFile, existed: false });
+    }
+  }
+
   let restoredFiles = 0;
   let removedTargets = 0;
 
-  for (const [targetFile, backupInfo] of Object.entries(journal.fileBackups || {})) {
-    if (backupInfo.existed) {
-      const raw = fs.readFileSync(backupInfo.snapshotPath, 'utf8');
-      writeFileAtomicVerified(targetFile, raw);
+  // Phase 2: All snapshots verified — apply rollback writes/deletes.
+  for (const entry of verifiedSnapshots) {
+    if (entry.existed) {
+      writeFileAtomicVerified(entry.targetFile, entry.rawBytes);
       restoredFiles += 1;
-    } else if (fs.existsSync(targetFile)) {
-      assertNoSymlinkInChain(targetFile);
-      fs.unlinkSync(targetFile);
+    } else if (fs.lstatSync(entry.targetFile, { throwIfNoEntry: false })) {
+      assertNoSymlinkInChain(entry.targetFile);
+      fs.unlinkSync(entry.targetFile);
       removedTargets += 1;
     }
   }

@@ -722,3 +722,196 @@ test('positive: mergeKeybindingsPreservingUser deduplicates _unikeys and preserv
   assert.equal(merged[1].key, 'alt+u');
   assert.equal(merged[1]._unikeys, true);
 });
+
+test('negative (Gate 2 fix 3.1): symlinked auxiliary/backup file (keybindings.json.unikeys-bak) is rejected before leaking to target', () => {
+  const root = makeTempDir('union-95-symlink-aux-');
+  try {
+    const legacyUserData = path.join(root, 'legacy-user-data');
+    const targetUserData = path.join(root, 'target-user-data');
+    const targetStateRoot = path.join(root, 'target-state');
+    const externalSecret = path.join(root, 'external-secret.txt');
+
+    fs.mkdirSync(path.join(legacyUserData, 'User'), { recursive: true });
+    fs.mkdirSync(path.join(targetUserData, 'User'), { recursive: true });
+    fs.writeFileSync(externalSecret, 'SECRET_EXTERNAL_PAYLOAD', 'utf8');
+    fs.writeFileSync(path.join(legacyUserData, 'User', 'keybindings.json'), '[]\n', 'utf8');
+    fs.symlinkSync(externalSecret, path.join(legacyUserData, 'User', 'keybindings.json.unikeys-bak'));
+
+    assert.throws(
+      () =>
+        executeStateMigration({
+          userId: 'alice',
+          workspaceId: 'ws-sym',
+          legacyUserDataDir: legacyUserData,
+          targetUserDataDir: targetUserData,
+          targetStateRoot,
+        }),
+      (err) => err instanceof StateMigrationError && err.code === 'SYMLINK_DETECTED'
+    );
+    assert.equal(
+      fs.existsSync(path.join(targetUserData, 'User', 'keybindings.json.unikeys-bak')),
+      false,
+      'Symlinked .unikeys-bak must never leak into targetUserDataDir'
+    );
+
+    // Also verify non-primary auxiliary symlink in User/ is caught before reading anything
+    fs.unlinkSync(path.join(legacyUserData, 'User', 'keybindings.json.unikeys-bak'));
+    fs.symlinkSync(externalSecret, path.join(legacyUserData, 'User', 'aux-backup.bak'));
+    assert.throws(
+      () =>
+        previewStateMigration({
+          userId: 'alice',
+          workspaceId: 'ws-sym',
+          legacyUserDataDir: legacyUserData,
+          targetUserDataDir: targetUserData,
+          targetStateRoot,
+        }),
+      (err) => err instanceof StateMigrationError && err.code === 'SYMLINK_DETECTED'
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('negative (Gate 2 fix 3.2): rollbackStateMigration rejects tampered snapshot .bak before modifying target files', () => {
+  const root = makeTempDir('union-95-tamper-bak-');
+  try {
+    const legacyUserData = path.join(root, 'legacy-user-data');
+    const targetUserData = path.join(root, 'target-user-data');
+    const targetStateRoot = path.join(root, 'target-state');
+
+    fs.mkdirSync(path.join(legacyUserData, 'User'), { recursive: true });
+    fs.mkdirSync(path.join(targetUserData, 'User'), { recursive: true });
+
+    const targetKbPath = path.join(targetUserData, 'User', 'keybindings.json');
+    const preMigrationTargetKb = '[{"key":"ctrl+j","command":"target.preExisting"}]\n';
+    fs.writeFileSync(targetKbPath, preMigrationTargetKb, 'utf8');
+
+    fs.writeFileSync(
+      path.join(legacyUserData, 'User', 'keybindings.json'),
+      '[{"key":"alt+u","command":"unikeys.leader","_unikeys":true}]\n',
+      'utf8'
+    );
+
+    const migRes = executeStateMigration({
+      userId: 'alice',
+      workspaceId: 'ws-tamper',
+      legacyUserDataDir: legacyUserData,
+      targetUserDataDir: targetUserData,
+      targetStateRoot,
+      planId: 'plan-tamper-test',
+    });
+    assert.equal(migRes.ok, true);
+    const postMigrationKb = fs.readFileSync(targetKbPath, 'utf8');
+
+    // Attacker tampers with the snapshot .bak in migrations/plan-tamper-test/snapshots/
+    const snapDir = path.join(targetStateRoot, 'migrations', 'plan-tamper-test', 'snapshots');
+    const snapFiles = fs.readdirSync(snapDir).filter((f) => f.endsWith('.bak'));
+    assert.ok(snapFiles.length >= 1);
+    const targetSnapFile = path.join(snapDir, snapFiles[0]);
+    fs.writeFileSync(targetSnapFile, '{"TAMPERED":"BY_ATTACKER"}', 'utf8');
+
+    assert.throws(
+      () => rollbackStateMigration({ targetStateRoot, planId: 'plan-tamper-test' }),
+      (err) =>
+        err instanceof StateMigrationError &&
+        err.code === 'BACKUP_TAMPERED' &&
+        /SHA_MISMATCH/.test(err.message)
+    );
+
+    // Target file must NOT have been overwritten with attacker payload, and journal stays verified
+    assert.equal(fs.readFileSync(targetKbPath, 'utf8'), postMigrationKb);
+    const journal = JSON.parse(
+      fs.readFileSync(
+        path.join(targetStateRoot, 'migrations', 'plan-tamper-test', 'journal.json'),
+        'utf8'
+      )
+    );
+    assert.equal(journal.status, 'verified');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('positive (Gate 2 fix 3.3): migration retry sweeps stale .tmp-* artifacts across migrations/, snapshots/, User/, and subplugins/*/migrated/', () => {
+  const root = makeTempDir('union-95-sweep-tmp-');
+  try {
+    const legacyUserData = path.join(root, 'legacy-user-data');
+    const targetUserData = path.join(root, 'target-user-data');
+    const targetStateRoot = path.join(root, 'target-state');
+    const recoveryDir = path.join(
+      legacyUserData,
+      'User',
+      'globalStorage',
+      'union.unimap',
+      'recovery-v1'
+    );
+    fs.mkdirSync(recoveryDir, { recursive: true });
+    fs.mkdirSync(path.join(targetUserData, 'User'), { recursive: true });
+
+    fs.writeFileSync(
+      path.join(legacyUserData, 'User', 'keybindings.json'),
+      '[{"key":"ctrl+s","command":"workbench.action.files.save"}]\n',
+      'utf8'
+    );
+    const docPath = '/ws/sweep/doc.um';
+    const draftName = computeLegacyRecoveryDraftFilename('vault', 'ws-sweep', docPath);
+    fs.writeFileSync(
+      path.join(recoveryDir, draftName),
+      JSON.stringify({ version: 'v1', value: { file: docPath, text: 'draft-ok' } }),
+      'utf8'
+    );
+
+    const migOpts = {
+      userId: 'alice',
+      workspaceId: 'ws-sweep',
+      legacyUserDataDir: legacyUserData,
+      targetUserDataDir: targetUserData,
+      targetStateRoot,
+      planId: 'plan-sweep-test',
+    };
+
+    // Interrupt after 1st item
+    assert.throws(
+      () =>
+        executeStateMigration({
+          ...migOpts,
+          faultInjector: (stage, _item, idx) => {
+            if (stage === 'mid-write' && idx === 1) {
+              throw new StateMigrationError('INTERRUPTED_WRITE', 'Simulated crash');
+            }
+          },
+        }),
+      (err) => err instanceof StateMigrationError && err.code === 'INTERRUPTED_WRITE'
+    );
+
+    // Plant stale .tmp-* artifacts in all 4 directories
+    const migDir = path.join(targetStateRoot, 'migrations', 'plan-sweep-test');
+    const snapDir = path.join(migDir, 'snapshots');
+    const targetUserDir = path.join(targetUserData, 'User');
+    const scopeDigest = sha256Hex(JSON.stringify(['alice', 'ws-sweep', 'unimap']));
+    const subpluginMigratedDir = path.join(targetStateRoot, 'subplugins', scopeDigest, 'migrated');
+    fs.mkdirSync(subpluginMigratedDir, { recursive: true });
+
+    const staleFiles = [
+      path.join(migDir, '.tmp-stale-mig'),
+      path.join(snapDir, '.tmp-stale-snap'),
+      path.join(targetUserDir, '.tmp-stale-user'),
+      path.join(subpluginMigratedDir, '.tmp-stale-subplugin'),
+    ];
+    for (const sf of staleFiles) {
+      fs.writeFileSync(sf, 'orphan', 'utf8');
+      assert.equal(fs.existsSync(sf), true);
+    }
+
+    // Retry must succeed and sweep all stale .tmp-* files
+    const retryRes = executeStateMigration(migOpts);
+    assert.equal(retryRes.ok, true);
+    assert.equal(retryRes.status, 'verified');
+    for (const sf of staleFiles) {
+      assert.equal(fs.existsSync(sf), false, `Expected stale temp file to be swept: ${sf}`);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
