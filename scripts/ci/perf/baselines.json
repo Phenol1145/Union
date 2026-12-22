@@ -1,0 +1,255 @@
+{
+  "schemaVersion": 1,
+  "benchmarkSpecVersion": 1,
+  "rerunPolicy": {
+    "maxRerunsOnBreach": 1,
+    "aggregation": "median"
+  },
+  "platforms": {
+    "macos-arm64": {
+      "platform": "macos-arm64",
+      "os": "darwin",
+      "arch": "arm64",
+      "status": "established",
+      "measuredAt": "2026-12-22T13:11:26.395Z",
+      "commitSha": "deeb280f1012d266aa5c70899463cbcaaa40c22d",
+      "nodeVersion": "v24.14.1",
+      "hardwareProfile": {
+        "cpuCount": 10,
+        "totalMemMb": 16384
+      },
+      "provenance": "Measured via scripts/ci/perf/run-perf.mjs on macos-arm64",
+      "metrics": {
+        "unigateway-startup": {
+          "coldStartMs": {
+            "baseline": 97.731,
+            "unit": "ms",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 300,
+            "minAbsoluteDelta": 400
+          },
+          "warmStartMs": {
+            "baseline": 127.222,
+            "unit": "ms",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 300,
+            "minAbsoluteDelta": 400
+          },
+          "dualEngineReadyMs": {
+            "baseline": 141.114,
+            "unit": "ms",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 300,
+            "minAbsoluteDelta": 400
+          },
+          "healthP95Ms": {
+            "baseline": 0.869,
+            "unit": "ms",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 200,
+            "minAbsoluteDelta": 100
+          },
+          "rssDeltaBytes": {
+            "baseline": 41517056,
+            "unit": "bytes",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 200,
+            "minAbsoluteDelta": 100663296
+          }
+        },
+        "unidataengine-throughput": {
+          "writeP95Ms": {
+            "baseline": 0.597,
+            "unit": "ms",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 200,
+            "minAbsoluteDelta": 100
+          },
+          "writeThroughputOpsPerSec": {
+            "baseline": 3796.15,
+            "unit": "ops/s",
+            "direction": "higher_is_better",
+            "maxRegressionPct": 85,
+            "minAbsoluteDelta": 100
+          },
+          "queryP95Ms": {
+            "baseline": 1.739,
+            "unit": "ms",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 200,
+            "minAbsoluteDelta": 100
+          },
+          "queryThroughputOpsPerSec": {
+            "baseline": 7731,
+            "unit": "ops/s",
+            "direction": "higher_is_better",
+            "maxRegressionPct": 85,
+            "minAbsoluteDelta": 100
+          },
+          "reopenP95Ms": {
+            "baseline": 0.074,
+            "unit": "ms",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 200,
+            "minAbsoluteDelta": 100
+          },
+          "rssDeltaBytes": {
+            "baseline": 19513344,
+            "unit": "bytes",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 200,
+            "minAbsoluteDelta": 100663296
+          }
+        },
+        "uniflowengine-throughput": {
+          "submitP95Ms": {
+            "baseline": 4.191,
+            "unit": "ms",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 200,
+            "minAbsoluteDelta": 100
+          },
+          "submitThroughputOpsPerSec": {
+            "baseline": 1394.5,
+            "unit": "ops/s",
+            "direction": "higher_is_better",
+            "maxRegressionPct": 85,
+            "minAbsoluteDelta": 100
+          },
+          "pollP95Ms": {
+            "baseline": 1.057,
+            "unit": "ms",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 200,
+            "minAbsoluteDelta": 100
+          },
+          "pollThroughputOpsPerSec": {
+            "baseline": 4913.04,
+            "unit": "ops/s",
+            "direction": "higher_is_better",
+            "maxRegressionPct": 85,
+            "minAbsoluteDelta": 100
+          },
+          "runP95Ms": {
+            "baseline": 1.527,
+            "unit": "ms",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 200,
+            "minAbsoluteDelta": 100
+          },
+          "rssDeltaBytes": {
+            "baseline": 4145152,
+            "unit": "bytes",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 200,
+            "minAbsoluteDelta": 100663296
+          }
+        },
+        "workbench-startup": {
+          "coldAdapterBootMs": {
+            "baseline": 3.132,
+            "unit": "ms",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 200,
+            "minAbsoluteDelta": 100
+          },
+          "warmAdapterBootP95Ms": {
+            "baseline": 1.441,
+            "unit": "ms",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 200,
+            "minAbsoluteDelta": 100
+          },
+          "rssDeltaBytes": {
+            "baseline": 4521984,
+            "unit": "bytes",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 200,
+            "minAbsoluteDelta": 100663296
+          },
+          "browserColdBootMs": {
+            "baseline": 102.495,
+            "unit": "ms",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 300,
+            "minAbsoluteDelta": 400
+          },
+          "browserFirstViewRenderMs": {
+            "baseline": 51.748,
+            "unit": "ms",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 300,
+            "minAbsoluteDelta": 300
+          }
+        },
+        "single-host-lazy-load": {
+          "manifestCheckP95Ms": {
+            "baseline": 8.271,
+            "unit": "ms",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 200,
+            "minAbsoluteDelta": 150
+          },
+          "coldActivationP95Ms": {
+            "baseline": 0.585,
+            "unit": "ms",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 200,
+            "minAbsoluteDelta": 100
+          },
+          "warmActivationP95Ms": {
+            "baseline": 0.114,
+            "unit": "ms",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 200,
+            "minAbsoluteDelta": 100
+          },
+          "docReopenP95Ms": {
+            "baseline": 0.607,
+            "unit": "ms",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 200,
+            "minAbsoluteDelta": 100
+          },
+          "toggleCycleP95Ms": {
+            "baseline": 1.35,
+            "unit": "ms",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 200,
+            "minAbsoluteDelta": 100
+          },
+          "toggleHeapDeltaBytes": {
+            "baseline": 15973360,
+            "unit": "bytes",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 200,
+            "minAbsoluteDelta": 67108864
+          },
+          "rssDeltaBytes": {
+            "baseline": 34095104,
+            "unit": "bytes",
+            "direction": "lower_is_better",
+            "maxRegressionPct": 200,
+            "minAbsoluteDelta": 100663296
+          }
+        }
+      }
+    },
+    "linux-x64": {
+      "platform": "linux-x64",
+      "os": "linux",
+      "arch": "x64",
+      "status": "unestablished",
+      "reason": "Not yet measured on native linux-x64 runner; cross-OS macos-arm64 baselines MUST NEVER be reused on linux-x64. First native run records trend with verdict 'unjudged'.",
+      "metrics": {}
+    },
+    "windows-x64": {
+      "platform": "windows-x64",
+      "os": "win32",
+      "arch": "x64",
+      "status": "unestablished",
+      "reason": "Not yet measured on native windows-x64 runner; cross-OS macos-arm64 baselines MUST NEVER be reused on windows-x64. First native run records trend with verdict 'unjudged'.",
+      "metrics": {}
+    }
+  }
+}
