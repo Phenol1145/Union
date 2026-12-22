@@ -157,6 +157,16 @@ describe('renderViewerHtml security & syntax', () => {
         assert.ok(html.includes('id="rdf-svg"'), 'missing RDF SVG chart')
         assert.ok(html.includes('id="btn-supercell"'), 'missing supercell button')
     })
+
+    it('renders occlusion-safe candidate section, fallback atom list, and degenerate geometry handler', () => {
+        const html = viewerHtml.renderViewerHtml(makeSampleState({ viewType: 'unichem.structureEditor' }))
+        assert.ok(html.includes('content="unichem.structureEditor"'), 'missing unichem-view-type meta')
+        assert.ok(html.includes('id="geom-occluded-section"'), 'missing occluded candidates section')
+        assert.ok(html.includes('id="fallback-atom-list"'), 'missing fallback atom list')
+        assert.ok(html.includes('id="inp-atom-filter"'), 'missing fallback atom filter input')
+        assert.ok(html.includes('退化几何提示'), 'missing degenerate geometry prompt logic')
+        assert.ok(html.includes('collinear-atoms'), 'missing collinear degeneracy handling')
+    })
 })
 
 describe('package.json manifest & icon', () => {

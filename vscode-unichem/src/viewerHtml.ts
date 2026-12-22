@@ -35,6 +35,7 @@ const ICONS = {
 export function renderViewerHtml(initialState: ViewerStatePayload): string {
     const nonce = crypto.randomBytes(16).toString('hex')
     const safeTitle = escapeHtml(initialState.title || 'UniChem 3D 晶体工作台')
+    const safeViewType = escapeHtml(initialState.viewType || 'unichem.structureEditor')
     const initialJson = safeJsonForScript(initialState)
 
     return `<!DOCTYPE html>
@@ -42,6 +43,7 @@ export function renderViewerHtml(initialState: ViewerStatePayload): string {
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="unichem-view-type" content="${safeViewType}" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}' 'unsafe-inline'; script-src 'nonce-${nonce}';" />
 <title>${safeTitle}</title>
 <style nonce="${nonce}">
@@ -454,6 +456,55 @@ input[type="range"] {
     min-width: 82px;
     padding: 3px 6px;
 }
+.degenerate-banner {
+    margin-top: 6px;
+    padding: 6px 8px;
+    border-radius: 3px;
+    border: 1px solid var(--danger);
+    background: color-mix(in srgb, var(--danger) 12%, var(--bg));
+    color: var(--danger);
+    font-size: 11px;
+    line-height: 1.4;
+}
+.prompt-banner {
+    margin-top: 6px;
+    padding: 5px 8px;
+    border-radius: 3px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.4;
+}
+.atom-pick-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 170px;
+    overflow-y: auto;
+}
+.atom-pick-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 4px 6px;
+    border-radius: 3px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    font-size: 11px;
+}
+.atom-pick-row.selected {
+    border-color: var(--accent);
+}
+.badge-pill {
+    display: inline-block;
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: var(--badge-bg);
+    color: var(--badge-fg);
+    font-size: 10px;
+}
 </style>
 </head>
 <body>
@@ -571,6 +622,25 @@ input[type="range"] {
                         <button class="btn" id="btn-clear-sel">清除选择</button>
                     </div>
                     <div id="geom-active" class="empty-note">在左侧 3D 视口点击 1-4 个原子进行坐标、键长、键角或二面角测量。</div>
+                </div>
+
+                <div class="section" id="geom-occluded-section" style="display:none;">
+                    <div class="section-title">
+                        <span>同位遮挡候选原子 (深度排序)</span>
+                    </div>
+                    <div id="geom-occluded" class="atom-pick-list"></div>
+                </div>
+
+                <div class="section">
+                    <div class="section-title">
+                        <span>备选原子列表 (遮挡安全拾取)</span>
+                    </div>
+                    <div class="field" style="margin-bottom:6px;">
+                        <input type="text" id="inp-atom-filter" placeholder="按元素/标签/索引过滤原子 (如 Ti, O1, 0)" />
+                    </div>
+                    <div id="fallback-atom-list" class="atom-pick-list">
+                        <div class="empty-note">暂无原子数据</div>
+                    </div>
                 </div>
 
                 <div class="section">
@@ -733,6 +803,8 @@ input[type="range"] {
     let activeMeasurement = null;
     let measurementLog = [];
     let projectedAtomHitList = [];
+    let lastPickCandidates = [];
+    let occludedAtomIndices = {};
 
     // Cached normalized scene data
     let scene = {
@@ -1459,8 +1531,18 @@ input[type="range"] {
 
         // Painter's algorithm sort (back to front)
         drawables.sort(function (a, b) { return a.z - b.z; });
-        // Front to back for hit testing
+        // Front to back for hit testing and occlusion flagging
         projectedAtomHitList.sort(function (a, b) { return b.z - a.z; });
+        occludedAtomIndices = {};
+        for (let i = 0; i < projectedAtomHitList.length; i++) {
+            const front = projectedAtomHitList[i];
+            for (let j = i + 1; j < projectedAtomHitList.length; j++) {
+                const back = projectedAtomHitList[j];
+                if (Math.hypot(front.sx - back.sx, front.sy - back.sy) <= Math.max((front.r - 4) * 0.75, 4)) {
+                    occludedAtomIndices[back.index] = true;
+                }
+            }
+        }
 
         for (let i = 0; i < drawables.length; i++) {
             const d = drawables[i];
@@ -1577,6 +1659,8 @@ input[type="range"] {
 
     // ---------- Local Geometry Fallback Calculation ----------
     function computeLocalMeasurement(indices) {
+        const COINCIDENT_EPS = 1e-5;
+        const COLLINEAR_SIN_EPS = 1e-4;
         const picked = indices.map(function (idx) {
             return scene.atoms.find(function (a) { return a.index === idx; });
         }).filter(Boolean);
@@ -1597,12 +1681,28 @@ input[type="range"] {
                 atomIndices: indices.slice(),
                 atom: a,
                 neighbors: neighbors,
+                degenerate: false,
+                prompt: '已选中 ' + a.label + '，继续选择第 2 个原子可测键长。',
                 summary: a.label + ' (' + a.element + ')'
             };
         }
 
         if (picked.length === 2) {
             const d = vecLen(vecSub(picked[1].pos, picked[0].pos));
+            if (picked[0].index === picked[1].index || !Number.isFinite(d) || d < COINCIDENT_EPS) {
+                return {
+                    kind: 'distance',
+                    atomIndices: indices.slice(),
+                    directDistance: 0,
+                    pbcDistance: 0,
+                    value: null,
+                    unit: 'Å',
+                    degenerate: true,
+                    degenerateReason: 'coincident-atoms',
+                    prompt: '退化几何提示：所选两原子重合或间距过近 (< 1e-5 Å)，请在备选原子列表改选不同原子。',
+                    summary: picked[0].label + '-' + picked[1].label + ': 重合原子 (退化)'
+                };
+            }
             return {
                 kind: 'distance',
                 atomIndices: indices.slice(),
@@ -1610,35 +1710,111 @@ input[type="range"] {
                 pbcDistance: d,
                 value: d,
                 unit: 'Å',
+                degenerate: false,
+                prompt: '2 原子键长已计算，继续选择第 3 个原子可测键角。',
                 summary: picked[0].label + '-' + picked[1].label + ': ' + d.toFixed(3) + ' Å'
             };
         }
 
         if (picked.length === 3) {
-            const v1 = vecNorm(vecSub(picked[0].pos, picked[1].pos));
-            const v2 = vecNorm(vecSub(picked[2].pos, picked[1].pos));
-            const cosT = Math.max(-1, Math.min(1, vecDot(v1, v2)));
+            const v1 = vecSub(picked[0].pos, picked[1].pos);
+            const v2 = vecSub(picked[2].pos, picked[1].pos);
+            const len1 = vecLen(v1);
+            const len2 = vecLen(v2);
+            const len13 = vecLen(vecSub(picked[2].pos, picked[0].pos));
+            if (
+                picked[0].index === picked[1].index ||
+                picked[1].index === picked[2].index ||
+                picked[0].index === picked[2].index ||
+                !Number.isFinite(len1) || !Number.isFinite(len2) ||
+                len1 < COINCIDENT_EPS || len2 < COINCIDENT_EPS || len13 < COINCIDENT_EPS
+            ) {
+                return {
+                    kind: 'angle',
+                    atomIndices: indices.slice(),
+                    angleDeg: null,
+                    value: null,
+                    unit: '°',
+                    degenerate: true,
+                    degenerateReason: 'coincident-atoms',
+                    prompt: '退化几何提示：所选 3 原子存在重合或零长度向量，无法计算有效键角。',
+                    summary: picked[0].label + '-' + picked[1].label + '-' + picked[2].label + ': 退化几何'
+                };
+            }
+            const sinTheta = vecLen(vecCross(v1, v2)) / (len1 * len2);
+            const cosT = Math.max(-1, Math.min(1, vecDot(v1, v2) / (len1 * len2)));
             const deg = Math.acos(cosT) * 180 / Math.PI;
+            if (sinTheta < COLLINEAR_SIN_EPS) {
+                return {
+                    kind: 'angle',
+                    atomIndices: indices.slice(),
+                    angleDeg: deg,
+                    value: deg,
+                    unit: '°',
+                    degenerate: true,
+                    degenerateReason: 'collinear-atoms',
+                    prompt: '退化几何提示：三原子近似共线 (' + deg.toFixed(2) + '°)，无法张成唯一平面；第 4 原子二面角将无定义。',
+                    summary: picked[0].label + '-' + picked[1].label + '-' + picked[2].label + ': ' + deg.toFixed(2) + '° (共线退化)'
+                };
+            }
             return {
                 kind: 'angle',
                 atomIndices: indices.slice(),
                 angleDeg: deg,
                 value: deg,
                 unit: '°',
+                degenerate: false,
+                prompt: '3 原子键角已计算，继续选择第 4 个原子可测二面角。',
                 summary: picked[0].label + '-' + picked[1].label + '-' + picked[2].label + ': ' + deg.toFixed(2) + '°'
             };
         }
 
-        // 4 atoms: dihedral angle
+        // 4 atoms: dihedral angle with explicit collinearity & zero-vector protection
         const b1 = vecSub(picked[1].pos, picked[0].pos);
         const b2 = vecSub(picked[2].pos, picked[1].pos);
         const b3 = vecSub(picked[3].pos, picked[2].pos);
+        const l1 = vecLen(b1);
+        const l2 = vecLen(b2);
+        const l3 = vecLen(b3);
+        const uniq = new Set([picked[0].index, picked[1].index, picked[2].index, picked[3].index]);
+        if (uniq.size < 4 || l1 < COINCIDENT_EPS || l2 < COINCIDENT_EPS || l3 < COINCIDENT_EPS) {
+            return {
+                kind: 'dihedral',
+                atomIndices: indices.slice(),
+                dihedralDeg: null,
+                value: null,
+                unit: '°',
+                degenerate: true,
+                degenerateReason: uniq.size < 4 ? 'coincident-atoms' : 'zero-length-vector',
+                prompt: '退化几何提示：4 原子二面角选择存在重合原子或零长度键向量，无法定义二面角。',
+                summary: '二面角: 退化几何 (重合/零向量)'
+            };
+        }
         const n1 = vecCross(b1, b2);
         const n2 = vecCross(b2, b3);
-        const b2n = vecNorm(b2);
-        const m1 = vecCross(n1, b2n);
-        const x = vecDot(n1, n2);
-        const y = vecDot(m1, n2);
+        const n1Len = vecLen(n1);
+        const n2Len = vecLen(n2);
+        const sin1 = n1Len / (l1 * l2);
+        const sin2 = n2Len / (l2 * l3);
+        if (sin1 < COLLINEAR_SIN_EPS || sin2 < COLLINEAR_SIN_EPS) {
+            return {
+                kind: 'dihedral',
+                atomIndices: indices.slice(),
+                dihedralDeg: null,
+                value: null,
+                unit: '°',
+                degenerate: true,
+                degenerateReason: 'collinear-atoms',
+                prompt: '退化几何提示：相邻三原子共线，法向量退化为零，二面角无定义，请改选非共线原子。',
+                summary: '二面角: 共线退化 (无定义)'
+            };
+        }
+        const b2Unit = vecScale(b2, 1 / l2);
+        const n1Unit = vecScale(n1, 1 / n1Len);
+        const n2Unit = vecScale(n2, 1 / n2Len);
+        const m1 = vecCross(n1Unit, b2Unit);
+        const x = vecDot(n1Unit, n2Unit);
+        const y = vecDot(m1, n2Unit);
         const dih = Math.atan2(y, x) * 180 / Math.PI;
         return {
             kind: 'dihedral',
@@ -1646,8 +1822,21 @@ input[type="range"] {
             dihedralDeg: dih,
             value: dih,
             unit: '°',
+            degenerate: false,
+            prompt: '4 原子有符号二面角已计算 ([-180°, 180°])。',
             summary: '二面角: ' + dih.toFixed(2) + '°'
         };
+    }
+
+    function recordMeasurementLogEntry(m) {
+        if (!m || !m.summary || selectedIndices.length < 2) return;
+        const key = selectedIndices.join(',');
+        if (measurementLog.length > 0 && measurementLog[0].key === key) {
+            measurementLog[0] = { key: key, text: m.summary };
+        } else {
+            measurementLog.unshift({ key: key, text: m.summary });
+            if (measurementLog.length > 30) measurementLog.pop();
+        }
     }
 
     function onPickAtom(atomIndex) {
@@ -1667,6 +1856,7 @@ input[type="range"] {
         }
 
         activeMeasurement = computeLocalMeasurement(selectedIndices);
+        recordMeasurementLogEntry(activeMeasurement);
         renderGeometryPanel();
         scheduleRender();
 
@@ -1738,6 +1928,62 @@ input[type="range"] {
         renderEditTab();
     }
 
+    function renderFallbackAtomList() {
+        const listEl = el('fallback-atom-list');
+        if (!listEl) return;
+        const filterEl = el('inp-atom-filter');
+        const q = filterEl ? String(filterEl.value || '').trim().toLowerCase() : '';
+        const filtered = q
+            ? scene.atoms.filter(function (a) {
+                return a.label.toLowerCase().includes(q) ||
+                    a.element.toLowerCase().includes(q) ||
+                    String(a.index) === q;
+            })
+            : scene.atoms;
+
+        if (filtered.length === 0) {
+            listEl.innerHTML = '<div class="empty-note">无匹配原子</div>';
+        } else {
+            listEl.innerHTML = filtered.slice(0, 60).map(function (a) {
+                const selPos = selectedIndices.indexOf(a.index);
+                const isSel = selPos >= 0;
+                const occBadge = occludedAtomIndices[a.index]
+                    ? '<span class="badge-pill">被遮挡</span>'
+                    : '';
+                const selBadge = isSel
+                    ? '<span class="badge-pill">#' + (selPos + 1) + '</span>'
+                    : '';
+                return '<div class="atom-pick-row' + (isSel ? ' selected' : '') + '">' +
+                    '<span><strong>' + esc(a.label) + '</strong> (' + esc(a.element) + ' #' + esc(a.index) + ') ' +
+                    occBadge + ' ' + selBadge + '</span>' +
+                    '<button class="btn" data-pick-atom="' + esc(a.index) + '">' + (isSel ? '取消' : '选择') + '</button>' +
+                    '</div>';
+            }).join('');
+        }
+
+        const occSec = el('geom-occluded-section');
+        const occEl = el('geom-occluded');
+        if (occSec && occEl) {
+            if (lastPickCandidates.length > 1) {
+                occSec.style.display = 'block';
+                occEl.innerHTML = lastPickCandidates.map(function (c, idx) {
+                    const atom = scene.atoms.find(function (a) { return a.index === c.index; });
+                    const lbl = atom ? (atom.label + ' (' + atom.element + ')') : ('#' + c.index);
+                    const selPos = selectedIndices.indexOf(c.index);
+                    return '<div class="atom-pick-row' + (selPos >= 0 ? ' selected' : '') + '">' +
+                        '<span>' + esc(lbl) + ' · z=' + fmtNum(c.z, 2) +
+                        (idx === 0 ? ' <span class="badge-pill">前景</span>' : ' <span class="badge-pill">后方被遮挡</span>') +
+                        '</span>' +
+                        '<button class="btn" data-pick-atom="' + esc(c.index) + '">' + (selPos >= 0 ? '取消' : '选取') + '</button>' +
+                        '</div>';
+                }).join('');
+            } else {
+                occSec.style.display = 'none';
+                occEl.innerHTML = '';
+            }
+        }
+    }
+
     function renderGeometryPanel() {
         const hudSel = el('hud-selection');
         const box = el('geom-active');
@@ -1745,48 +1991,54 @@ input[type="range"] {
         if (!activeMeasurement || selectedIndices.length === 0) {
             hudSel.style.display = 'none';
             box.innerHTML = '<div class="empty-note">在左侧 3D 视口点击 1-4 个原子进行坐标、键长、键角或二面角测量。</div>';
-            return;
-        }
-
-        hudSel.style.display = 'inline-flex';
-        hudSel.textContent = activeMeasurement.summary || ('已选 ' + selectedIndices.length + ' 个原子');
-
-        const m = activeMeasurement;
-        let html = '';
-        if (m.kind === 'atom' || selectedIndices.length === 1) {
-            const a = m.atom || scene.atoms.find(function (x) { return x.index === selectedIndices[0]; });
-            if (a) {
-                const pos = a.pos || [a.x || 0, a.y || 0, a.z || 0];
-                html += '<div class="kv-grid">';
-                html += '<div class="kv-item"><span class="kv-label">原子</span><span class="kv-val">' + esc(a.label + ' (' + a.element + ')') + '</span></div>';
-                html += '<div class="kv-item"><span class="kv-label">索引</span><span class="kv-val">#' + esc(a.index) + '</span></div>';
-                html += '<div class="kv-item"><span class="kv-label">分数坐标</span><span class="kv-val">' + fmtNum(a.u, 3) + ', ' + fmtNum(a.v, 3) + ', ' + fmtNum(a.w, 3) + '</span></div>';
-                html += '<div class="kv-item"><span class="kv-label">笛卡尔 (Å)</span><span class="kv-val">' + fmtNum(pos[0], 3) + ', ' + fmtNum(pos[1], 3) + ', ' + fmtNum(pos[2], 3) + '</span></div>';
-                html += '</div>';
-                if (Array.isArray(m.neighbors) && m.neighbors.length > 0) {
-                    html += '<div style="margin-top:6px;font-size:10px;color:var(--muted);">最近邻原子</div>';
-                    html += '<table class="table"><thead><tr><th>原子</th><th>元素</th><th>距离 (Å)</th></tr></thead><tbody>';
-                    html += m.neighbors.slice(0, 6).map(function (nb) {
-                        return '<tr><td>' + esc(nb.label) + '</td><td>' + esc(nb.element) + '</td><td>' + fmtNum(nb.distance, 3) + '</td></tr>';
-                    }).join('');
-                    html += '</tbody></table>';
-                }
-            }
-        } else if (m.kind === 'distance' || selectedIndices.length === 2) {
-            const dDir = m.directDistance != null ? m.directDistance : m.value;
-            const dPbc = m.pbcDistance != null ? m.pbcDistance : dDir;
-            html += '<div class="kv-grid">';
-            html += '<div class="kv-item"><span class="kv-label">直接距离</span><span class="kv-val">' + fmtNum(dDir, 4) + ' Å</span></div>';
-            html += '<div class="kv-item"><span class="kv-label">PBC MIC 键长</span><span class="kv-val">' + fmtNum(dPbc, 4) + ' Å</span></div>';
-            html += '</div>';
-        } else if (m.kind === 'angle' || selectedIndices.length === 3) {
-            const ang = m.angleDeg != null ? m.angleDeg : m.value;
-            html += '<div class="kv-item"><span class="kv-label">键角 (1-2-3)</span><span class="kv-val">' + fmtNum(ang, 2) + '°</span></div>';
         } else {
-            const dih = m.dihedralDeg != null ? m.dihedralDeg : m.value;
-            html += '<div class="kv-item"><span class="kv-label">二面角 (1-2-3-4)</span><span class="kv-val">' + fmtNum(dih, 2) + '°</span></div>';
+            hudSel.style.display = 'inline-flex';
+            hudSel.textContent = activeMeasurement.summary || ('已选 ' + selectedIndices.length + ' 个原子');
+
+            const m = activeMeasurement;
+            let html = '';
+            if (m.kind === 'atom' || selectedIndices.length === 1) {
+                const a = m.atom || scene.atoms.find(function (x) { return x.index === selectedIndices[0]; });
+                if (a) {
+                    const pos = a.pos || [a.x || 0, a.y || 0, a.z || 0];
+                    html += '<div class="kv-grid">';
+                    html += '<div class="kv-item"><span class="kv-label">原子</span><span class="kv-val">' + esc(a.label + ' (' + a.element + ')') + '</span></div>';
+                    html += '<div class="kv-item"><span class="kv-label">索引</span><span class="kv-val">#' + esc(a.index) + '</span></div>';
+                    html += '<div class="kv-item"><span class="kv-label">分数坐标</span><span class="kv-val">' + fmtNum(a.u, 3) + ', ' + fmtNum(a.v, 3) + ', ' + fmtNum(a.w, 3) + '</span></div>';
+                    html += '<div class="kv-item"><span class="kv-label">笛卡尔 (Å)</span><span class="kv-val">' + fmtNum(pos[0], 3) + ', ' + fmtNum(pos[1], 3) + ', ' + fmtNum(pos[2], 3) + '</span></div>';
+                    html += '</div>';
+                    if (Array.isArray(m.neighbors) && m.neighbors.length > 0) {
+                        html += '<div style="margin-top:6px;font-size:10px;color:var(--muted);">最近邻原子</div>';
+                        html += '<table class="table"><thead><tr><th>原子</th><th>元素</th><th>距离 (Å)</th></tr></thead><tbody>';
+                        html += m.neighbors.slice(0, 6).map(function (nb) {
+                            return '<tr><td>' + esc(nb.label) + '</td><td>' + esc(nb.element) + '</td><td>' + fmtNum(nb.distance, 3) + '</td></tr>';
+                        }).join('');
+                        html += '</tbody></table>';
+                    }
+                }
+            } else if (m.kind === 'distance' || selectedIndices.length === 2) {
+                const dDir = m.directDistance != null ? m.directDistance : m.value;
+                const dPbc = m.pbcDistance != null ? m.pbcDistance : dDir;
+                html += '<div class="kv-grid">';
+                html += '<div class="kv-item"><span class="kv-label">直接距离</span><span class="kv-val">' + (m.degenerate ? '-' : fmtNum(dDir, 4) + ' Å') + '</span></div>';
+                html += '<div class="kv-item"><span class="kv-label">PBC MIC 键长</span><span class="kv-val">' + (m.degenerate ? '-' : fmtNum(dPbc, 4) + ' Å') + '</span></div>';
+                html += '</div>';
+            } else if (m.kind === 'angle' || selectedIndices.length === 3) {
+                const ang = m.angleDeg != null ? m.angleDeg : m.value;
+                html += '<div class="kv-item"><span class="kv-label">键角 (1-2-3)</span><span class="kv-val">' + (ang == null ? '-' : fmtNum(ang, 2) + '°') + '</span></div>';
+            } else {
+                const dih = m.dihedralDeg != null ? m.dihedralDeg : m.value;
+                html += '<div class="kv-item"><span class="kv-label">二面角 (1-2-3-4)</span><span class="kv-val">' + (m.degenerate || dih == null ? '-' : fmtNum(dih, 2) + '°') + '</span></div>';
+            }
+            if (m.degenerate && m.prompt) {
+                html += '<div class="degenerate-banner" id="geom-degenerate-prompt">' + esc(m.prompt) + '</div>';
+            } else if (m.prompt) {
+                html += '<div class="prompt-banner" id="geom-status-prompt">' + esc(m.prompt) + '</div>';
+            }
+            box.innerHTML = html;
         }
-        box.innerHTML = html;
+
+        renderFallbackAtomList();
 
         // Render log
         const logEl = el('geom-log');
@@ -1794,7 +2046,8 @@ input[type="range"] {
             logEl.innerHTML = '<div class="empty-note">暂无测量记录</div>';
         } else {
             logEl.innerHTML = measurementLog.map(function (item) {
-                return '<div class="log-item">' + esc(item) + '</div>';
+                const text = typeof item === 'string' ? item : item.text;
+                return '<div class="log-item">' + esc(text) + '</div>';
             }).join('');
         }
     }
@@ -2107,10 +2360,11 @@ input[type="range"] {
             });
         });
 
-        // Geometry clear
+        // Geometry clear & fallback atom picking
         el('btn-clear-sel').addEventListener('click', function () {
             selectedIndices = [];
             activeMeasurement = null;
+            lastPickCandidates = [];
             renderGeometryPanel();
             scheduleRender();
         });
@@ -2118,6 +2372,17 @@ input[type="range"] {
             measurementLog = [];
             renderGeometryPanel();
         });
+        if (el('inp-atom-filter')) {
+            el('inp-atom-filter').addEventListener('input', renderFallbackAtomList);
+        }
+        const handleAtomPickClick = function (ev) {
+            const btn = ev.target.closest('button[data-pick-atom]');
+            if (!btn) return;
+            const idx = parseInt(btn.getAttribute('data-pick-atom'), 10);
+            if (Number.isInteger(idx)) onPickAtom(idx);
+        };
+        if (el('fallback-atom-list')) el('fallback-atom-list').addEventListener('click', handleAtomPickClick);
+        if (el('geom-occluded')) el('geom-occluded').addEventListener('click', handleAtomPickClick);
 
         // Planes
         el('btn-add-plane').addEventListener('click', function () {
@@ -2215,16 +2480,16 @@ input[type="range"] {
                 const rect = canvas.getBoundingClientRect();
                 const mx = ev.clientX - rect.left;
                 const my = ev.clientY - rect.top;
-                let hit = null;
+                const hits = [];
                 for (let i = 0; i < projectedAtomHitList.length; i++) {
                     const a = projectedAtomHitList[i];
                     if (Math.hypot(mx - a.sx, my - a.sy) <= a.r) {
-                        hit = a;
-                        break;
+                        hits.push(a);
                     }
                 }
-                if (hit) {
-                    onPickAtom(hit.index);
+                lastPickCandidates = hits;
+                if (hits.length > 0) {
+                    onPickAtom(hits[0].index);
                 } else {
                     selectedIndices = [];
                     activeMeasurement = null;
@@ -2250,15 +2515,13 @@ input[type="range"] {
                 state = msg.state;
                 selectedIndices = [];
                 activeMeasurement = null;
+                lastPickCandidates = [];
                 rebuildScene();
                 renderAllPanels();
                 scheduleRender();
             } else if (msg.type === 'measurement' && msg.measurement) {
                 activeMeasurement = msg.measurement;
-                if (activeMeasurement.summary && selectedIndices.length >= 2) {
-                    measurementLog.unshift(activeMeasurement.summary);
-                    if (measurementLog.length > 30) measurementLog.pop();
-                }
+                recordMeasurementLogEntry(activeMeasurement);
                 renderGeometryPanel();
                 scheduleRender();
             } else if (msg.type === 'error' && msg.message) {

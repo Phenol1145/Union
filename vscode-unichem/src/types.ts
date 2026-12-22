@@ -176,12 +176,13 @@ export interface ChemAnalysis {
 export interface ChemMeasurement {
     kind: 'atom' | 'distance' | 'angle' | 'dihedral' | string
     atomIndices: number[]
-    value?: number
+    labels?: string[]
+    value?: number | null
     unit?: string
     directDistance?: number
     pbcDistance?: number
-    angleDeg?: number
-    dihedralDeg?: number
+    angleDeg?: number | null
+    dihedralDeg?: number | null
     atom?: ChemDisplayAtom
     neighbors?: Array<{
         index: number
@@ -189,11 +190,15 @@ export interface ChemMeasurement {
         element: string
         distance: number
     }>
+    degenerate?: boolean
+    degenerateReason?: string
+    prompt?: string
     summary?: string
 }
 
 export interface ViewerStatePayload {
     title: string
+    viewType?: string
     sourceKind: 'sample' | 'file' | 'untitled'
     sourceId?: string
     filePath?: string
