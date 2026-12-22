@@ -1,5 +1,5 @@
 <template>
-  <section class="views" aria-label="独立视图" @keydown.stop>
+  <section class="views" aria-label="独立视图" :data-host-kind="resolvedBridge.hostKind" @keydown.stop>
     <ApprovedView context="sample" :items="samples" :observe-task="observeIndex" @select="id => selected = id">
       <template #before="{ active }">
         <header>
@@ -24,7 +24,10 @@
           <code v-if="sampleHashes[preview.id]">SHA-256 · {{ sampleHashes[preview.id] }}</code>
         </article>
         <p data-testid="union-views-host" class="muted">
-          {{ isVsCodeEnv() ? '示例没有关联源文件，无法在编辑器定位。' : '浏览器中无法在 VS Code 定位源文件。' }}
+          {{ resolvedBridge.hostMessage }}
+        </p>
+        <p v-if="resolvedBridge.fallbackHint" data-testid="union-views-fallback" class="muted">
+          {{ resolvedBridge.fallbackHint }}
         </p>
         <div class="actions">
           <button @click="buildSampleIndex" :disabled="sampleStatus === 'running'">计算正文摘要</button>
@@ -41,6 +44,44 @@ import type { TaskState } from '../../packages/view-sdk/src/index'
 import ApprovedView from './ApprovedView.vue'
 import { isVsCodeEnv } from '@/services/vscodeVol'
 import { buildSampleIndex, observeIndex, observers, samples, sampleHashes, sampleStatus } from '@/services/viewCatalog'
+
+export interface UnionViewsHostBridge {
+  readonly hostKind: 'vscode-webview' | 'standalone-workbench' | 'browser'
+  readonly capabilities?: readonly string[]
+  readonly unavailableFeatures?: readonly string[]
+  readonly hostMessage?: string
+  readonly fallbackHint?: string
+}
+
+const props = defineProps<{
+  hostBridge?: UnionViewsHostBridge
+}>()
+
+const resolvedBridge = computed(() => {
+  if (props.hostBridge) {
+    return {
+      hostKind: props.hostBridge.hostKind,
+      hostMessage:
+        props.hostBridge.hostMessage ??
+        (props.hostBridge.hostKind === 'vscode-webview'
+          ? '示例没有关联源文件，无法在编辑器定位。'
+          : '独立工作台 / 浏览器中无 VS Code 编辑器组，无法在编辑器定位源文件。'),
+      fallbackHint: props.hostBridge.fallbackHint ?? '',
+    }
+  }
+  if (isVsCodeEnv()) {
+    return {
+      hostKind: 'vscode-webview' as const,
+      hostMessage: '示例没有关联源文件，无法在编辑器定位。',
+      fallbackHint: '',
+    }
+  }
+  return {
+    hostKind: 'standalone-workbench' as const,
+    hostMessage: '浏览器中无法在 VS Code 定位源文件。',
+    fallbackHint: '当前通过工作台适配器在本地预览，不依赖 VS Code API 或系统钥匙串。',
+  }
+})
 
 const statusLabels: Record<TaskState, string> = {
   queued: '尚未计算', running: '计算中', completed: '已完成', failed: '计算失败', cancelled: '已取消',
