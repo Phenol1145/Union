@@ -14,7 +14,7 @@ const bin = fileURLToPath(new URL('../bin/console.mjs', import.meta.url))
 test('the CLI and authenticated browser share plans, service versions and redacted exports', { timeout: 20000 }, async t => {
   const { stateDir, dir, configFile } = environment(t)
   const args = [bin, '--state-dir', stateDir]
-  const child = spawn(process.execPath, [...args, 'serve', '--config', configFile], {
+  const child = spawn(process.execPath, [...args, 'serve', '--with-ui', '--config', configFile], {
     cwd: dir, stdio: ['ignore', 'pipe', 'pipe'],
   })
   const exit = once(child, 'exit')
@@ -65,7 +65,7 @@ test('the CLI and authenticated browser share plans, service versions and redact
 test('only the local CLI can create a limited business session, using a private file', async t => {
   const {stateDir,dir,configFile} = environment(t)
   const args = [bin,'--state-dir',stateDir]
-  const child = spawn(process.execPath,[...args,'serve','--config',configFile],{cwd:dir})
+  const child = spawn(process.execPath,[...args,'serve','--with-ui','--config',configFile],{cwd:dir})
   const exit = once(child,'exit')
   try {
     const lines = createInterface({input:child.stdout})

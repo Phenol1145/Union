@@ -7,7 +7,7 @@ import { createPackageManager } from '@uni/gateway-packages'
 import { recoverLocal, createUpdater } from '@uni/gateway-packages/update'
 import { createSupervisor } from '@uni/gateway-supervisor'
 import { resolveActiveServer } from '@uni/gateway-client'
-import { validateManifest } from '@uni/platform-contracts'
+import { MANAGEMENT_API_VERSION, SUPPORTED_MANAGEMENT_API_VERSIONS, validateChannelIsolation, validateManagementStatusPayload, validateManifest } from '@uni/platform-contracts'
 import { attachRemote } from './remote.mjs'
 import { openTrace } from './trace.mjs'
 
@@ -24,6 +24,9 @@ function policy(components) {
   const manifests = new Map()
   for (const item of components) for (const definition of item.approved ?? []) {
     const manifest = validateManifest(definition)
+    for (const op of manifest.operations) {
+      validateChannelIsolation('business-rpc', `${op.ns}.${op.method}`, 'business-session')
+    }
     if (manifests.has(manifest.id)) check(isDeepStrictEqual(manifest, manifests.get(manifest.id)), 'CONFLICT')
     manifests.set(manifest.id, manifest)
   }
@@ -263,6 +266,66 @@ export async function createManagement({ stateDir, config }) {
     } finally { busy = false }
   }
 
+  function sanitizeEngineSummary(row, current) {
+    const summary = {
+      id: row.id,
+      status: !current ? 'not-installed' : faults.has(row.id) ? 'failed' : row.status,
+      alive: Boolean(row.alive),
+      ready: Boolean(row.ready),
+      autoStart: row.autoStart === true,
+    }
+    if (current?.version !== undefined) summary.version = current.version
+    if (typeof row.pending === 'number') summary.pending = row.pending
+    if (typeof row.restarts === 'number') summary.restarts = row.restarts
+    const lastError = faults.get(row.id) ?? row.lastError
+    if (typeof lastError === 'string' && lastError.trim()) summary.lastError = lastError
+    if (row.capabilities && typeof row.capabilities === 'object') {
+      summary.capabilities = row.capabilities
+    }
+    return summary
+  }
+
+  function health({ instanceId, uiAttached = false, rpcAvailable = true, stopping = false } = {}) {
+    const snapshot = view()
+    const engineRows = snapshot.engines.map(row => {
+      const current = snapshot.installed.find(item => item.id === row.id)
+      return sanitizeEngineSummary(row, current)
+    })
+    let overallStatus = 'ready'
+    if (stopping) overallStatus = 'stopping'
+    else if (
+      catalogError ||
+      engineRows.some(e => e.status === 'failed' || e.status === 'degraded') ||
+      !rpcAvailable
+    ) {
+      overallStatus = 'degraded'
+    }
+    const capabilities = {
+      managementApi: { available: true },
+      businessRpc: rpcAvailable
+        ? { available: true }
+        : { available: false, reason: 'RPC_UNAVAILABLE', recovery: 'Restart management daemon to rebind business RPC listener.' },
+      ui: uiAttached
+        ? { available: true }
+        : { available: false, reason: 'HEADLESS_MODE', recovery: 'Start daemon with --with-ui to attach optional management UI.' },
+      catalog: catalogError
+        ? { available: false, reason: String(catalogError), recovery: 'Import a valid signed offline bundle or refresh configured source.' }
+        : { available: true },
+    }
+    return validateManagementStatusPayload({
+      status: overallStatus,
+      instanceId,
+      pid: process.pid,
+      stateRoot: stateDir,
+      apiVersion: MANAGEMENT_API_VERSION,
+      supportedApiVersions: [...SUPPORTED_MANAGEMENT_API_VERSIONS],
+      capabilities,
+      engines: engineRows,
+      uiAttached: Boolean(uiAttached),
+      mode: uiAttached ? 'with-ui' : 'headless',
+    })
+  }
+
   async function close() {
     for (const item of attached.values()) item.detach()
     await supervisor.close()
@@ -284,7 +347,7 @@ export async function createManagement({ stateDir, config }) {
         try { await start(id) } catch (error) { record('start', errorCode(error), id) }
       }
     }
-    return { gateway, manager, execute, trace: trace.match, close }
+    return { gateway, manager, execute, health, trace: trace.match, close }
   } catch (error) {
     await close()
     throw error

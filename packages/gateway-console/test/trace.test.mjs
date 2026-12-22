@@ -59,7 +59,7 @@ test('unsafe local trace files are rejected and cannot become plain event logs',
 
 test('only a local CLI using its private state can verify a trace. Browser and RPC credentials are rejected', async t=>{
   const {stateDir,config}=environment(t)
-  const app=await startConsole({stateDir,config})
+  const app=await startConsole({stateDir,config,withUi:true})
   t.after(()=>app.close())
   const run=(action,args=[])=>requestConsole(stateDir,action,args)
   const plan=await run('plan',['install',data])
