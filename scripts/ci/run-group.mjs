@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -129,8 +129,9 @@ function runWorkspaceBuild(buildFilters, cwd) {
   };
 }
 
-function runCheck(check, cwd) {
+function runCheck(check, cwd, options = {}) {
   const startedAt = Date.now();
+  const { platform = detectCurrentPlatform(), sha = 'unknown', outDir = null } = options;
 
   if (check.kind === 'node-test') {
     const childEnv = { ...process.env };
@@ -251,6 +252,109 @@ function runCheck(check, cwd) {
     };
   }
 
+  if (check.kind === 'perf-runner') {
+    const childEnv = { ...process.env };
+    delete childEnv.NODE_TEST_CONTEXT;
+    const timeoutMs = Number.isSafeInteger(check.timeoutMs) && check.timeoutMs > 0 ? check.timeoutMs : 180000;
+    const tempDir = outDir ? null : mkdtempSync(join(tmpdir(), 'union-ci-perf-'));
+    const perfOut = outDir
+      ? join(outDir, `perf-benchmark-${platform}.json`)
+      : join(tempDir, 'perf-benchmark.json');
+    const perfMd = outDir
+      ? join(outDir, `perf-summary-${platform}.md`)
+      : join(tempDir, 'perf-summary.md');
+    try {
+      if (outDir) mkdirSync(outDir, { recursive: true });
+      const res = spawnSync(
+        process.execPath,
+        [check.files[0], '--sha', sha, '--out', perfOut, '--markdown-out', perfMd, '--json'],
+        { cwd, env: childEnv, encoding: 'utf8', timeout: timeoutMs },
+      );
+      const durationMs = Date.now() - startedAt;
+      let parsed = null;
+      try {
+        if (res.stdout && res.stdout.trim()) parsed = JSON.parse(res.stdout.trim());
+      } catch {
+        parsed = null;
+      }
+      const scenariosCount = parsed?.scenarios ? Object.keys(parsed.scenarios).length : 0;
+      const ok = res.status === 0 && parsed?.passed === true && scenariosCount > 0;
+      const combined = `${res.stdout || ''}\n${res.stderr || ''}`.trim();
+      return {
+        id: check.id,
+        kind: check.kind,
+        files: check.files,
+        status: ok ? 'passed' : 'failed',
+        exitCode: res.status ?? 1,
+        durationMs,
+        testsTotal: scenariosCount || 1,
+        testsPassed: ok ? (scenariosCount || 1) : 0,
+        testsFailed: ok ? 0 : 1,
+        testsSkipped: 0,
+        testsCancelled: 0,
+        baselineStatus: parsed?.baselineStatus || 'unknown',
+        verdict: parsed?.verdict || (ok ? 'passed' : 'failed'),
+        perfReportSha256: parsed?.reportSha256 || null,
+        outputExcerpt: ok ? '' : sanitizeText(combined, [cwd]).slice(-2500),
+      };
+    } finally {
+      if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+    }
+  }
+
+  if (check.kind === 'security-runner') {
+    const childEnv = { ...process.env };
+    delete childEnv.NODE_TEST_CONTEXT;
+    const timeoutMs = Number.isSafeInteger(check.timeoutMs) && check.timeoutMs > 0 ? check.timeoutMs : 180000;
+    const tempDir = mkdtempSync(join(tmpdir(), 'union-ci-sec-'));
+    try {
+      const res = spawnSync(
+        process.execPath,
+        [check.files[0], '--platform', platform, '--sha', sha, '--out', tempDir, '--json'],
+        { cwd, env: childEnv, encoding: 'utf8', timeout: timeoutMs },
+      );
+      const durationMs = Date.now() - startedAt;
+      let parsed = null;
+      try {
+        if (res.stdout && res.stdout.trim()) parsed = JSON.parse(res.stdout.trim());
+      } catch {
+        parsed = null;
+      }
+      if (outDir && parsed) {
+        mkdirSync(outDir, { recursive: true });
+        writeFileSync(join(outDir, `security-audit-${platform}.json`), JSON.stringify(parsed, null, 2) + '\n', 'utf8');
+        const srcMd = join(tempDir, 'security-summary.md');
+        if (existsSync(srcMd)) {
+          copyFileSync(srcMd, join(outDir, `security-summary-${platform}.md`));
+        }
+      }
+      const total = parsed?.summary?.testsTotal ?? 0;
+      const passedCount = parsed?.summary?.testsPassed ?? 0;
+      const failedCount = parsed?.summary?.testsFailed ?? 0;
+      const zeroLeaks = parsed?.canaryVerification?.verified === true && parsed?.canaryVerification?.unredactedOccurrences === 0;
+      const ok = res.status === 0 && parsed?.passed === true && zeroLeaks && total > 0 && failedCount === 0;
+      const combined = `${res.stdout || ''}\n${res.stderr || ''}`.trim();
+      return {
+        id: check.id,
+        kind: check.kind,
+        files: check.files,
+        status: ok ? 'passed' : 'failed',
+        exitCode: res.status ?? 1,
+        durationMs,
+        testsTotal: total || 1,
+        testsPassed: ok ? passedCount : passedCount,
+        testsFailed: ok ? 0 : Math.max(1, failedCount),
+        testsSkipped: 0,
+        testsCancelled: 0,
+        securityReportSha256: parsed?.reportSha256 || null,
+        canaryZeroLeaks: zeroLeaks,
+        outputExcerpt: ok ? '' : sanitizeText(combined, [cwd]).slice(-2500),
+      };
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  }
+
   throw new Error(`Unsupported check kind "${check.kind}" for check "${check.id}"`);
 }
 
@@ -312,7 +416,7 @@ function runLeafGroup({ manifest, groupId, platform, sha, outDir, build, cwd }) 
         });
         continue;
       }
-      checks.push(runCheck(checkDef, cwd));
+      checks.push(runCheck(checkDef, cwd, { platform, sha, outDir }));
     }
 
     const checksPassed = checks.filter(c => c.status === 'passed').length;

@@ -274,6 +274,12 @@ export function writeGitHubOutputs(plan, githubOutputPath) {
   const pluginsMatrix = plan.expectedJobs
     .filter(j => j.group === 'basic/plugins' && j.status === 'implemented')
     .map(j => ({ platform: j.platform, runner: j.runner }));
+  const performanceMatrix = plan.expectedJobs
+    .filter(j => j.group === 'performance' && j.status === 'implemented')
+    .map(j => ({ platform: j.platform, runner: j.runner }));
+  const securityMatrix = plan.expectedJobs
+    .filter(j => j.group === 'security' && j.status === 'implemented')
+    .map(j => ({ platform: j.platform, runner: j.runner }));
   const pendingMatrix = plan.expectedJobs
     .filter(j => j.status === 'pending')
     .map(j => ({ group: j.group, groupSlug: j.groupSlug, platform: j.platform }));
@@ -284,9 +290,13 @@ export function writeGitHubOutputs(plan, githubOutputPath) {
     `sha=${plan.sha}`,
     `run_basic_core=${coreMatrix.length > 0 ? 'true' : 'false'}`,
     `run_basic_plugins=${pluginsMatrix.length > 0 ? 'true' : 'false'}`,
+    `run_performance=${performanceMatrix.length > 0 ? 'true' : 'false'}`,
+    `run_security=${securityMatrix.length > 0 ? 'true' : 'false'}`,
     `run_pending_groups=${pendingMatrix.length > 0 ? 'true' : 'false'}`,
     `basic_core_matrix=${JSON.stringify(coreMatrix)}`,
     `basic_plugins_matrix=${JSON.stringify(pluginsMatrix)}`,
+    `performance_matrix=${JSON.stringify(performanceMatrix)}`,
+    `security_matrix=${JSON.stringify(securityMatrix)}`,
     `pending_matrix=${JSON.stringify(pendingMatrix)}`,
     `selected_groups=${plan.selectedGroups.join(',')}`,
     `pending_groups=${plan.pendingGroups.map(p => p.group).join(',')}`,

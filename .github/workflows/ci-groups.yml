@@ -63,9 +63,13 @@ jobs:
       sha: ${{ steps.select.outputs.sha }}
       run_basic_core: ${{ steps.select.outputs.run_basic_core }}
       run_basic_plugins: ${{ steps.select.outputs.run_basic_plugins }}
+      run_performance: ${{ steps.select.outputs.run_performance }}
+      run_security: ${{ steps.select.outputs.run_security }}
       run_pending_groups: ${{ steps.select.outputs.run_pending_groups }}
       basic_core_matrix: ${{ steps.select.outputs.basic_core_matrix }}
       basic_plugins_matrix: ${{ steps.select.outputs.basic_plugins_matrix }}
+      performance_matrix: ${{ steps.select.outputs.performance_matrix }}
+      security_matrix: ${{ steps.select.outputs.security_matrix }}
       pending_matrix: ${{ steps.select.outputs.pending_matrix }}
     steps:
       - name: Checkout repository
@@ -83,6 +87,8 @@ jobs:
           node --check scripts/ci/select-groups.mjs
           node --check scripts/ci/run-group.mjs
           node --check scripts/ci/summarize.mjs
+          node --check scripts/ci/perf/run-perf.mjs
+          node --check scripts/ci/security/run-security.mjs
 
       - name: Compute group & platform execution plan
         id: select
@@ -235,6 +241,155 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  performance:
+    name: performance (${{ matrix.platform }})
+    needs:
+      - plan
+      - basic-core
+    if: always() && needs.plan.outputs.run_performance == 'true' && needs.plan.result == 'success' && needs.basic-core.result != 'cancelled'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include: ${{ fromJson(needs.plan.outputs.performance_matrix) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.23.0
+
+      - name: Resolve pnpm store path
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore isolated pnpm store cache (performance)
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-performance-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-${{ runner.arch }}-performance-
+
+      - name: Install workspace dependencies (frozen, no lifecycle scripts)
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Build workspace packages & workbench dist
+        run: |
+          pnpm --filter './packages/*' --filter '!@uni/operation-entries' -r run build
+          pnpm --filter @uni/unimap-desktop build
+
+      - name: Run performance checks
+        env:
+          TARGET_PLATFORM: ${{ matrix.platform }}
+          COMMIT_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          mkdir -p ci-reports
+          node scripts/ci/run-group.mjs --group performance --platform "$TARGET_PLATFORM" --sha "$COMMIT_SHA" --out ci-reports
+
+      - name: Upload performance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-report-performance-${{ matrix.platform }}
+          path: ci-reports/report-*.json
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Upload performance benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-perf-evidence-${{ matrix.platform }}
+          path: |
+            ci-reports/perf-benchmark-*.json
+            ci-reports/perf-summary-*.md
+          retention-days: 14
+          if-no-files-found: ignore
+
+  security:
+    name: security (${{ matrix.platform }})
+    needs:
+      - plan
+      - basic-core
+      - basic-plugins
+    if: always() && needs.plan.outputs.run_security == 'true' && needs.plan.result == 'success' && needs.basic-core.result != 'cancelled' && needs.basic-plugins.result != 'cancelled'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include: ${{ fromJson(needs.plan.outputs.security_matrix) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.23.0
+
+      - name: Resolve pnpm store path
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore isolated pnpm store cache (security)
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-security-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-${{ runner.arch }}-security-
+
+      - name: Install workspace dependencies (frozen, no lifecycle scripts)
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Build workspace packages
+        run: pnpm --filter './packages/*' --filter '!@uni/operation-entries' -r run build
+
+      - name: Run security checks
+        env:
+          TARGET_PLATFORM: ${{ matrix.platform }}
+          COMMIT_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          mkdir -p ci-reports
+          node scripts/ci/run-group.mjs --group security --platform "$TARGET_PLATFORM" --sha "$COMMIT_SHA" --out ci-reports
+
+      - name: Upload security report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-report-security-${{ matrix.platform }}
+          path: ci-reports/report-*.json
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Upload security audit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-security-evidence-${{ matrix.platform }}
+          path: |
+            ci-reports/security-audit-*.json
+            ci-reports/security-summary-*.md
+          retention-days: 14
+          if-no-files-found: ignore
+
   pending-groups:
     name: Record Pending Groups (Unimplemented)
     needs: plan
@@ -292,6 +447,8 @@ jobs:
       - plan
       - basic-core
       - basic-plugins
+      - performance
+      - security
       - pending-groups
     if: always()
     runs-on: ubuntu-latest
@@ -324,6 +481,8 @@ jobs:
           PLAN_RESULT: ${{ needs.plan.result }}
           CORE_RESULT: ${{ needs.basic-core.result }}
           PLUGINS_RESULT: ${{ needs.basic-plugins.result }}
+          PERF_RESULT: ${{ needs.performance.result }}
+          SEC_RESULT: ${{ needs.security.result }}
           PENDING_RESULT: ${{ needs.pending-groups.result }}
           RUN_PENDING: ${{ needs.plan.outputs.run_pending_groups }}
         run: |
@@ -332,6 +491,8 @@ jobs:
             plan: process.env.PLAN_RESULT,
             "basic/core": process.env.CORE_RESULT,
             "basic/plugins": process.env.PLUGINS_RESULT,
+            "performance": process.env.PERF_RESULT,
+            "security": process.env.SEC_RESULT,
             "pending-groups": process.env.PENDING_RESULT
           }))')
           EXTRA_ARGS=()
