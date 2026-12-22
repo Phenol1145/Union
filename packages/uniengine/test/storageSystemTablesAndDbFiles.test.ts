@@ -198,7 +198,7 @@ describe('Split .ustd/.usgd DB Files & System Read-Only+Append Tables', () => {
       assert.equal(delGraph.deleted, true);
       await assert.rejects(() => fs.access(usgdAbs));
     } finally {
-      kernels.db.close();
+      kernels.dispose();
       await fs.rm(base, { recursive: true, force: true });
     }
   });
@@ -416,7 +416,7 @@ describe('Split .ustd/.usgd DB Files & System Read-Only+Append Tables', () => {
       assert.equal(syncFilesResp.tablesWritten >= 1, true);
       assert.equal(syncFilesResp.files.includes('UniMaterials/tables/rpc_tbl.ustd'), true);
     } finally {
-      gateway.services.kernels?.dispose();
+      await gateway.dispose();
       await fs.rm(base, { recursive: true, force: true });
     }
   });

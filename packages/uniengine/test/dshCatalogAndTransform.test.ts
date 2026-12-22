@@ -156,10 +156,12 @@ test('SessionMetaEngine.transform persists activeEpoch.spec.model and deliver ho
 
   let capturedUrl = '';
   let capturedModel = '';
+  let selectedCredential = false;
   const engine = new SessionMetaEngine(gateway.services.kernels!, {
     mockMode: false,
     llmTransport: async (input, init) => {
       capturedUrl = String(input);
+      selectedCredential = new Headers(init?.headers).get('authorization') === 'Bearer sk-zai-env-test';
       const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
       capturedModel = body.model ?? '';
       return new Response(
@@ -209,10 +211,10 @@ test('SessionMetaEngine.transform persists activeEpoch.spec.model and deliver ho
     assert.equal(listed.activeEpoch.spec.model.provider, 'zai-coding-cn');
     assert.equal(listed.activeEpoch.spec.model.modelId, 'glm-5.3');
 
-    // Deliver with a mismatched global llmConfig (deepseek) while ZAI_API_KEY is in env:
+    // Deliver with a mismatched global llmConfig (deepseek) while ZAI_CODING_CN_API_KEY is in env:
     // activeEpoch.spec.model (zai-coding-cn/glm-5.3) must remain authoritative.
-    const prevZaiKey = process.env.ZAI_API_KEY;
-    process.env.ZAI_API_KEY = 'sk-zai-env-test';
+    const prevZaiKey = process.env.ZAI_CODING_CN_API_KEY;
+    process.env.ZAI_CODING_CN_API_KEY = 'sk-zai-env-test';
     try {
       const delivered = await engine.deliver(slot.slotId, {
         content: 'Verify authoritative session model',
@@ -226,11 +228,12 @@ test('SessionMetaEngine.transform persists activeEpoch.spec.model and deliver ho
       });
       assert.equal(capturedUrl, `${ZAI_CODING_CN_BASE_URL}/chat/completions`);
       assert.equal(capturedModel, 'glm-5.3');
+      assert.equal(selectedCredential, true);
       const reply = delivered.activeEpoch.messages.find((m) => m.role === 'assistant');
       assert.equal(reply?.content, 'GLM Coding Plan OK');
     } finally {
-      if (prevZaiKey === undefined) delete process.env.ZAI_API_KEY;
-      else process.env.ZAI_API_KEY = prevZaiKey;
+      if (prevZaiKey === undefined) delete process.env.ZAI_CODING_CN_API_KEY;
+      else process.env.ZAI_CODING_CN_API_KEY = prevZaiKey;
     }
 
     // Verify Gateway RPC agents.meta.dshCatalog

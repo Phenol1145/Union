@@ -130,7 +130,7 @@ describe('Thinking intensity forwarding and <think> extraction', () => {
     try {
       await withEnv(
         {
-          ZAI_API_KEY: 'sk-zai-test',
+          ZAI_CODING_CN_API_KEY: 'sk-zai-test',
           ANTHROPIC_API_KEY: 'sk-ant-test',
           OPENAI_API_KEY: 'sk-openai-test',
           DEEPSEEK_API_KEY: 'sk-deepseek-test',
@@ -267,7 +267,7 @@ describe('Thinking intensity forwarding and <think> extraction', () => {
     });
 
     try {
-      await withEnv({ ZAI_API_KEY: 'sk-zai-test' }, async () => {
+      await withEnv({ ZAI_CODING_CN_API_KEY: 'sk-zai-test' }, async () => {
         const { slot } = engine.spawnSlot({
           name: 'Inline Think Fallback',
           spec: {

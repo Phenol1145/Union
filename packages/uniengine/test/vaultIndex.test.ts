@@ -14,6 +14,7 @@ import {
   sortTableId,
   vaultSlug,
 } from '../dist/dataset/vaultIndex.js';
+import { CANONICAL_PLUGIN_ZONES } from '../dist/storage/zones.js';
 import { KernelDatasetStore } from '../dist/dataset/store.js';
 import { createEngineKernels } from '../dist/kernels/index.js';
 import { startGatewayServer } from '../dist/gateway/server.js';
@@ -344,11 +345,18 @@ describe('gateway：vault.importFolder / 虚拟文件夹 RPC / vault-switched �
   });
 
   it('rebuildVaultIndex 返回同名索引库与条目数', async () => {
+    await client!.dataset.save({ category: 'docs', id: 'doc1', data: { id: 'doc1', name: '文档一' } });
     const res = await client!.dataset.rebuildVaultIndex({});
     assert.equal(res.vaultName, path.basename(baseVaultRoot));
     assert.ok(res.tableId.startsWith('sort_table_'));
     assert.ok(res.graphId.startsWith('sort_graph_'));
-    assert.equal(res.indexedItems, 12); // doc1 数据集 + 11 个规范插件分区目录
+    const expected = [...CANONICAL_PLUGIN_ZONES.map(zone => zone.name),
+      'UniTime', 'UniTime/plans', 'UniTime/issues', 'unidataset://docs/doc1'];
+    const entries = await scanVaultStructure(baseVaultRoot, res.vaultName, {
+      datasetStore: new KernelDatasetStore(gateway!.services.kernels!),
+    });
+    assert.deepEqual(entries.map(row => row.path).sort(), expected.sort());
+    assert.equal(res.indexedItems, expected.length);
   });
 
   it('vault.importFolder：导入并切换活跃 Vault（含 WS vault-switched 广播）', async () => {
