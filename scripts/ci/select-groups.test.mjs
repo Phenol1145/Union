@@ -41,12 +41,15 @@ test('manifest defines required groups, platforms, modes and pending metadata', 
   assert.equal(manifest.groups['basic/plugins'].status, 'implemented');
   assert.ok(manifest.groups['basic/core'].checks.some(c => c.id === 'core-integration'));
   assert.ok(manifest.groups['basic/plugins'].checks.some(c => c.id === 'plugin-integration'));
-  assert.equal(manifest.groups.performance.status, 'pending');
+  assert.equal(manifest.groups.performance.status, 'implemented');
   assert.equal(manifest.groups.performance.trackingIssue, 119);
-  assert.ok(manifest.groups.performance.pendingReason.length > 0);
-  assert.equal(manifest.groups.security.status, 'pending');
+  assert.ok(manifest.groups.performance.checks.some(c => c.id === 'performance-tests'));
+  assert.ok(manifest.groups.performance.checks.some(c => c.id === 'performance-runner'));
+  assert.equal(manifest.groups.security.status, 'implemented');
   assert.equal(manifest.groups.security.trackingIssue, 120);
-  assert.ok(manifest.groups.security.pendingReason.length > 0);
+  assert.ok(manifest.groups.security.checks.some(c => c.id === 'security-tests'));
+  assert.ok(manifest.groups.security.checks.some(c => c.id === 'security-runner'));
+  assert.equal(manifest.groups.all.status, 'implemented');
 });
 
 test('diff mode: single plugin file selects basic/plugins only', () => {
@@ -79,13 +82,8 @@ test('diff mode: single core file selects basic/core only', () => {
   assert.ok(plan.reasons.some(r => r.rule === 'core-engine-or-gateway-change'));
 });
 
-test('diff mode: shared contracts, lockfile and workflow changes expand to basic/core + basic/plugins', () => {
-  for (const file of [
-    'packages/platform-contracts/src/index.ts',
-    'pnpm-lock.yaml',
-    '.github/workflows/ci-groups.yml',
-    'scripts/ci/select-groups.mjs',
-  ]) {
+test('diff mode: shared contracts, lockfile and workflow changes select expected groups', () => {
+  for (const file of ['packages/platform-contracts/src/index.ts', 'pnpm-lock.yaml']) {
     const plan = selectGroups({
       event: 'push',
       mode: 'diff',
@@ -99,6 +97,33 @@ test('diff mode: shared contracts, lockfile and workflow changes expand to basic
       `expected shared-contract reason for ${file}`,
     );
   }
+
+  for (const file of ['.github/workflows/ci-groups.yml', 'scripts/ci/select-groups.mjs']) {
+    const plan = selectGroups({
+      event: 'push',
+      mode: 'diff',
+      sha: TEST_SHA,
+      files: [file],
+    });
+    assert.deepEqual(plan.selectedGroups, ['basic/core', 'basic/plugins', 'security'], file);
+    assert.ok(plan.reasons.some(r => r.rule === 'ci-workflow-or-orchestration-change'), file);
+  }
+
+  const perfPlan = selectGroups({
+    event: 'pull_request',
+    mode: 'diff',
+    sha: TEST_SHA,
+    files: ['scripts/ci/perf/run-perf.mjs'],
+  });
+  assert.deepEqual(perfPlan.selectedGroups, ['performance']);
+
+  const secPlan = selectGroups({
+    event: 'pull_request',
+    mode: 'diff',
+    sha: TEST_SHA,
+    files: ['scripts/ci/security/run-security.mjs'],
+  });
+  assert.deepEqual(secPlan.selectedGroups, ['security']);
 });
 
 test('diff mode: unknown path and empty diff trigger conservative expansion', () => {
@@ -157,20 +182,20 @@ test('manual mode supports single group + single platform and validates inputs',
   );
 });
 
-test('schedule and candidate modes cover all 3 platforms and keep performance/security as pending', () => {
+test('schedule and candidate modes cover all 3 platforms and include all 4 implemented groups', () => {
   for (const cfg of [
     { event: 'schedule', mode: 'schedule' },
     { event: 'workflow_dispatch', mode: 'candidate', group: 'all', platform: 'all' },
   ]) {
     const plan = selectGroups({ ...cfg, sha: TEST_SHA });
-    assert.deepEqual(plan.selectedGroups, ['basic/core', 'basic/plugins']);
-    assert.deepEqual(plan.pendingGroups.map(g => g.group), ['performance', 'security']);
+    assert.deepEqual(plan.selectedGroups, ['basic/core', 'basic/plugins', 'performance', 'security']);
+    assert.deepEqual(plan.pendingGroups, []);
     assert.deepEqual(plan.platforms, ['linux-x64', 'macos-arm64', 'windows-x64']);
     const implJobs = plan.expectedJobs.filter(j => j.status === 'implemented');
     const pendingJobs = plan.expectedJobs.filter(j => j.status === 'pending');
-    assert.equal(implJobs.length, 6);
-    assert.equal(pendingJobs.length, 6);
-    assert.ok(pendingJobs.every(j => j.required === false));
+    assert.equal(implJobs.length, 12);
+    assert.equal(pendingJobs.length, 0);
+    assert.ok(implJobs.every(j => j.required === true));
   }
 });
 
@@ -209,26 +234,38 @@ test('sanitizeText strips user home paths and redacts secret-like patterns', () 
 
 test('pending groups write status=pending, passed=false and never claim pass', (t) => {
   const outDir = makeTempDir(t, 'union-pending-');
-  for (const group of ['performance', 'security']) {
-    const res = runGroup({
-      group,
-      platform: 'linux-x64',
-      sha: TEST_SHA,
-      outDir,
-      cwd: repoRoot,
-    });
-    assert.equal(res.reports.length, 1);
-    const report = res.reports[0];
-    assert.equal(report.status, 'pending');
-    assert.equal(report.passed, false);
-    assert.ok(report.trackingIssue === 119 || report.trackingIssue === 120);
-    assert.ok(report.pendingReason.length > 0);
-    assert.equal(report.reportSha256, computeReportDigest(report));
-  }
+  const syntheticManifest = loadManifest();
+  syntheticManifest.groups['synthetic/pending'] = {
+    id: 'synthetic/pending',
+    slug: 'synthetic-pending',
+    kind: 'leaf',
+    status: 'pending',
+    trackingIssue: 999,
+    pendingReason: 'Synthetic unimplemented group for anti-false-green guard',
+    checks: [],
+  };
+  const manifestPath = join(outDir, 'pending-manifest.json');
+  writeFileSync(manifestPath, JSON.stringify(syntheticManifest, null, 2));
+
+  const res = runGroup({
+    manifest: syntheticManifest,
+    group: 'synthetic/pending',
+    platform: 'linux-x64',
+    sha: TEST_SHA,
+    outDir,
+    cwd: repoRoot,
+  });
+  assert.equal(res.reports.length, 1);
+  const report = res.reports[0];
+  assert.equal(report.status, 'pending');
+  assert.equal(report.passed, false);
+  assert.equal(report.trackingIssue, 999);
+  assert.ok(report.pendingReason.length > 0);
+  assert.equal(report.reportSha256, computeReportDigest(report));
 
   const strictRun = spawnSync(
     process.execPath,
-    [runCli, '--group', 'performance', '--platform', 'linux-x64', '--sha', TEST_SHA, '--out', outDir, '--fail-on-pending'],
+    [runCli, '--manifest', manifestPath, '--group', 'synthetic/pending', '--platform', 'linux-x64', '--sha', TEST_SHA, '--out', outDir, '--fail-on-pending'],
     { encoding: 'utf8', cwd: repoRoot },
   );
   assert.notEqual(strictRun.status, 0);
@@ -367,7 +404,19 @@ test('summarize.mjs rejects failed, skipped, cancelled, missing, tampered digest
 
   // 7. Pending group falsely marked passed must be rejected
   {
+    const synthManifest = loadManifest();
+    synthManifest.groups['synthetic/pending'] = {
+      id: 'synthetic/pending',
+      slug: 'synthetic-pending',
+      kind: 'leaf',
+      status: 'pending',
+      trackingIssue: 999,
+      pendingReason: 'Synthetic pending group',
+      checks: [],
+    };
+    synthManifest.groups.all.members = [...synthManifest.groups.all.members, 'synthetic/pending'];
     const allPlan = selectGroups({
+      manifest: synthManifest,
       event: 'workflow_dispatch',
       mode: 'manual',
       group: 'all',
@@ -378,6 +427,8 @@ test('summarize.mjs rejects failed, skipped, cancelled, missing, tampered digest
     writeFileSync(join(dir, 'report-basic-core-linux-x64.json'), JSON.stringify(makeValidReport('basic/core', 'basic-core', 'linux-x64')));
     writeFileSync(join(dir, 'report-basic-plugins-linux-x64.json'), JSON.stringify(makeValidReport('basic/plugins', 'basic-plugins', 'linux-x64')));
     writeFileSync(join(dir, 'report-performance-linux-x64.json'), JSON.stringify(makeValidReport('performance', 'performance', 'linux-x64')));
+    writeFileSync(join(dir, 'report-security-linux-x64.json'), JSON.stringify(makeValidReport('security', 'security', 'linux-x64')));
+    writeFileSync(join(dir, 'report-synthetic-pending-linux-x64.json'), JSON.stringify(makeValidReport('synthetic/pending', 'synthetic-pending', 'linux-x64')));
     const res = verifyReports({ plan: allPlan, reportsDir: dir, expectedSha: TEST_SHA });
     assert.equal(res.ok, false);
     assert.ok(res.violations.some(v => v.code === 'PENDING_MARKED_PASSED'));
@@ -423,14 +474,14 @@ test('workflow .github/workflows/ci-groups.yml satisfies security, matrix, concu
   const jobsSection = yml.split(/\njobs:\s*\n/)[1];
   assert.ok(jobsSection, 'workflow missing jobs: section');
   const jobBlocks = jobsSection.split(/\n(?=  [a-z0-9-]+:\s*\n)/).filter(Boolean);
-  assert.equal(jobBlocks.length, 5, `expected 5 jobs (plan, basic-core, basic-plugins, pending-groups, summary), got ${jobBlocks.length}`);
+  assert.equal(jobBlocks.length, 7, `expected 7 jobs (plan, basic-core, basic-plugins, performance, security, pending-groups, summary), got ${jobBlocks.length}`);
   for (const block of jobBlocks) {
     const jobName = block.trim().split(':')[0].trim();
     assert.match(block, /timeout-minutes:\s*\d+/, `job ${jobName} missing timeout-minutes`);
   }
 });
 
-test('live local execution: synthetic self-check + actual basic/core and basic/plugins pass and verify via summarize.mjs', { timeout: 360000 }, (t) => {
+test('live local execution: synthetic self-check + actual all 4 CI groups pass and verify via summarize.mjs', { timeout: 600000 }, (t) => {
   const outDir = makeTempDir(t, 'union-live-ci-');
   const currentPlatform = detectCurrentPlatform();
 
@@ -453,7 +504,7 @@ test('live local execution: synthetic self-check + actual basic/core and basic/p
   );
   assert.equal(synthRun.status, 0, synthRun.stdout + synthRun.stderr);
 
-  // 2. Live actual basic/core and basic/plugins + pending reports verified end-to-end
+  // 2. Live actual basic/core, basic/plugins, performance, and security verified end-to-end
   const plan = selectGroups({
     event: 'workflow_dispatch',
     mode: 'manual',
@@ -484,9 +535,9 @@ test('live local execution: synthetic self-check + actual basic/core and basic/p
 
   const summary = JSON.parse(readFileSync(sumOut, 'utf8'));
   assert.equal(summary.ok, true);
-  assert.equal(summary.verdict, 'partial');
-  assert.equal(summary.implementedPassed.length, 2);
-  assert.equal(summary.pending.length, 2);
+  assert.equal(summary.verdict, 'passed');
+  assert.equal(summary.implementedPassed.length, 4);
+  assert.equal(summary.pending.length, 0);
   assert.equal(summary.violations.length, 0);
 
   const md = renderSummaryMarkdown(summary);
@@ -494,8 +545,6 @@ test('live local execution: synthetic self-check + actual basic/core and basic/p
   assert.match(md, /basic\/plugins/);
   assert.match(md, /performance/);
   assert.match(md, /security/);
-  assert.match(md, /#119/);
-  assert.match(md, /#120/);
 });
 
 test('git zero-base fallback and writeGitHubOutputs produce valid workflow matrix outputs', (t) => {
@@ -516,8 +565,12 @@ test('git zero-base fallback and writeGitHubOutputs produce valid workflow matri
   const content = readFileSync(outPath, 'utf8');
   assert.match(content, /^run_basic_core=true$/m);
   assert.match(content, /^run_basic_plugins=true$/m);
-  assert.match(content, /^run_pending_groups=true$/m);
+  assert.match(content, /^run_performance=true$/m);
+  assert.match(content, /^run_security=true$/m);
+  assert.match(content, /^run_pending_groups=false$/m);
   assert.match(content, /^basic_core_matrix=\[.*"ubuntu-latest".*"macos-latest".*"windows-latest".*\]$/m);
+  assert.match(content, /^performance_matrix=\[.*"ubuntu-latest".*"macos-latest".*"windows-latest".*\]$/m);
+  assert.match(content, /^security_matrix=\[.*"ubuntu-latest".*"macos-latest".*"windows-latest".*\]$/m);
   assert.match(content, /^plan_json<<EOF_/m);
 });
 

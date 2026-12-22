@@ -368,35 +368,95 @@
       "id": "performance",
       "slug": "performance",
       "kind": "leaf",
-      "status": "pending",
+      "status": "implemented",
       "trackingIssue": 119,
       "dependsOn": ["basic/core"],
-      "pendingReason": "Performance regression benchmark suite is tracked in #119 and not yet implemented; never reported as passed.",
-      "description": "Comparable baseline vs candidate performance benchmarks (pending #119)",
-      "checks": []
+      "description": "Comparable baseline vs candidate performance benchmarks, quantiles, memory & regression gate (#119)",
+      "buildFilters": ["./packages/*", "!@uni/operation-entries"],
+      "checks": [
+        {
+          "id": "performance-tests",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "timeoutMs": 180000,
+          "files": [
+            "scripts/ci/perf/perf.test.mjs"
+          ]
+        },
+        {
+          "id": "performance-runner",
+          "kind": "perf-runner",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "timeoutMs": 180000,
+          "files": [
+            "scripts/ci/perf/run-perf.mjs"
+          ]
+        }
+      ]
     },
     "security": {
       "id": "security",
       "slug": "security",
       "kind": "leaf",
-      "status": "pending",
+      "status": "implemented",
       "trackingIssue": 120,
       "dependsOn": ["basic/core", "basic/plugins"],
-      "pendingReason": "Security boundary, credential hygiene, package verification and recovery suite is tracked in #120 and not yet implemented; never reported as passed.",
-      "description": "Permission boundary, credential hygiene and package integrity checks (pending #120)",
-      "checks": []
+      "description": "Permission boundary, session isolation, secret canary redaction, package integrity & workflow hygiene checks (#120)",
+      "buildFilters": ["./packages/*", "!@uni/operation-entries"],
+      "checks": [
+        {
+          "id": "security-tests",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "timeoutMs": 180000,
+          "files": [
+            "scripts/ci/security/security.test.mjs"
+          ]
+        },
+        {
+          "id": "security-runner",
+          "kind": "security-runner",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "timeoutMs": 180000,
+          "files": [
+            "scripts/ci/security/run-security.mjs"
+          ]
+        }
+      ]
     },
     "all": {
       "id": "all",
       "slug": "all",
       "kind": "composite",
-      "status": "partial",
+      "status": "implemented",
       "trackingIssue": 114,
       "members": ["basic/core", "basic/plugins", "performance", "security"],
-      "description": "All defined CI groups (basic/core and basic/plugins implemented; performance and security pending)"
+      "description": "All defined CI groups (basic/core, basic/plugins, performance and security implemented)"
     }
   },
   "pathRules": [
+    {
+      "reason": "performance-suite-change",
+      "groups": ["performance"],
+      "patterns": [
+        "scripts/ci/perf/**"
+      ]
+    },
+    {
+      "reason": "security-suite-change",
+      "groups": ["security"],
+      "patterns": [
+        "scripts/ci/security/**"
+      ]
+    },
+    {
+      "reason": "ci-workflow-or-orchestration-change",
+      "groups": ["basic/core", "basic/plugins", "security"],
+      "patterns": [
+        ".github/workflows/**",
+        "scripts/ci/**"
+      ]
+    },
     {
       "reason": "shared-contract-or-orchestration-change",
       "groups": ["basic/core", "basic/plugins"],
@@ -409,8 +469,6 @@
         "tsconfig.*.json",
         "vitest.config.ts",
         "vite.config.ts",
-        ".github/workflows/**",
-        "scripts/ci/**",
         "scripts/platform/**",
         "scripts/workflow/**"
       ]
