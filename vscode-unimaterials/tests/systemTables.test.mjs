@@ -32,7 +32,7 @@ after(() => {
 describe('.ustd / .usgd manifest & path resolution', () => {
   it('registers .ustd and .usgd languages and grammars in package.json', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
-    assert.equal(pkg.version, '0.6.5')
+    assert.equal(pkg.version, '0.6.6')
 
     const ustdLang = pkg.contributes.languages.find((l) => l.id === 'unistorage-table-db')
     const usgdLang = pkg.contributes.languages.find((l) => l.id === 'unistorage-graph-db')

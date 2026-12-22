@@ -1,4 +1,4 @@
-# UniStorage (VSCode Thin Client · `union.unistorage@0.2.0`)
+# UniStorage (VSCode Thin Client · `union.unistorage@0.6.6`)
 
 UniStorage 是 Union 生态的三域统一存储管理器（Triple-Directory Storage Hub）VSCode 薄客户端扩展，由原 UniMaterials 升级而来并保持向后兼容。
 
@@ -18,6 +18,12 @@ UniStorage 是 Union 生态的三域统一存储管理器（Triple-Directory Sto
   - **Materials**：保留完整三栏复合原料工作台（分面检索、Grid/Masonry/List/Citation Table 四视图、元数据/标签/合集/附件/批注检查器、UniPapers 批注、BibTeX/RIS 导出）
   - **Workspace**：面包屑导航、扩展名过滤、新建目录、重命名、删除、Pointer 血缘溯源（`pointer.resolvePointer` / `whereUsed`）与 Bake 固化至 Product（`markdown | html | json | mermaid`）
   - **Product**：面包屑导航、产物分类过滤（`.apkg` / `.annotations` / `Design/SVG` / `Manager Reports` / `.xlsx` / `.ipynb` / `BibTeX/RIS`）、实时预览面板（转义文本 / JSON / 安全 SVG 预览）与一键提升回 Materials
+
+## TableDB 键盘操作
+
+单击选中单元格。按 `Tab` 在当前列右侧插入一整列空格，原有列和内容一起右移，焦点落在同一行的新单元格。双击、按空格或 F2 编辑时，`Tab` 会先提交当前输入再插列。自动同步开启时，等待顶部显示「已自动同步」后即可重载核对。
+
+浏览时用方向键或 `hjkl` 移动，`Shift+Tab` 回退一格，`Enter` 向下移动并在末行追加一行。编辑时 `Enter` 提交并停留在原格，`Esc` 放弃草稿。焦点在表格外时，`Tab` 仍用于控件导航。
 
 ## 兼容说明
 

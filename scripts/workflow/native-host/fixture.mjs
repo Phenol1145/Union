@@ -37,6 +37,14 @@ await seed('lab', 'recordTrace', {
 await seed('cards', 'upsertLecture', { name: 'Local lecture' })
 await seed('time', 'activities.create', { name: 'Sample activity', parentId: null })
 
+await seed('dataset', 'save', { category: 'tables', id: 'tab-probe', data: {
+  id: 'tab-probe', name: 'Table', columns: [{ id: 'c1', name: 'A' }, { id: 'c2', name: 'B' }],
+  rows: [
+    { id: 'r1', cells: { c1: 'first', c2: 'right 1' } },
+    { id: 'r2', cells: { c1: 'second', c2: 'right 2' } },
+  ],
+} })
+
 const methods = new Set(`
   system.ping vault.info vault.list
   unidit.types.list unidit.listBindings unidit.listShelf unidit.extract unidit.bind unidit.listClusters unidit.checkStale
@@ -60,6 +68,10 @@ async function dispatch({ ns, method, params, id }) {
     return reply({ url, title: 'Synthetic article', markdown: '**Offline excerpt**' })
   }
   if (name === 'search.health') return reply({ ok: true })
+  if ((name === 'dataset.read' || name === 'dataset.save') &&
+      params.category === 'tables' && params.id === 'tab-probe') {
+    return gateway.handle({ ns, method, params, id })
+  }
   if (methods.has(name)) return gateway.handle({ ns, method, params, id })
   return { ok: false, id, ns, method, error: { code: 'METHOD_NOT_FOUND', message: 'Offline: ' + name } }
 }

@@ -28,7 +28,8 @@ async function exercise() {
   assert.deepEqual(vscode.workspace.workspaceFolders.map(f => f.uri.fsPath), [workspace])
   assert.equal(vscode.workspace.getConfiguration('chat').get('disableAIFeatures'), true)
   if (id !== 'union.unikeys') {
-    assert.equal(vscode.workspace.getConfiguration(command.split('.')[0]).get('serverUrl'), process.env.UNI_SERVER_URL)
+    const section = id === 'union.unistorage' ? 'unistorage' : command.split('.')[0]
+    assert.equal(vscode.workspace.getConfiguration(section).get('serverUrl'), process.env.UNI_SERVER_URL)
   }
   assert.ok(extension.packageJSON.contributes.commands.some(c => c.command === command))
   await extension.activate()
@@ -58,6 +59,8 @@ async function exercise() {
       }
     }
     if (doc.isDirty) assert.equal(await doc.save(), true)
+  } else if (id === 'union.unistorage') {
+    await run(command, { category: 'tables', id: 'tab-probe', name: 'Table' })
   } else if (id === 'union.unioffice') {
     await run(command, path.join(workspace, 'probe.csv'))
     await waitFor(() => requested('xlsx'))

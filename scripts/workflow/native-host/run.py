@@ -19,6 +19,7 @@ ROOT = HERE.parents[2]
 CODE = os.getenv('VSCODE_EXECUTABLE', '/Applications/Visual Studio Code.app/Contents/MacOS/Code')
 # Original extension ID suffix -> repository directory suffix and public command.
 CASES = {
+    'unistorage': ('unimaterials', 'unidataset.openDataset'),
     'unidata': ('unidataset', 'unidataset.openQueryConsole'),
     'unidit': ('unidit', 'unidit.extractAndBind'),
     'unikeys': ('unikeys', 'unikeys.hintJump'),
@@ -33,6 +34,7 @@ CASES = {
     'unimanager': ('unimanager', 'unimanager.openWorkbench'),
 }
 REQUIRED_CALLS = {
+    'unistorage': {'dataset.read', 'dataset.save'},
     'unidata': {'dataset.queryConsole'},
     'unidit': {'unidit.extract', 'unidit.bind'},
     'unisearch': {'search.query', 'search.fetch'},
@@ -93,6 +95,7 @@ def launch(root, folder, case, endpoint):
     shutil.copyfile(HERE / 'runner.cjs', folder / 'runner.cjs')
     (profile / 'User/settings.json').write_text(json.dumps({
         **{cmd.split('.')[0] + '.serverUrl': endpoint for _, cmd in CASES.values()},
+        'unistorage.serverUrl': endpoint,
         'unimap.serverUrl': endpoint, 'unidit.vaultPath': str(workspace),
         'unidit.enableGhostText': False, 'unidit.enableTurboCompletion': False,
         'unidoc.vaultPath': str(workspace), 'unidoc.libreofficeBackend': 'off',
@@ -143,6 +146,60 @@ def exercise(page, case, folder):
         find('#runBtn').click()
         expect(find('#resultHost td').last).to_have_text('42')
         expect(find('#saveAsTableBtn')).to_be_enabled()
+    elif case == 'unistorage':
+        find = webview(page, 'input.cell')
+        rows = find('.ds-grid tbody tr')
+        cols = find('.ds-col-head')
+        first = rows.first.locator('input.cell')
+        second = rows.last.locator('input.cell')
+        expect(rows).to_have_count(2)
+        expect(cols).to_have_count(2)
+        # Insert even when the next cell already exists.
+        first.first.click()
+        page.keyboard.press('Tab')
+        expect(cols).to_have_count(3)
+        expect(first.nth(1)).to_be_focused()
+        expect(first.nth(1)).to_have_value('')
+        expect(second.nth(1)).to_have_value('')
+        expect(first.nth(2)).to_have_value('right 1')
+        # Commit before rebuilding the grid and keep the same row.
+        second.nth(1).dblclick()
+        second.nth(1).fill('保存此格')
+        page.keyboard.press('Tab')
+        expect(cols).to_have_count(4)
+        expect(second.nth(2)).to_be_focused()
+        expect(second.nth(1)).to_have_value('保存此格')
+        expect(second.nth(3)).to_have_value('right 2')
+        page.keyboard.press('Shift+Tab')
+        expect(second.nth(1)).to_be_focused()
+        expect(cols).to_have_count(4)
+        second.last.click()
+        page.keyboard.press('Tab')
+        expect(cols).to_have_count(5)
+        expect(rows).to_have_count(2)
+        expect(second.last).to_be_focused()
+        expect(find('#status')).to_contain_text('已自动同步')
+        find('#reloadBtn').click()
+        expect(find('#status')).to_have_text('已同步远端变更')
+        expect(cols).to_have_count(5)
+        expect(rows).to_have_count(2)
+        for row, values in [(first, ['first', '', '', 'right 1', '']),
+                            (second, ['second', '保存此格', '', 'right 2', ''])]:
+            for i, value in enumerate(values):
+                expect(row.nth(i)).to_have_value(value)
+        # Tab outside a cell and composing input must never insert a column.
+        second.last.click()
+        for flags in [{'isComposing': True}, {'keyCode': 229}, {'ctrlKey': True}, {'metaKey': True}]:
+            assert second.last.evaluate("""(input, flags) => input.dispatchEvent(new KeyboardEvent(
+                'keydown', { key: 'Tab', bubbles: true, cancelable: true, ...flags }))""", flags)
+        find('#saveBtn').focus()
+        page.keyboard.press('Tab')
+        expect(find('#reloadBtn')).to_be_focused()
+        expect(cols).to_have_count(5)
+        second.last.click()
+        page.keyboard.press('Enter')
+        expect(rows).to_have_count(3)
+        expect(cols).to_have_count(5)
     elif case == 'unidit':
         quick = page.locator('.quick-input-widget:visible')
         quick.get_by_text('Extract from active file / selection', exact=True).click()

@@ -11,7 +11,7 @@
 ```sh
 (
   set -e
-  for ext in unidataset unisearch unidoc unidesign unichem unilab unitime unimanager
+  for ext in unimaterials unidataset unisearch unidoc unidesign unichem unilab unitime unimanager
   do
     (cd "vscode-$ext" && npm test)
   done
@@ -28,6 +28,7 @@
 
 ```sh
 python3 scripts/workflow/native-host/run.py
+python3 scripts/workflow/native-host/run.py unistorage
 python3 scripts/workflow/native-host/run.py unidata unidit unikeys
 ```
 
@@ -39,6 +40,7 @@ python3 scripts/workflow/native-host/run.py unidata unidit unikeys
 
 | 插件 ID | 目录 | 命令 | 行为断言 |
 | --- | --- | --- | --- |
+| `union.unistorage` | `vscode-unimaterials` | `unidataset.openDataset` | TableDB 中间列、编辑态和末列按 Tab 均在右侧插列。检查焦点、旧值右移、自动同步与重载，验证 Shift+Tab、输入法、工具栏与 Enter |
 | `union.unidata` | `vscode-unidataset` | `unidataset.openQueryConsole` | 运行只读 SQL，结果为 42，并可存为数据表 |
 | `union.unidit` | `vscode-unidit` | `unidit.extractAndBind` | 在四步向导中选择当前选区、目标文件、slot 和单向手动绑定。目标只含第 2 行，前后两行均不进入目标 |
 | `union.unikeys` | `vscode-unikeys` | `unikeys.hintJump`、`unikeys.hintExit` | 在文本编辑器中调用 `type`。提示模式消费首键，退出后字符进入正文 |

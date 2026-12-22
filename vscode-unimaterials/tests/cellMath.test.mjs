@@ -124,7 +124,7 @@ describe('buildEditorHtml table navigation & math integration', () => {
     assert.ok(html.includes('cell-math-display'))
     assert.ok(html.includes('syncCellMathDisplay'))
     assert.ok(html.includes('function stepCell('))
-    assert.ok(html.includes('Tab/Shift+Tab 左右切格'))
+    assert.ok(html.includes('Tab 右插列'))
     assert.ok(html.includes('Enter/Shift+Enter 上下切格'))
     assert.ok(html.includes('编辑态：Enter 提交退回浏览 · Esc 放弃'))
 
@@ -153,8 +153,8 @@ describe('buildEditorHtml table navigation & math integration', () => {
     assert.ok(browseCaptureBlock && browseCaptureBlock[1], 'capture keydown should handle browse-mode Tab and Enter')
     assert.ok(browseCaptureBlock[1].includes('e.preventDefault();'))
     assert.ok(browseCaptureBlock[1].includes('e.stopPropagation();'))
-    assert.ok(browseCaptureBlock[1].includes('stepCell(bCoords.r, bCoords.c, 0, e.shiftKey ? -1 : 1, { wrap: true, autoAppendRow: !e.shiftKey });'))
-    assert.ok(browseCaptureBlock[1].includes('stepCell(bCoords.r, bCoords.c, e.shiftKey ? -1 : 1, 0, { autoAppendRow: !e.shiftKey });'))
+    assert.ok(browseCaptureBlock[1].includes('stepCell(bCoords.r, bCoords.c, 0, e.shiftKey ? -1 : 1);'))
+    assert.ok(browseCaptureBlock[1].includes('stepCell(bCoords.r, bCoords.c, e.shiftKey ? -1 : 1, 0);'))
 
     const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u
     assert.equal(emojiRe.test(html), false, 'HTML output must contain zero colored Unicode emojis')
