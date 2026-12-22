@@ -87,6 +87,7 @@ jobs:
           node --check scripts/ci/select-groups.mjs
           node --check scripts/ci/run-group.mjs
           node --check scripts/ci/summarize.mjs
+          node --check scripts/ci/candidate-gate.mjs
           node --check scripts/ci/perf/run-perf.mjs
           node --check scripts/ci/security/run-security.mjs
 
@@ -168,9 +169,10 @@ jobs:
         env:
           TARGET_PLATFORM: ${{ matrix.platform }}
           COMMIT_SHA: ${{ needs.plan.outputs.sha }}
+          CI_LOG_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           mkdir -p ci-reports
-          node scripts/ci/run-group.mjs --group basic/core --platform "$TARGET_PLATFORM" --sha "$COMMIT_SHA" --out ci-reports
+          node scripts/ci/run-group.mjs --group basic/core --platform "$TARGET_PLATFORM" --sha "$COMMIT_SHA" --log-url "$CI_LOG_URL" --out ci-reports
 
       - name: Upload basic/core report
         if: always()
@@ -228,9 +230,10 @@ jobs:
         env:
           TARGET_PLATFORM: ${{ matrix.platform }}
           COMMIT_SHA: ${{ needs.plan.outputs.sha }}
+          CI_LOG_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           mkdir -p ci-reports
-          node scripts/ci/run-group.mjs --group basic/plugins --platform "$TARGET_PLATFORM" --sha "$COMMIT_SHA" --out ci-reports
+          node scripts/ci/run-group.mjs --group basic/plugins --platform "$TARGET_PLATFORM" --sha "$COMMIT_SHA" --log-url "$CI_LOG_URL" --out ci-reports
 
       - name: Upload basic/plugins report
         if: always()
@@ -292,9 +295,10 @@ jobs:
         env:
           TARGET_PLATFORM: ${{ matrix.platform }}
           COMMIT_SHA: ${{ needs.plan.outputs.sha }}
+          CI_LOG_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           mkdir -p ci-reports
-          node scripts/ci/run-group.mjs --group performance --platform "$TARGET_PLATFORM" --sha "$COMMIT_SHA" --out ci-reports
+          node scripts/ci/run-group.mjs --group performance --platform "$TARGET_PLATFORM" --sha "$COMMIT_SHA" --log-url "$CI_LOG_URL" --out ci-reports
 
       - name: Upload performance report
         if: always()
@@ -366,9 +370,10 @@ jobs:
         env:
           TARGET_PLATFORM: ${{ matrix.platform }}
           COMMIT_SHA: ${{ needs.plan.outputs.sha }}
+          CI_LOG_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           mkdir -p ci-reports
-          node scripts/ci/run-group.mjs --group security --platform "$TARGET_PLATFORM" --sha "$COMMIT_SHA" --out ci-reports
+          node scripts/ci/run-group.mjs --group security --platform "$TARGET_PLATFORM" --sha "$COMMIT_SHA" --log-url "$CI_LOG_URL" --out ci-reports
 
       - name: Upload security report
         if: always()
@@ -485,6 +490,7 @@ jobs:
           SEC_RESULT: ${{ needs.security.result }}
           PENDING_RESULT: ${{ needs.pending-groups.result }}
           RUN_PENDING: ${{ needs.plan.outputs.run_pending_groups }}
+          CI_LOG_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           mkdir -p ci-reports ci-summary
           JOB_STATUSES=$(node -e 'console.log(JSON.stringify({
@@ -502,17 +508,22 @@ jobs:
           node scripts/ci/summarize.mjs \
             --plan ci-plan/plan.json \
             --reports-dir ci-reports \
+            --manifest scripts/ci/groups.json \
             --sha "$EXPECTED_SHA" \
+            --log-url "$CI_LOG_URL" \
             --job-statuses "$JOB_STATUSES" \
             --out ci-summary/summary.json \
-            --markdown-out "$GITHUB_STEP_SUMMARY" \
+            --markdown-out ci-summary/summary.md \
             "${EXTRA_ARGS[@]}"
+          cat ci-summary/summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload verified summary
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ci-summary
-          path: ci-summary/summary.json
+          path: |
+            ci-summary/summary.json
+            ci-summary/summary.md
           retention-days: 14
           if-no-files-found: warn

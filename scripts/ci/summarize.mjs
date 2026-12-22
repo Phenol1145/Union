@@ -1,8 +1,12 @@
 #!/usr/bin/env node
+import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 import { computeReportDigest } from './run-group.mjs';
+import { DEFAULT_MANIFEST_PATH, loadManifest } from './select-groups.mjs';
+
+const DEFAULT_CI_WORKFLOW_URL = 'https://github.com/Phenol1145/Union/actions/workflows/ci-groups.yml';
 
 function walkReportFiles(dir) {
   if (!dir || !existsSync(dir)) return [];
@@ -20,6 +24,60 @@ function walkReportFiles(dir) {
   return results;
 }
 
+function tryLoadDefaultManifest() {
+  try {
+    if (existsSync(DEFAULT_MANIFEST_PATH)) {
+      return loadManifest(DEFAULT_MANIFEST_PATH);
+    }
+  } catch {
+    // Ignore fallback load failure when synthetic manifest is not needed.
+  }
+  return null;
+}
+
+function parseReportFilenameMeta(filePath, manifest) {
+  const file = basename(filePath);
+  const platformIds = manifest?.platforms
+    ? [...Object.keys(manifest.platforms), 'macos-x64']
+    : ['linux-x64', 'macos-arm64', 'macos-x64', 'windows-x64'];
+  const sorted = [...new Set(platformIds)].sort((a, b) => b.length - a.length);
+  for (const plat of sorted) {
+    const suffix = `-${plat}.json`;
+    if (file.startsWith('report-') && file.endsWith(suffix)) {
+      const slug = file.slice('report-'.length, file.length - suffix.length);
+      if (slug) return { slug, platform: plat };
+    }
+  }
+  return null;
+}
+
+function extractExternalTierCells(report, job) {
+  const cells = [];
+  for (const chk of report.checks || []) {
+    if (!chk?.tierEvidence || typeof chk.tierEvidence !== 'object') continue;
+    for (const [tierKey, tier] of Object.entries(chk.tierEvidence)) {
+      if (!tier || typeof tier !== 'object') continue;
+      let normalizedStatus = 'not_run';
+      if (tier.status === 'passed' && tier.passed === true) normalizedStatus = 'passed';
+      else if (tier.status === 'skipped') normalizedStatus = 'missing_env';
+      else if (tier.status === 'failed') normalizedStatus = 'failed';
+      else if (tier.status === 'not_applicable') normalizedStatus = 'not_applicable';
+      cells.push({
+        group: job.group,
+        platform: job.platform,
+        checkId: chk.id,
+        tierKey,
+        tierName: tier.tier || tierKey,
+        status: normalizedStatus,
+        passed: normalizedStatus === 'passed',
+        reason: tier.reason || '',
+        evidenceSha256: chk.evidenceSha256 || null,
+      });
+    }
+  }
+  return cells;
+}
+
 export function verifyReports({
   plan,
   reportsDir,
@@ -27,6 +85,9 @@ export function verifyReports({
   jobStatuses = {},
   failOnPending = false,
   requirePendingReports = false,
+  manifest: explicitManifest = null,
+  logUrl = null,
+  strictCandidate = false,
 }) {
   if (!plan || typeof plan !== 'object' || !Array.isArray(plan.expectedJobs) || plan.expectedJobs.length === 0) {
     throw new Error('Invalid or empty CI plan');
@@ -36,11 +97,17 @@ export function verifyReports({
     throw new Error('Expected commit SHA is required for verification');
   }
 
+  const manifest = explicitManifest || tryLoadDefaultManifest();
+  const ciWorkflowUrl = manifest?.candidateGate?.ciWorkflowUrl || DEFAULT_CI_WORKFLOW_URL;
+
   const violations = [];
   const implementedPassed = [];
   const implementedFailed = [];
   const pending = [];
   const notApplicable = [];
+  const matrixCells = [];
+  const externalTierCells = [];
+  const artifactDigests = { reports: {}, candidateArtifacts: {} };
 
   if (jobStatuses.plan && jobStatuses.plan !== 'success') {
     violations.push({
@@ -59,6 +126,21 @@ export function verifyReports({
     });
   }
 
+  const expectedJobKeys = new Set();
+  for (const job of plan.expectedJobs) {
+    const key = `${job.group}::${job.platform}`;
+    if (expectedJobKeys.has(key)) {
+      violations.push({
+        code: 'DUPLICATE_EXPECTED_JOB',
+        group: job.group,
+        platform: job.platform,
+        detail: `Duplicate expected job entry for ${job.group} on ${job.platform}`,
+      });
+    } else {
+      expectedJobKeys.add(key);
+    }
+  }
+
   const reportMap = new Map();
   const duplicateKeys = new Set();
 
@@ -75,7 +157,58 @@ export function verifyReports({
       });
       continue;
     }
+
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || Object.keys(parsed).length === 0) {
+      violations.push({
+        code: 'EMPTY_REPORT',
+        group: 'unknown',
+        platform: 'unknown',
+        detail: `Empty report object in ${basename(filePath)}`,
+      });
+      continue;
+    }
+
+    if (!parsed.group || !parsed.platform || !parsed.status) {
+      violations.push({
+        code: 'EMPTY_REPORT',
+        group: parsed.group || 'unknown',
+        platform: parsed.platform || 'unknown',
+        detail: `Incomplete/empty report metadata in ${basename(filePath)} (missing group/platform/status)`,
+      });
+      continue;
+    }
+
+    const fileMeta = parseReportFilenameMeta(filePath, manifest);
+    if (fileMeta) {
+      if (fileMeta.platform !== parsed.platform) {
+        violations.push({
+          code: 'PLATFORM_FILENAME_MISMATCH',
+          group: parsed.group,
+          platform: parsed.platform,
+          detail: `Report filename "${basename(filePath)}" declares platform "${fileMeta.platform}" but payload specifies "${parsed.platform}"`,
+        });
+      }
+      const expectedSlug = manifest?.groups?.[parsed.group]?.slug || parsed.groupSlug || String(parsed.group).replaceAll('/', '-');
+      if (expectedSlug && fileMeta.slug !== expectedSlug) {
+        violations.push({
+          code: 'GROUP_FILENAME_MISMATCH',
+          group: parsed.group,
+          platform: parsed.platform,
+          detail: `Report filename "${basename(filePath)}" declares group slug "${fileMeta.slug}" but payload group "${parsed.group}" expects "${expectedSlug}"`,
+        });
+      }
+    }
+
     const key = `${parsed.group}::${parsed.platform}`;
+    if (!expectedJobKeys.has(key) && parsed.platform === 'macos-x64') {
+      violations.push({
+        code: 'UNSUPPORTED_PLATFORM_SPOOFING',
+        group: parsed.group,
+        platform: parsed.platform,
+        detail: `Unexpected report for unsupported platform "${parsed.platform}" (${basename(filePath)})`,
+      });
+    }
+
     if (reportMap.has(key)) {
       duplicateKeys.add(key);
     } else {
@@ -98,6 +231,9 @@ export function verifyReports({
   for (const job of plan.expectedJobs) {
     const key = `${job.group}::${job.platform}`;
     const entry = reportMap.get(key);
+    const platDef = manifest?.platforms?.[job.platform] || {};
+    const expectedArch = platDef.arch || (job.platform.endsWith('-arm64') ? 'arm64' : 'x64');
+    const expectedOs = platDef.os || (job.platform.startsWith('macos') ? 'darwin' : job.platform.startsWith('windows') ? 'win32' : 'linux');
 
     if (job.status === 'implemented') {
       const ghStatus = jobStatuses[job.group];
@@ -128,18 +264,64 @@ export function verifyReports({
       }
 
       if (!entry) {
+        const missingStatus = ghStatus === 'cancelled' ? 'cancelled' : 'not_run';
         violations.push({
           code: 'MISSING_REPORT',
           group: job.group,
           platform: job.platform,
           detail: `Missing required report for ${job.group} on ${job.platform}`,
         });
-        implementedFailed.push({ ...job, verifiedStatus: 'missing' });
+        const missingRecord = {
+          ...job,
+          arch: expectedArch,
+          os: expectedOs,
+          commitSha: sha,
+          runCount: 0,
+          checksTotal: 0,
+          testsTotal: 0,
+          failedTests: 0,
+          skippedTests: 0,
+          durationMs: 0,
+          logUrl: logUrl || ciWorkflowUrl,
+          ciWorkflowUrl,
+          artifactDigests: {},
+          failingChecks: [
+            {
+              checkId: '*',
+              step: 'report-collection',
+              status: missingStatus,
+              diagnostic: `Missing required report for ${job.group} on ${job.platform}`,
+            },
+          ],
+          verifiedStatus: missingStatus,
+        };
+        implementedFailed.push(missingRecord);
+        matrixCells.push({
+          group: job.group,
+          platform: job.platform,
+          arch: expectedArch,
+          runner: job.runner,
+          commitSha: sha,
+          status: missingStatus,
+          passed: false,
+          runCount: 0,
+          checksTotal: 0,
+          testsTotal: 0,
+          failedTests: 0,
+          skippedTests: 0,
+          durationMs: 0,
+          logUrl: logUrl || ciWorkflowUrl,
+          ciWorkflowUrl,
+          artifactDigests: {},
+          reportSha256: null,
+          failingChecks: missingRecord.failingChecks,
+        });
         continue;
       }
 
-      const { report } = entry;
+      const { report, filePath } = entry;
       const jobViolations = [];
+      const failingChecks = [];
 
       const expectedDigest = computeReportDigest(report);
       if (!report.reportSha256 || report.reportSha256 !== expectedDigest) {
@@ -160,19 +342,81 @@ export function verifyReports({
         });
       }
 
-      if (report.status === 'skipped') {
+      if (report.platform !== job.platform) {
+        jobViolations.push({
+          code: 'PLATFORM_MISMATCH',
+          group: job.group,
+          platform: job.platform,
+          detail: `Report platform "${report.platform}" does not match expected "${job.platform}"`,
+        });
+      }
+      if (report.platform === 'macos-x64') {
+        jobViolations.push({
+          code: 'UNSUPPORTED_PLATFORM_SPOOFING',
+          group: job.group,
+          platform: job.platform,
+          detail: 'macos-x64 is not a verified native CI platform and cannot be accepted as passed',
+        });
+      }
+      if (report.arch && report.arch !== expectedArch) {
+        jobViolations.push({
+          code: 'ARCH_MISMATCH',
+          group: job.group,
+          platform: job.platform,
+          detail: `Report arch "${report.arch}" mismatches expected "${expectedArch}" for ${job.platform}`,
+        });
+      }
+      if (report.os && report.os !== expectedOs) {
+        jobViolations.push({
+          code: 'PLATFORM_MISMATCH',
+          group: job.group,
+          platform: job.platform,
+          detail: `Report os "${report.os}" mismatches expected "${expectedOs}" for ${job.platform}`,
+        });
+      }
+      if (report.hostPlatform && report.hostPlatform !== job.platform) {
+        jobViolations.push({
+          code: 'PLATFORM_SPOOFING',
+          group: job.group,
+          platform: job.platform,
+          detail: `Host platform "${report.hostPlatform}" attempted to report for "${job.platform}"`,
+        });
+      }
+
+      if (report.jobStatus === 'cancelled' || report.status === 'cancelled') {
+        jobViolations.push({
+          code: 'JOB_CANCELLED',
+          group: job.group,
+          platform: job.platform,
+          detail: `Required job ${job.group} on ${job.platform} reported status "cancelled"`,
+        });
+      } else if (report.status === 'skipped') {
         jobViolations.push({
           code: 'JOB_SKIPPED',
           group: job.group,
           platform: job.platform,
           detail: `Required job ${job.group} on ${job.platform} reported status "skipped"`,
         });
-      } else if (report.status === 'cancelled') {
+      } else if (report.status === 'missing_env') {
         jobViolations.push({
-          code: 'JOB_CANCELLED',
+          code: 'MISSING_ENV',
           group: job.group,
           platform: job.platform,
-          detail: `Required job ${job.group} on ${job.platform} reported status "cancelled"`,
+          detail: `Required job ${job.group} on ${job.platform} reported status "missing_env"`,
+        });
+      } else if (report.status === 'not_applicable') {
+        jobViolations.push({
+          code: 'REQUIRED_JOB_NOT_APPLICABLE',
+          group: job.group,
+          platform: job.platform,
+          detail: `Required job ${job.group} on ${job.platform} cannot be marked "not_applicable"`,
+        });
+      } else if (report.status === 'not_run') {
+        jobViolations.push({
+          code: 'JOB_NOT_RUN',
+          group: job.group,
+          platform: job.platform,
+          detail: `Required job ${job.group} on ${job.platform} reported status "not_run"`,
         });
       } else if (report.status === 'pending') {
         jobViolations.push({
@@ -181,47 +425,294 @@ export function verifyReports({
           platform: job.platform,
           detail: `Implemented job ${job.group} on ${job.platform} reported status "pending"`,
         });
-      } else if (report.status !== 'passed' || report.passed !== true) {
+      } else if (report.status !== 'passed' || report.passed !== true || (typeof report.exitCode === 'number' && report.exitCode !== 0)) {
         jobViolations.push({
           code: 'JOB_FAILED',
           group: job.group,
           platform: job.platform,
           detail: `Required job ${job.group} on ${job.platform} did not pass (status="${report.status}", passed=${report.passed})`,
         });
-      } else {
-        const s = report.summary || {};
-        if (s.checksFailed !== 0 || !(s.checksPassed > 0) || s.testsFailed !== 0 || s.testsSkipped !== 0) {
+      }
+
+      const s = report.summary || {};
+      const checksTotal = s.checksTotal ?? report.checksTotal ?? 0;
+      const checksPassed = s.checksPassed ?? 0;
+      const checksFailed = s.checksFailed ?? 0;
+      const testsTotal = s.testsTotal ?? report.testsTotal ?? 0;
+      const testsPassed = s.testsPassed ?? 0;
+      const testsFailed = s.testsFailed ?? report.failedTests ?? 0;
+      const testsSkipped = s.testsSkipped ?? report.skippedTests ?? 0;
+      const testsCancelled = s.testsCancelled ?? 0;
+
+      if (!(checksTotal > 0) || !(testsTotal > 0) || !(checksPassed > 0) || !(testsPassed > 0)) {
+        if (!['cancelled', 'skipped', 'missing_env', 'not_applicable', 'not_run', 'pending', 'failed'].includes(report.status)) {
           jobViolations.push({
-            code: 'CHECK_INVARIANT_FAILED',
+            code: 'EMPTY_REPORT',
             group: job.group,
             platform: job.platform,
-            detail: `Report summary counters failed invariant (checksPassed=${s.checksPassed}, checksFailed=${s.checksFailed}, testsFailed=${s.testsFailed}, testsSkipped=${s.testsSkipped})`,
+            detail: `Report for ${job.group} on ${job.platform} executed zero checks or tests (checksTotal=${checksTotal}, testsTotal=${testsTotal})`,
+          });
+        } else if (checksTotal === 0 && testsTotal === 0 && report.status === 'passed') {
+          jobViolations.push({
+            code: 'EMPTY_REPORT',
+            group: job.group,
+            platform: job.platform,
+            detail: `Empty report cannot claim passed (checksTotal=${checksTotal}, testsTotal=${testsTotal})`,
           });
         }
       }
 
+      if (strictCandidate && (!Array.isArray(report.checks) || report.checks.length === 0)) {
+        jobViolations.push({
+          code: 'EMPTY_REPORT',
+          group: job.group,
+          platform: job.platform,
+          detail: `Strict candidate mode requires non-empty checks[] array in ${basename(filePath)}`,
+        });
+      }
+
+      if (report.status === 'passed' && (checksFailed !== 0 || testsFailed !== 0 || testsSkipped !== 0 || testsCancelled !== 0)) {
+        jobViolations.push({
+          code: 'CHECK_INVARIANT_FAILED',
+          group: job.group,
+          platform: job.platform,
+          detail: `Report summary counters failed invariant (checksPassed=${checksPassed}, checksFailed=${checksFailed}, testsFailed=${testsFailed}, testsSkipped=${testsSkipped})`,
+        });
+      }
+      if (testsSkipped > 0) {
+        jobViolations.push({
+          code: 'CHECK_SKIPPED',
+          group: job.group,
+          platform: job.platform,
+          detail: `Report for ${job.group} on ${job.platform} contains ${testsSkipped} skipped test(s)`,
+        });
+      }
+      if (testsCancelled > 0) {
+        jobViolations.push({
+          code: 'CHECK_CANCELLED',
+          group: job.group,
+          platform: job.platform,
+          detail: `Report for ${job.group} on ${job.platform} contains ${testsCancelled} cancelled test(s)`,
+        });
+      }
+
+      const seenCheckIds = new Set();
+      const seenNaIds = new Set();
+      if (Array.isArray(report.checks)) {
+        for (const chk of report.checks) {
+          if (!chk || typeof chk !== 'object' || !chk.id) {
+            jobViolations.push({
+              code: 'INVALID_REPORT',
+              group: job.group,
+              platform: job.platform,
+              detail: `Malformed check entry in ${job.group} on ${job.platform}`,
+            });
+            continue;
+          }
+          if (seenCheckIds.has(chk.id)) {
+            jobViolations.push({
+              code: 'DUPLICATE_CHECK_ID',
+              group: job.group,
+              platform: job.platform,
+              checkId: chk.id,
+              detail: `Duplicate check ID "${chk.id}" in ${job.group} on ${job.platform}`,
+            });
+          } else {
+            seenCheckIds.add(chk.id);
+          }
+
+          const diag = chk.outputExcerpt || chk.reason || `${chk.id} status=${chk.status}`;
+          if (chk.status === 'cancelled' || (chk.testsCancelled ?? 0) > 0) {
+            jobViolations.push({
+              code: 'CHECK_CANCELLED',
+              group: job.group,
+              platform: job.platform,
+              checkId: chk.id,
+              detail: `Subcheck "${chk.id}" was cancelled`,
+            });
+            failingChecks.push({ checkId: chk.id, step: chk.kind || 'check', status: 'cancelled', diagnostic: diag });
+          } else if (chk.status === 'missing_env') {
+            jobViolations.push({
+              code: 'MISSING_ENV',
+              group: job.group,
+              platform: job.platform,
+              checkId: chk.id,
+              detail: `Subcheck "${chk.id}" reported missing_env: ${diag}`,
+            });
+            failingChecks.push({ checkId: chk.id, step: chk.kind || 'check', status: 'missing_env', diagnostic: diag });
+          } else if (chk.status === 'not_applicable') {
+            jobViolations.push({
+              code: 'REQUIRED_CHECK_NOT_APPLICABLE',
+              group: job.group,
+              platform: job.platform,
+              checkId: chk.id,
+              detail: `Subcheck "${chk.id}" in checks[] was marked not_applicable`,
+            });
+            failingChecks.push({ checkId: chk.id, step: chk.kind || 'check', status: 'not_applicable', diagnostic: diag });
+          } else if (chk.status === 'skipped' || (chk.testsSkipped ?? 0) > 0) {
+            jobViolations.push({
+              code: 'CHECK_SKIPPED',
+              group: job.group,
+              platform: job.platform,
+              checkId: chk.id,
+              detail: `Subcheck "${chk.id}" was skipped (testsSkipped=${chk.testsSkipped ?? 0})`,
+            });
+            failingChecks.push({ checkId: chk.id, step: chk.kind || 'check', status: 'skipped', diagnostic: diag });
+          } else if (
+            chk.status !== 'passed' ||
+            (typeof chk.exitCode === 'number' && chk.exitCode !== 0) ||
+            (chk.testsFailed ?? 0) > 0
+          ) {
+            jobViolations.push({
+              code: 'SUBCHECK_FAILED',
+              group: job.group,
+              platform: job.platform,
+              checkId: chk.id,
+              detail: `Subcheck "${chk.id}" failed (status="${chk.status}", exitCode=${chk.exitCode ?? 'n/a'}, testsFailed=${chk.testsFailed ?? 0})`,
+            });
+            failingChecks.push({ checkId: chk.id, step: chk.kind || 'check', status: 'failed', diagnostic: diag });
+          }
+        }
+      }
+
       for (const na of report.notApplicable || []) {
+        if (!na?.id) continue;
+        if (seenNaIds.has(na.id) || seenCheckIds.has(na.id)) {
+          jobViolations.push({
+            code: 'DUPLICATE_CHECK_ID',
+            group: job.group,
+            platform: job.platform,
+            checkId: na.id,
+            detail: `Duplicate check ID "${na.id}" across checks/notApplicable in ${job.group} on ${job.platform}`,
+          });
+        } else {
+          seenNaIds.add(na.id);
+        }
         notApplicable.push({
           group: job.group,
           platform: job.platform,
           checkId: na.id,
+          status: 'not_applicable',
           reason: na.reason,
         });
       }
 
+      const manifestGroup = manifest?.groups?.[job.group];
+      if (manifestGroup && Array.isArray(manifestGroup.checks)) {
+        const requiredForPlat = manifestGroup.checks.filter(
+          c => !c.platforms || c.platforms.includes(job.platform),
+        );
+        for (const reqCheck of requiredForPlat) {
+          if (seenNaIds.has(reqCheck.id)) {
+            jobViolations.push({
+              code: 'REQUIRED_CHECK_NOT_APPLICABLE',
+              group: job.group,
+              platform: job.platform,
+              checkId: reqCheck.id,
+              detail: `Mandatory check "${reqCheck.id}" for ${job.platform} was marked not_applicable`,
+            });
+          } else if (
+            (explicitManifest || strictCandidate) &&
+            Array.isArray(report.checks) &&
+            report.checks.length > 0 &&
+            !seenCheckIds.has(reqCheck.id)
+          ) {
+            jobViolations.push({
+              code: 'MISSING_REQUIRED_CHECK',
+              group: job.group,
+              platform: job.platform,
+              checkId: reqCheck.id,
+              detail: `Mandatory check "${reqCheck.id}" for ${job.group} on ${job.platform} is missing from report.checks`,
+            });
+          }
+        }
+      }
+
+      if (Array.isArray(report.failingChecks)) {
+        for (const fc of report.failingChecks) {
+          if (fc?.checkId && !failingChecks.some(x => x.checkId === fc.checkId)) {
+            failingChecks.push(fc);
+          }
+        }
+      }
+
+      externalTierCells.push(...extractExternalTierCells(report, job));
+
+      if (report.reportSha256) {
+        artifactDigests.reports[key] = report.reportSha256;
+      }
+      if (report.artifactDigests && typeof report.artifactDigests === 'object') {
+        Object.assign(artifactDigests.candidateArtifacts, report.artifactDigests);
+      }
+
       violations.push(...jobViolations);
+      const isDuplicate = duplicateKeys.has(key);
+      let cellStatus = 'passed';
+      if (jobViolations.length > 0 || isDuplicate) {
+        if (
+          ghStatus === 'cancelled' ||
+          report.status === 'cancelled' ||
+          report.jobStatus === 'cancelled' ||
+          jobViolations.some(v => v.code === 'JOB_CANCELLED' || v.code === 'CHECK_CANCELLED')
+        ) {
+          cellStatus = 'cancelled';
+        } else if (report.status === 'missing_env' || jobViolations.some(v => v.code === 'MISSING_ENV')) {
+          cellStatus = 'missing_env';
+        } else if (report.status === 'not_applicable') {
+          cellStatus = 'not_applicable';
+        } else if (report.status === 'not_run') {
+          cellStatus = 'not_run';
+        } else {
+          cellStatus = 'failed';
+        }
+      }
+
+      const resolvedRunner = report.runner || job.runner;
+      const resolvedLogUrl = report.logUrl || logUrl || ciWorkflowUrl;
       const jobRecord = {
         ...job,
-        verifiedStatus: jobViolations.length === 0 ? 'passed' : 'failed',
+        arch: report.arch || expectedArch,
+        os: report.os || expectedOs,
+        runner: resolvedRunner,
+        commitSha: report.commitSha,
+        runCount: report.runCount ?? 1,
+        checksTotal,
+        testsTotal,
+        failedTests: testsFailed,
+        skippedTests: testsSkipped,
+        durationMs: report.durationMs ?? 0,
+        logUrl: resolvedLogUrl,
+        artifactDigests: report.artifactDigests || {},
+        failingChecks,
+        verifiedStatus: cellStatus,
         reportSha256: report.reportSha256,
-        durationMs: report.durationMs,
         summary: report.summary,
       };
-      if (jobRecord.verifiedStatus === 'passed') {
+      if (cellStatus === 'passed') {
         implementedPassed.push(jobRecord);
       } else {
         implementedFailed.push(jobRecord);
       }
+      matrixCells.push({
+        group: job.group,
+        platform: job.platform,
+        arch: jobRecord.arch,
+        runner: jobRecord.runner,
+        commitSha: report.commitSha,
+        status: cellStatus,
+        passed: cellStatus === 'passed',
+        runCount: jobRecord.runCount,
+        checksTotal,
+        testsTotal,
+        failedTests: testsFailed,
+        skippedTests: testsSkipped,
+        durationMs: jobRecord.durationMs,
+        logUrl: resolvedLogUrl,
+        ciWorkflowUrl,
+        artifactDigests: jobRecord.artifactDigests,
+        reportSha256: report.reportSha256,
+        failingChecks,
+      });
     } else if (job.status === 'pending') {
       let reportPresent = false;
       let reportSha256 = null;
@@ -280,6 +771,26 @@ export function verifyReports({
         reportPresent,
         reportSha256,
       });
+      matrixCells.push({
+        group: job.group,
+        platform: job.platform,
+        arch: expectedArch,
+        runner: job.runner,
+        commitSha: sha,
+        status: 'not_run',
+        passed: false,
+        runCount: 0,
+        checksTotal: 0,
+        testsTotal: 0,
+        failedTests: 0,
+        skippedTests: 0,
+        durationMs: 0,
+        logUrl: logUrl || ciWorkflowUrl,
+        ciWorkflowUrl,
+        artifactDigests: {},
+        reportSha256,
+        failingChecks: [],
+      });
     }
   }
 
@@ -298,20 +809,67 @@ export function verifyReports({
     ok = !failOnPending;
   }
 
-  return {
+  const statusCounts = {
+    passed: matrixCells.filter(c => c.status === 'passed').length,
+    failed: matrixCells.filter(c => c.status === 'failed').length,
+    not_run: matrixCells.filter(c => c.status === 'not_run').length,
+    cancelled: matrixCells.filter(c => c.status === 'cancelled').length,
+    missing_env:
+      matrixCells.filter(c => c.status === 'missing_env').length +
+      externalTierCells.filter(c => c.status === 'missing_env').length,
+    not_applicable:
+      matrixCells.filter(c => c.status === 'not_applicable').length +
+      notApplicable.length,
+    pending: pending.length,
+  };
+
+  const totals = {
+    runCount: matrixCells.reduce((s, c) => s + (c.runCount || 0), 0),
+    checksTotal: matrixCells.reduce((s, c) => s + (c.checksTotal || 0), 0),
+    testsTotal: matrixCells.reduce((s, c) => s + (c.testsTotal || 0), 0),
+    failedTests: matrixCells.reduce((s, c) => s + (c.failedTests || 0), 0),
+    skippedTests: matrixCells.reduce((s, c) => s + (c.skippedTests || 0), 0),
+    durationMs: matrixCells.reduce((s, c) => s + (c.durationMs || 0), 0),
+  };
+
+  const baseSummary = {
     schemaVersion: 1,
     ok,
     verdict,
     commitSha: sha,
     mode: plan.mode,
     event: plan.event,
+    logUrl: logUrl || ciWorkflowUrl,
+    ciWorkflowUrl,
+    canPublishRelease: false,
+    autoPublishBlocked: true,
+    releasePolicy: {
+      canPublishRelease: false,
+      autoPublishBlocked: true,
+      verificationOnly: true,
+      reason: 'CI report verification is strictly decoupled from release/tag/publish actions.',
+    },
     reasons: plan.reasons || [],
     implementedExpected: implementedTotal,
     implementedPassed,
     implementedFailed,
     pending,
     notApplicable,
+    matrixCells,
+    externalTierCells,
+    statusCounts,
+    totals,
+    artifactDigests,
     violations,
+  };
+
+  const summarySha256 = createHash('sha256')
+    .update(JSON.stringify(baseSummary), 'utf8')
+    .digest('hex');
+
+  return {
+    ...baseSummary,
+    summarySha256,
   };
 }
 
@@ -323,15 +881,21 @@ export function renderSummaryMarkdown(result) {
     failed: 'FAILED (one or more verification checks or required jobs failed)',
   }[result.verdict] || result.verdict;
 
+  const sc = result.statusCounts || {};
+  const tot = result.totals || {};
+
   const lines = [
     '## Union CI Grouped Verification Summary',
     '',
     `- **Verdict**: **${verdictBadge}**`,
     `- **Commit SHA**: \`${result.commitSha}\``,
     `- **Event / Mode**: \`${result.event}\` / \`${result.mode}\``,
+    `- **Release Coupling**: \`canPublishRelease=${result.canPublishRelease}\`, \`autoPublishBlocked=${result.autoPublishBlocked}\``,
     `- **Implemented Jobs Passed**: ${result.implementedPassed.length} / ${result.implementedExpected}`,
-    `- **Pending Jobs (Unimplemented — Never Counted as Passed)**: ${result.pending.length}`,
-    `- **Platform Non-Applicable Checks**: ${result.notApplicable.length}`,
+    `- **Status Counts**: passed=${sc.passed ?? result.implementedPassed.length}, failed=${sc.failed ?? result.implementedFailed.length}, not_run=${sc.not_run ?? 0}, cancelled=${sc.cancelled ?? 0}, missing_env=${sc.missing_env ?? 0}, not_applicable=${sc.not_applicable ?? result.notApplicable.length}`,
+    `- **Aggregated Totals**: runs=${tot.runCount ?? result.implementedPassed.length}, checks=${tot.checksTotal ?? 0}, tests=${tot.testsTotal ?? 0}, failedTests=${tot.failedTests ?? 0}, skippedTests=${tot.skippedTests ?? 0}, durationMs=${tot.durationMs ?? 0}`,
+    `- **Summary SHA-256**: \`${result.summarySha256 || 'n/a'}\``,
+    `- **CI Workflow / Log URL**: ${result.logUrl || result.ciWorkflowUrl || DEFAULT_CI_WORKFLOW_URL}`,
     `- **Verification Violations**: ${result.violations.length}`,
     '',
   ];
@@ -340,26 +904,46 @@ export function renderSummaryMarkdown(result) {
     lines.push('### Selection Reasons', '', '| Rule | Groups | Matched Files |', '| --- | --- | --- |');
     for (const r of result.reasons) {
       const gText = r.groups.length ? r.groups.map(g => `\`${g}\``).join(', ') : '_none_';
-      const fText = r.files.length ? r.files.slice(0, 6).map(f => `\`${f}\``).join(', ') + (r.files.length > 6 ? ` (+${r.files.length - 6})` : '') : '_n/a_';
+      const fText = r.files.length ? r.files.slice(0, 6).map(f => `\`${f}\``).join(', ') + (r.files.length > 6 ? ` (+${r.files.length - 6} more)` : '') : '_n/a_';
       lines.push(`| \`${r.rule}\` | ${gText} | ${fText} |`);
     }
     lines.push('');
   }
 
-  lines.push('### Implemented Groups', '', '| Group | Platform | Runner | Status | Checks (Pass/Total/NA) | Tests (Pass/Fail/Skip) | Digest |', '| --- | --- | --- | --- | --- | --- | --- |');
+  lines.push(
+    '### Implemented Groups & Expected-vs-Executed Matrix',
+    '',
+    '| Group | Platform | Arch | Runner | Status | Runs | Checks | Tests (Total/Fail/Skip) | Duration | Digest | Log URL |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+  );
   const allImpl = [...result.implementedPassed, ...result.implementedFailed];
   if (allImpl.length === 0) {
-    lines.push('| _none_ | - | - | - | - | - | - |');
+    lines.push('| _none_ | - | - | - | - | - | - | - | - | - | - |');
   } else {
     for (const row of allImpl) {
       const s = row.summary || {};
-      const checksText = row.summary ? `${s.checksPassed}/${s.checksTotal} (na:${s.checksNotApplicable})` : '-';
-      const testsText = row.summary ? `${s.testsPassed}/${s.testsFailed}/${s.testsSkipped}` : '-';
+      const checksText = row.summary ? `${s.checksPassed}/${s.checksTotal} (na:${s.checksNotApplicable})` : `${row.checksTotal ?? 0}`;
+      const testsText = row.summary ? `${s.testsTotal}/${s.testsFailed}/${s.testsSkipped}` : `${row.testsTotal ?? 0}/${row.failedTests ?? 0}/${row.skippedTests ?? 0}`;
       const digest = row.reportSha256 ? `\`${row.reportSha256.slice(0, 12)}\`` : '_missing_';
-      lines.push(`| \`${row.group}\` | \`${row.platform}\` | \`${row.runner}\` | **${row.verifiedStatus}** | ${checksText} | ${testsText} | ${digest} |`);
+      lines.push(
+        `| \`${row.group}\` | \`${row.platform}\` | \`${row.arch || '-'}\` | \`${row.runner || '-'}\` | **${row.verifiedStatus}** | ${row.runCount ?? 1} | ${checksText} | ${testsText} | ${row.durationMs ?? 0}ms | ${digest} | ${row.logUrl || '-'} |`,
+      );
     }
   }
   lines.push('');
+
+  if (result.externalTierCells?.length > 0) {
+    lines.push(
+      '### External & Host Runtime Tiers (Explicitly Isolated — `missing_env` Never Counted as Passed)',
+      '',
+      '| Group | Platform | Check | Tier | Status | Reason |',
+      '| --- | --- | --- | --- | --- | --- |',
+    );
+    for (const t of result.externalTierCells) {
+      lines.push(`| \`${t.group}\` | \`${t.platform}\` | \`${t.checkId}\` | \`${t.tierName}\` | **${t.status}** | ${t.reason || '-'} |`);
+    }
+    lines.push('');
+  }
 
   if (result.pending.length > 0) {
     lines.push(
@@ -388,9 +972,9 @@ export function renderSummaryMarkdown(result) {
   }
 
   if (result.violations.length > 0) {
-    lines.push('### Verification Violations', '', '| Code | Group | Platform | Detail |', '| --- | --- | --- | --- |');
+    lines.push('### Verification Violations & Failure Localization', '', '| Code | Group | Platform | Check | Detail |', '| --- | --- | --- | --- | --- |');
     for (const v of result.violations) {
-      lines.push(`| \`${v.code}\` | \`${v.group}\` | \`${v.platform}\` | ${v.detail} |`);
+      lines.push(`| \`${v.code}\` | \`${v.group}\` | \`${v.platform}\` | \`${v.checkId || '*'}\` | ${v.detail} |`);
     }
     lines.push('');
   }
@@ -413,8 +997,14 @@ function parseArgs(argv) {
       case '--reports-dir':
         opts.reportsDir = resolve(next());
         break;
+      case '--manifest':
+        opts.manifestPath = resolve(next());
+        break;
       case '--sha':
         opts.expectedSha = next();
+        break;
+      case '--log-url':
+        opts.logUrl = next();
         break;
       case '--job-statuses':
         opts.jobStatuses = JSON.parse(next());
@@ -431,6 +1021,9 @@ function parseArgs(argv) {
       case '--require-pending-reports':
         opts.requirePendingReports = true;
         break;
+      case '--strict-candidate':
+        opts.strictCandidate = true;
+        break;
       default:
         throw new Error(`Unknown argument: ${arg}`);
     }
@@ -445,6 +1038,7 @@ if (import.meta.main) {
     if (!opts.reportsDir) throw new Error('--reports-dir is required');
 
     const plan = JSON.parse(readFileSync(opts.planPath, 'utf8'));
+    const manifest = opts.manifestPath ? loadManifest(opts.manifestPath) : null;
     const result = verifyReports({
       plan,
       reportsDir: opts.reportsDir,
@@ -452,6 +1046,9 @@ if (import.meta.main) {
       jobStatuses: opts.jobStatuses || {},
       failOnPending: Boolean(opts.failOnPending),
       requirePendingReports: Boolean(opts.requirePendingReports),
+      manifest,
+      logUrl: opts.logUrl,
+      strictCandidate: Boolean(opts.strictCandidate),
     });
 
     const markdown = renderSummaryMarkdown(result);

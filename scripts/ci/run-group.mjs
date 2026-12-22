@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -71,6 +71,60 @@ export function computeReportDigest(report) {
   return createHash('sha256').update(serialized, 'utf8').digest('hex');
 }
 
+export function sha256FileIfExists(filePath) {
+  if (!filePath || !existsSync(filePath)) return null;
+  return createHash('sha256').update(readFileSync(filePath)).digest('hex');
+}
+
+export function collectCandidateArtifactDigests(cwd, checks = []) {
+  const digests = {};
+  const candidates = {
+    groupsManifest: 'scripts/ci/groups.json',
+    pnpmLock: 'pnpm-lock.yaml',
+    thirdPartyNotices: 'THIRD_PARTY_NOTICES.md',
+    v2Inventory: 'scripts/platform/single-host/v2-inventory.json',
+    platformContractsDist: 'packages/platform-contracts/dist/index.js',
+    uniengineKernelsDist: 'packages/uniengine/dist/kernels/index.js',
+    distUiManifest: 'packages/gateway-console/dist-ui/manifest.json',
+    workbenchDistIndex: 'apps/unimap-desktop/dist/index.html',
+    candidateVsix: 'vscode-union/dist/union.union-2.1.0.vsix',
+    vsixSha256Sums: 'vscode-union/dist/SHA256SUMS',
+  };
+  for (const [key, rel] of Object.entries(candidates)) {
+    const digest = sha256FileIfExists(join(cwd, rel));
+    if (digest) digests[key] = digest;
+  }
+  for (const check of checks) {
+    if (check.perfReportSha256) digests.perfBenchmark = check.perfReportSha256;
+    if (check.securityReportSha256) digests.securityAudit = check.securityReportSha256;
+    if (check.evidenceSha256) {
+      if (check.id === 'core-integration') digests.coreIntegrationEvidence = check.evidenceSha256;
+      else if (check.id === 'plugin-integration') digests.pluginIntegrationEvidence = check.evidenceSha256;
+      else digests[`${check.id}Evidence`] = check.evidenceSha256;
+    }
+  }
+  return digests;
+}
+
+export function resolveLogUrl({ explicitLogUrl, groupSlug, platform, sha, cwd }) {
+  const raw =
+    explicitLogUrl ||
+    process.env.UNION_CI_LOG_URL ||
+    (process.env.GITHUB_SERVER_URL && process.env.GITHUB_REPOSITORY && process.env.GITHUB_RUN_ID
+      ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`
+      : `local://ci-run/${groupSlug}/${platform}/${String(sha || 'unknown').slice(0, 12)}`);
+  return sanitizeText(raw, [cwd]);
+}
+
+function resolveRunnerName(manifest, platform, explicitRunner) {
+  if (explicitRunner) return sanitizeText(explicitRunner);
+  const platRunner = manifest.platforms[platform]?.runner || 'local';
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    return sanitizeText(process.env.RUNNER_NAME || platRunner);
+  }
+  return `local:${platRunner}`;
+}
+
 function parseTapStats(output) {
   const stats = {
     testsTotal: 0,
@@ -136,35 +190,75 @@ function runCheck(check, cwd, options = {}) {
   if (check.kind === 'node-test') {
     const childEnv = { ...process.env };
     delete childEnv.NODE_TEST_CONTEXT;
-    const timeoutMs = Number.isSafeInteger(check.timeoutMs) && check.timeoutMs > 0 ? check.timeoutMs : 120000;
-    const res = spawnSync(
-      process.execPath,
-      ['--test', '--test-reporter=tap', ...check.files],
-      { cwd, env: childEnv, encoding: 'utf8', timeout: timeoutMs },
-    );
-    const durationMs = Date.now() - startedAt;
-    const stats = parseTapStats(res.stdout);
-    const ok =
-      res.status === 0 &&
-      stats.testsFailed === 0 &&
-      stats.testsCancelled === 0 &&
-      stats.testsSkipped === 0 &&
-      stats.testsTotal > 0;
-    const combined = `${res.stdout || ''}\n${res.stderr || ''}`.trim();
-    return {
-      id: check.id,
-      kind: check.kind,
-      files: check.files,
-      status: ok ? 'passed' : 'failed',
-      exitCode: res.status ?? 1,
-      durationMs,
-      testsTotal: stats.testsTotal,
-      testsPassed: stats.testsPassed,
-      testsFailed: stats.testsFailed,
-      testsSkipped: stats.testsSkipped,
-      testsCancelled: stats.testsCancelled,
-      outputExcerpt: ok ? '' : sanitizeText(combined, [cwd]).slice(-2500),
-    };
+    const isCoreInt = check.id === 'core-integration';
+    const isPluginInt = check.id === 'plugin-integration';
+    const evidenceTempDir = (isCoreInt || isPluginInt) && !outDir ? mkdtempSync(join(tmpdir(), 'union-ci-ev-')) : null;
+    const coreEvPath = isCoreInt
+      ? outDir
+        ? join(outDir, `core-evidence-${platform}.json`)
+        : join(evidenceTempDir, 'core-evidence.json')
+      : null;
+    const pluginEvPath = isPluginInt
+      ? outDir
+        ? join(outDir, `plugins-evidence-${platform}.json`)
+        : join(evidenceTempDir, 'plugins-evidence.json')
+      : null;
+    if (coreEvPath) {
+      mkdirSync(dirname(coreEvPath), { recursive: true });
+      childEnv.UNION_CORE_EVIDENCE_OUT = coreEvPath;
+    }
+    if (pluginEvPath) {
+      mkdirSync(dirname(pluginEvPath), { recursive: true });
+      childEnv.UNION_PLUGINS_EVIDENCE_OUT = pluginEvPath;
+    }
+    try {
+      const timeoutMs = Number.isSafeInteger(check.timeoutMs) && check.timeoutMs > 0 ? check.timeoutMs : 120000;
+      const res = spawnSync(
+        process.execPath,
+        ['--test', '--test-reporter=tap', ...check.files],
+        { cwd, env: childEnv, encoding: 'utf8', timeout: timeoutMs },
+      );
+      const durationMs = Date.now() - startedAt;
+      const stats = parseTapStats(res.stdout);
+      const ok =
+        res.status === 0 &&
+        stats.testsFailed === 0 &&
+        stats.testsCancelled === 0 &&
+        stats.testsSkipped === 0 &&
+        stats.testsTotal > 0;
+      const combined = `${res.stdout || ''}\n${res.stderr || ''}`.trim();
+      const extra = {};
+      const evPath = coreEvPath || pluginEvPath;
+      if (evPath && existsSync(evPath)) {
+        try {
+          const ev = JSON.parse(readFileSync(evPath, 'utf8'));
+          extra.evidenceSha256 = ev.evidenceSha256 || sha256FileIfExists(evPath);
+          extra.tierEvidence = ev.tiers || null;
+          if (Array.isArray(ev.selectedModules)) {
+            extra.selectedModulesCount = ev.selectedModules.length;
+          }
+        } catch {
+          // Leave missing evidence unpopulated so gate catches malformed evidence.
+        }
+      }
+      return {
+        id: check.id,
+        kind: check.kind,
+        files: check.files,
+        status: ok ? 'passed' : 'failed',
+        exitCode: res.status ?? 1,
+        durationMs,
+        testsTotal: stats.testsTotal,
+        testsPassed: stats.testsPassed,
+        testsFailed: stats.testsFailed,
+        testsSkipped: stats.testsSkipped,
+        testsCancelled: stats.testsCancelled,
+        ...extra,
+        outputExcerpt: ok ? '' : sanitizeText(combined, [cwd]).slice(-2500),
+      };
+    } finally {
+      if (evidenceTempDir) rmSync(evidenceTempDir, { recursive: true, force: true });
+    }
   }
 
   if (check.kind === 'tsc-noemit') {
@@ -358,29 +452,50 @@ function runCheck(check, cwd, options = {}) {
   throw new Error(`Unsupported check kind "${check.kind}" for check "${check.id}"`);
 }
 
-function runLeafGroup({ manifest, groupId, platform, sha, outDir, build, cwd }) {
+function runLeafGroup({ manifest, groupId, platform, sha, outDir, build, cwd, logUrl: explicitLogUrl, runner: explicitRunner }) {
   const groupDef = manifest.groups[groupId];
+  const platDef = manifest.platforms[platform] || {};
   const hostPlatform = detectCurrentPlatform();
+  const osName = platDef.os || process.platform;
+  const arch = platDef.arch || process.arch;
+  const runner = resolveRunnerName(manifest, platform, explicitRunner);
+  const logUrl = resolveLogUrl({ explicitLogUrl, groupSlug: groupDef.slug, platform, sha, cwd });
   const startedIso = new Date().toISOString();
   const t0 = Date.now();
 
   let reportBase;
 
   if (groupDef.status === 'pending') {
+    const durationMs = Date.now() - t0;
     reportBase = {
       schemaVersion: 1,
       group: groupDef.id,
       groupSlug: groupDef.slug,
       platform,
+      os: osName,
+      arch,
+      runner,
       hostPlatform,
       commitSha: sha,
       status: 'pending',
       passed: false,
+      runCount: 1,
+      checksTotal: 0,
+      testsTotal: 0,
+      failedTests: 0,
+      skippedTests: 0,
+      logUrl,
+      artifactDigests: collectCandidateArtifactDigests(cwd, []),
+      failingChecks: [],
+      releasePolicy: {
+        canPublishRelease: false,
+        autoPublishBlocked: true,
+      },
       trackingIssue: groupDef.trackingIssue,
       pendingReason: groupDef.pendingReason,
       startedAt: startedIso,
       finishedAt: new Date().toISOString(),
-      durationMs: Date.now() - t0,
+      durationMs,
       summary: {
         checksTotal: 0,
         checksPassed: 0,
@@ -425,22 +540,50 @@ function runLeafGroup({ manifest, groupId, platform, sha, outDir, build, cwd }) 
     const testsPassed = checks.reduce((sum, c) => sum + (c.testsPassed || 0), 0);
     const testsFailed = checks.reduce((sum, c) => sum + (c.testsFailed || 0), 0);
     const testsSkipped = checks.reduce((sum, c) => sum + (c.testsSkipped || 0), 0);
+    const failingChecks = checks
+      .filter(c => c.status !== 'passed')
+      .map(c => ({
+        checkId: c.id,
+        kind: c.kind,
+        status: c.status,
+        exitCode: c.exitCode ?? 1,
+        failedTests: c.testsFailed ?? 0,
+        skippedTests: c.testsSkipped ?? 0,
+        cancelledTests: c.testsCancelled ?? 0,
+        diagnostic: c.outputExcerpt || `${c.id} finished with status "${c.status}" (exit=${c.exitCode ?? 1})`,
+      }));
 
     const passed = checksFailed === 0 && checksPassed > 0 && testsFailed === 0 && testsSkipped === 0;
+    const durationMs = Date.now() - t0;
 
     reportBase = {
       schemaVersion: 1,
       group: groupDef.id,
       groupSlug: groupDef.slug,
       platform,
+      os: osName,
+      arch,
+      runner,
       hostPlatform,
       commitSha: sha,
       status: passed ? 'passed' : 'failed',
       passed,
+      runCount: 1,
+      checksTotal: checks.length,
+      testsTotal,
+      failedTests: testsFailed,
+      skippedTests: testsSkipped,
+      logUrl,
+      artifactDigests: collectCandidateArtifactDigests(cwd, checks),
+      failingChecks,
+      releasePolicy: {
+        canPublishRelease: false,
+        autoPublishBlocked: true,
+      },
       trackingIssue: groupDef.trackingIssue,
       startedAt: startedIso,
       finishedAt: new Date().toISOString(),
-      durationMs: Date.now() - t0,
+      durationMs,
       summary: {
         checksTotal: checks.length,
         checksPassed,
@@ -501,6 +644,8 @@ export function runGroup(options) {
       outDir: options.outDir,
       build: Boolean(options.build),
       cwd,
+      logUrl: options.logUrl,
+      runner: options.runner,
     });
     reports.push(report);
     if (reportPath) reportPaths.push(reportPath);
@@ -539,6 +684,12 @@ function parseArgs(argv) {
         break;
       case '--cwd':
         opts.cwd = resolve(next());
+        break;
+      case '--log-url':
+        opts.logUrl = next();
+        break;
+      case '--runner':
+        opts.runner = next();
         break;
       case '--build':
         opts.build = true;

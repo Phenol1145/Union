@@ -1,6 +1,20 @@
 {
   "schemaVersion": 1,
   "integrationBranch": "release/union-2",
+  "candidateGate": {
+    "trackingIssue": 122,
+    "reviewIssue": 117,
+    "entryScript": "scripts/ci/candidate-gate.mjs",
+    "summaryScript": "scripts/ci/summarize.mjs",
+    "canPublishRelease": false,
+    "autoPublishBlocked": true,
+    "ciWorkflowUrl": "https://github.com/Phenol1145/Union/actions/workflows/ci-groups.yml"
+  },
+  "requiredEvidenceDomains": [
+    "realViews",
+    "legacyV2Fixtures",
+    "runtimeAndLicenseNotices"
+  ],
   "platforms": {
     "linux-x64": {
       "id": "linux-x64",
@@ -420,6 +434,15 @@
           "timeoutMs": 180000,
           "files": [
             "scripts/ci/security/run-security.mjs"
+          ]
+        },
+        {
+          "id": "candidate-gate-tests",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "timeoutMs": 120000,
+          "files": [
+            "scripts/ci/candidate-gate.test.mjs"
           ]
         }
       ]

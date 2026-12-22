@@ -49,7 +49,12 @@ test('manifest defines required groups, platforms, modes and pending metadata', 
   assert.equal(manifest.groups.security.trackingIssue, 120);
   assert.ok(manifest.groups.security.checks.some(c => c.id === 'security-tests'));
   assert.ok(manifest.groups.security.checks.some(c => c.id === 'security-runner'));
+  assert.ok(manifest.groups.security.checks.some(c => c.id === 'candidate-gate-tests'));
   assert.equal(manifest.groups.all.status, 'implemented');
+  assert.equal(manifest.candidateGate.trackingIssue, 122);
+  assert.equal(manifest.candidateGate.canPublishRelease, false);
+  assert.equal(manifest.candidateGate.autoPublishBlocked, true);
+  assert.deepEqual(manifest.requiredEvidenceDomains, ['realViews', 'legacyV2Fixtures', 'runtimeAndLicenseNotices']);
 });
 
 test('diff mode: single plugin file selects basic/plugins only', () => {
@@ -471,6 +476,7 @@ test('workflow .github/workflows/ci-groups.yml satisfies security, matrix, concu
   assert.match(yml, /shell:\s*bash/);
 
   // Every job under jobs: must declare explicit timeout-minutes
+  assert.match(yml, /node --check scripts\/ci\/candidate-gate\.mjs/);
   const jobsSection = yml.split(/\njobs:\s*\n/)[1];
   assert.ok(jobsSection, 'workflow missing jobs: section');
   const jobBlocks = jobsSection.split(/\n(?=  [a-z0-9-]+:\s*\n)/).filter(Boolean);
@@ -503,6 +509,15 @@ test('live local execution: synthetic self-check + actual all 4 CI groups pass a
     { encoding: 'utf8', cwd: repoRoot },
   );
   assert.equal(synthRun.status, 0, synthRun.stdout + synthRun.stderr);
+  const synthRep = JSON.parse(readFileSync(join(synthOut, `report-basic-core-${currentPlatform}.json`), 'utf8'));
+  assert.equal(synthRep.commitSha, TEST_SHA);
+  assert.ok(synthRep.arch);
+  assert.ok(synthRep.runner);
+  assert.equal(synthRep.runCount, 1);
+  assert.ok(synthRep.logUrl);
+  assert.ok(synthRep.artifactDigests && typeof synthRep.artifactDigests === 'object');
+  assert.equal(synthRep.releasePolicy.canPublishRelease, false);
+  assert.equal(synthRep.releasePolicy.autoPublishBlocked, true);
 
   // 2. Live actual basic/core, basic/plugins, performance, and security verified end-to-end
   const plan = selectGroups({
@@ -536,9 +551,14 @@ test('live local execution: synthetic self-check + actual all 4 CI groups pass a
   const summary = JSON.parse(readFileSync(sumOut, 'utf8'));
   assert.equal(summary.ok, true);
   assert.equal(summary.verdict, 'passed');
+  assert.equal(summary.canPublishRelease, false);
+  assert.equal(summary.autoPublishBlocked, true);
   assert.equal(summary.implementedPassed.length, 4);
   assert.equal(summary.pending.length, 0);
   assert.equal(summary.violations.length, 0);
+  assert.equal(summary.statusCounts.passed, 4);
+  assert.equal(summary.matrixCells.length, 4);
+  assert.match(summary.summarySha256, /^[0-9a-f]{64}$/);
 
   const md = renderSummaryMarkdown(summary);
   assert.match(md, /basic\/core/);
