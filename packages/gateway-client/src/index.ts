@@ -40,4 +40,39 @@ export {
 } from './discovery.js';
 export { defaultWsFactory, type WsFactory, type RawWsChannel, type WsChannelHandlers } from './wsChannel.js';
 
-export * from './labTasks.js'
+export * from './labTasks.js';
+export {
+  GatewaySessionBridge,
+  ScopedGatewaySession,
+  SessionBridgeError,
+  createGatewaySessionBridge,
+  validateSessionScope,
+  sanitizeSessionText,
+  sanitizeSessionData,
+  sanitizeEndpointForDisplay,
+  type EngineId,
+  type DualEngineId,
+  type SessionEntryPoint,
+  type SessionPermission,
+  type TokenKind,
+  type SessionStatus,
+  type EngineStatus,
+  type BridgeMode,
+  type RouteStatus,
+  type EndpointKind,
+  type SessionBridgeErrorCode,
+  type SessionScope,
+  type SessionCallMeta,
+  type OperationReconcileSpec,
+  type OperationCapabilitySpec,
+  type OperationRouteReport,
+  type EngineHealthSnapshot,
+  type WriteReconciliationState,
+  type UnknownWriteRecord,
+  type ReconcileSummary,
+  type SanitizedLogEntry,
+  type WebviewSessionSnapshot,
+  type SessionBridgeOptions,
+  type SwitchWorkspaceOptions,
+  type BridgeStateListener,
+} from './sessionBridge.js';
