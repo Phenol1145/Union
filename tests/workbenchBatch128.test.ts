@@ -17,7 +17,6 @@ import {
   WritebackConflictError,
   bindNodeTableView,
   buildAbstractSlice,
-  cancelWriteback,
   commitWriteback,
   compileUniqueArtifact,
   createDataBatchEntryLoaderFactory,
@@ -34,7 +33,7 @@ import {
 } from '../apps/unimap-desktop/desktop/modules/data/index.js'
 import { renderDisplayMath, renderLatex } from '@/utils/latex'
 import type { StorageLike } from '@/services/workbenchSession'
-import type { Dataset } from '@/types'
+import { isMindMapDocument, type Dataset } from '@/types'
 
 const REPO_ROOT = resolve(__dirname, '..')
 const DATA_MODULE_DIR = resolve(REPO_ROOT, 'apps/unimap-desktop/desktop/modules/data')
@@ -456,7 +455,10 @@ describe('Union Workbench Batch #128 — UniStorage, UniData, UniMap, UniDit', (
     expect(controller.getActiveDataset().tensorBinding?.revision).toBe(2)
     const conflictDraft = controller.coordinator.getPreservedDraft(`dataset:${metricCell.datasetId}`)
     expect(conflictDraft?.status).toBe('conflict')
-    expect(conflictDraft?.draftDocument.root.children[0].text).toBe('0.77')
+    expect(conflictDraft && isMindMapDocument(conflictDraft.draftDocument)).toBe(true)
+    if (conflictDraft && isMindMapDocument(conflictDraft.draftDocument)) {
+      expect(conflictDraft.draftDocument.root.children[0].text).toBe('0.77')
+    }
 
     // Explicit overwrite with current revision (2) succeeds and advances to @rev:3
     const committed = await commitWriteback(stalePreview, {
