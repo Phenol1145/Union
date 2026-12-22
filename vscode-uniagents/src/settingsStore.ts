@@ -363,10 +363,17 @@ export function sortDshProviders(providers: DshProviderInfo[]): DshProviderInfo[
   });
 }
 
+export interface SecretProbeOptions {
+  /** Must be explicitly true for on-demand authorized credential lookup; startup/passive listing defaults to false. */
+  allowSecretProbe?: boolean;
+}
+
 /** 从 UniDataEngine `agents.dsh.listProviders` 拉取全部 DSH Providers，离线或旧引擎时优雅回落 */
 export async function fetchDshProviders(
-  context?: vscode.ExtensionContext
+  context?: vscode.ExtensionContext,
+  options: SecretProbeOptions = {}
 ): Promise<{ providers: DshProviderInfo[]; fromDsh: boolean; error?: string }> {
+  const allowSecretProbe = options.allowSecretProbe === true;
   try {
     const res = await gatewayClient().call<unknown>('agents.dsh', 'listProviders', {});
     const rawList = Array.isArray(res)
@@ -382,7 +389,7 @@ export async function fetchDshProviders(
       .map(normalizeDshProvider)
       .filter((p): p is DshProviderInfo => p !== null);
     if (normalized.length > 0) {
-      if (context) {
+      if (context && allowSecretProbe) {
         for (const p of normalized) {
           if (!p.configured) {
             const localKey = await context.secrets.get(dshApiKeySecretKey(p.id));
@@ -397,20 +404,24 @@ export async function fetchDshProviders(
       return { providers: sortDshProviders(normalized), fromDsh: true };
     }
   } catch (err) {
-    const fallback = await buildFallbackDshProviders(context);
+    const fallback = await buildFallbackDshProviders(context, options);
     return { providers: fallback, fromDsh: false, error: errText(err) };
   }
-  const fallback = await buildFallbackDshProviders(context);
+  const fallback = await buildFallbackDshProviders(context, options);
   return { providers: fallback, fromDsh: false };
 }
 
-async function buildFallbackDshProviders(context?: vscode.ExtensionContext): Promise<DshProviderInfo[]> {
+async function buildFallbackDshProviders(
+  context?: vscode.ExtensionContext,
+  options: SecretProbeOptions = {}
+): Promise<DshProviderInfo[]> {
+  const allowSecretProbe = options.allowSecretProbe === true;
   const list = FALLBACK_DSH_PROVIDERS.map(p => ({
     ...p,
     models: p.models.map(m => ({ ...m })),
   }));
   for (const p of list) {
-    if (context) {
+    if (context && allowSecretProbe) {
       const localKey = await context.secrets.get(dshApiKeySecretKey(p.id));
       if (localKey && localKey.trim()) {
         p.configured = true;
@@ -419,7 +430,7 @@ async function buildFallbackDshProviders(context?: vscode.ExtensionContext): Pro
         continue;
       }
     }
-    if (p.envVar && process.env[p.envVar]?.trim()) {
+    if (allowSecretProbe && p.envVar && process.env[p.envVar]?.trim()) {
       p.configured = true;
       p.credentialSource = 'env';
       p.apiKeyMask = maskApiKey(process.env[p.envVar]!);
@@ -527,28 +538,33 @@ export function maskApiKey(key: string): string {
   return `${k.slice(0, 3)}••••${k.slice(-4)}`;
 }
 
-/** 凭证解析顺序：DSH Provider SecretStorage → Profile SecretStorage → 环境变量（均未设置返回 null） */
+/** 凭证解析顺序（仅当 allowSecretProbe=true 的按需授权路径才会读取 SecretStorage）：DSH Provider SecretStorage → Profile SecretStorage → 环境变量 */
 export async function resolveApiKey(
   context: vscode.ExtensionContext,
-  profile: ModelProfile
+  profile: ModelProfile,
+  options: SecretProbeOptions = {}
 ): Promise<{ source: 'secret-storage' | 'env' | null; key: string | null; envVar?: string }> {
-  const dshStored = await context.secrets.get(dshApiKeySecretKey(profile.provider));
-  if (dshStored && dshStored.trim()) return { source: 'secret-storage', key: dshStored.trim() };
-  const stored = await context.secrets.get(apiKeySecretKey(profile.id));
-  if (stored && stored.trim()) return { source: 'secret-storage', key: stored.trim() };
+  if (options.allowSecretProbe === true) {
+    const dshStored = await context.secrets.get(dshApiKeySecretKey(profile.provider));
+    if (dshStored && dshStored.trim()) return { source: 'secret-storage', key: dshStored.trim() };
+    const stored = await context.secrets.get(apiKeySecretKey(profile.id));
+    if (stored && stored.trim()) return { source: 'secret-storage', key: stored.trim() };
+  }
   const envVar = (profile.apiKeyEnvVar || '').trim();
-  if (envVar) {
+  if (envVar && options.allowSecretProbe === true) {
     const val = process.env[envVar];
     if (val && val.trim()) return { source: 'env', key: val.trim(), envVar };
   }
   return { source: null, key: null };
 }
 
-/** 仅解析指定 Provider 的本地 SecretStorage 覆盖凭证（用于无 DSH 凭证时的回退，不覆盖模型） */
+/** 仅解析指定 Provider 的本地 SecretStorage 覆盖凭证（需显式 allowSecretProbe=true 按需授权） */
 export async function resolveLocalProviderApiKey(
   context: vscode.ExtensionContext,
-  providerId: string
+  providerId: string,
+  options: SecretProbeOptions = {}
 ): Promise<string | null> {
+  if (options.allowSecretProbe !== true) return null;
   const pid = (providerId || '').trim();
   if (!pid) return null;
   const dshStored = await context.secrets.get(dshApiKeySecretKey(pid));
@@ -653,8 +669,8 @@ export async function runReadinessCheck(
     });
   }
 
-  // 2. DSH Providers 凭证目录
-  const { providers, fromDsh } = await fetchDshProviders(context);
+  // 2. DSH Providers 凭证目录（显式自检按需探测）
+  const { providers, fromDsh } = await fetchDshProviders(context, { allowSecretProbe: true });
   const configuredProviders = providers.filter(p => p.configured);
   const matched = providers.find(p => p.id === target.provider);
   if (fromDsh) {
@@ -680,8 +696,8 @@ export async function runReadinessCheck(
     });
   }
 
-  // 3. 目标 Provider API Key 凭证
-  const localKey = await resolveLocalProviderApiKey(context, target.provider);
+  // 3. 目标 Provider API Key 凭证（显式自检按需探测）
+  const localKey = await resolveLocalProviderApiKey(context, target.provider, { allowSecretProbe: true });
   const envVar = target.envVar || matched?.envVar || PROVIDER_PRESETS[target.provider]?.apiKeyEnvVar || '';
   const envKey = envVar ? process.env[envVar]?.trim() || null : null;
   if (matched?.configured) {

@@ -284,7 +284,7 @@ async function resolveActiveLlmConfig(
     const defaultModel = readDefaultDshModel();
     const parsedDefault = parseProviderModel(defaultModel);
     if (parsedDefault) {
-      const localKey = await resolveLocalProviderApiKey(context, parsedDefault.provider);
+      const localKey = await resolveLocalProviderApiKey(context, parsedDefault.provider, { allowSecretProbe: true });
       const preset = PROVIDER_PRESETS[parsedDefault.provider];
       return {
         provider: parsedDefault.provider,
@@ -298,7 +298,7 @@ async function resolveActiveLlmConfig(
     const activeId = readActiveProfileId();
     const profile = profiles.find(p => p.id === activeId) ?? profiles[0];
     if (!profile) return undefined;
-    const cred = await resolveApiKey(context, profile);
+    const cred = await resolveApiKey(context, profile, { allowSecretProbe: true });
     return {
       provider: profile.provider,
       baseUrl: profile.baseUrl,
@@ -338,7 +338,7 @@ async function resolveSlotLlmConfig(
   if (slotModel && (slotModel.provider || slotModel.modelId)) {
     const provider = (slotModel.provider || '').trim();
     if (provider) {
-      const localKey = await resolveLocalProviderApiKey(context, provider);
+      const localKey = await resolveLocalProviderApiKey(context, provider, { allowSecretProbe: true });
       if (localKey) return { apiKey: localKey };
     }
     return undefined;
@@ -430,7 +430,7 @@ async function resolveDefaultSpawnSpec(
     return { model: { provider: defaultModel.provider, modelId: defaultModel.modelId, thinking: defaultThinkingLevel } };
   }
   try {
-    const { providers } = await fetchDshProviders(context);
+    const { providers } = await fetchDshProviders(context, { allowSecretProbe: false });
     const configured = providers.find(p => p.configured && (p.defaultModel || p.models[0]?.id));
     if (configured) {
       return {
@@ -1962,7 +1962,7 @@ async function handleWebviewMessage(
       const apiKey = String(msg.apiKey || '').trim();
       if (!profileId || !apiKey) break;
       await context.secrets.store(apiKeySecretKey(profileId), apiKey);
-      await pushSettingsState(context, profileId);
+      await pushSettingsState(context, profileId, { allowSecretProbe: true });
       break;
     }
 
@@ -1970,7 +1970,7 @@ async function handleWebviewMessage(
       const profileId = String(msg.profileId || '');
       if (!profileId) break;
       await context.secrets.delete(apiKeySecretKey(profileId));
-      await pushSettingsState(context, profileId);
+      await pushSettingsState(context, profileId, { allowSecretProbe: true });
       break;
     }
 
@@ -2386,15 +2386,20 @@ function pushLostBufferUpdate(): void {
     });
 }
 
-async function pushSettingsState(context: vscode.ExtensionContext, focusProviderId?: string): Promise<void> {
+async function pushSettingsState(
+  context: vscode.ExtensionContext,
+  focusProviderId?: string,
+  options: { allowSecretProbe?: boolean } = {}
+): Promise<void> {
   if (!dashboardPanel) return;
+  const allowSecretProbe = options.allowSecretProbe === true;
   const profiles = readModelProfiles();
   const masked: ModelProfileMasked[] = [];
   for (const p of profiles) {
-    const key = await context.secrets.get(apiKeySecretKey(p.id));
+    const key = allowSecretProbe ? await context.secrets.get(apiKeySecretKey(p.id)) : null;
     masked.push({ ...p, hasApiKey: Boolean(key), apiKeyMask: key ? maskApiKey(key) : '' });
   }
-  const dshRes = await fetchDshProviders(context);
+  const dshRes = await fetchDshProviders(context, { allowSecretProbe });
   void dashboardPanel.webview.postMessage({
     type: 'settingsState',
     serverUrl: serverUrlFromConfig(),
