@@ -32,6 +32,8 @@ import {
   buildSampleMindMapDocument,
   buildSampleTableDataset,
 } from '../desktop/shell/samples'
+import { _resetGatewayStateForTest, gatewayVol } from '@/services/gatewayVol'
+import { createResearchWorkbenchBatch } from '../desktop/modules/research/runtime'
 
 function createMemoryStorage(initial: Record<string, string> = {}): StorageLike {
   const map = new Map<string, string>(Object.entries(initial))
@@ -228,5 +230,37 @@ describe('Union Workbench Shell — Session, Workspaces, Tabs & Modules', () => 
     const notices = readFileSync(resolve(repoRoot, 'THIRD_PARTY_NOTICES.md'), 'utf8')
     expect(notices).toContain('OneLook')
     expect(notices).toContain('MIT')
+  })
+
+  it('synchronizes gatewayVol, researchBatch, and ComputeWorkbenchPanel key on workspace switch and omits URL ?token= hint (Gate 2 Track C)', () => {
+    const desktopRoot = resolve(__dirname, '..')
+    const shellSrc = readFileSync(resolve(desktopRoot, 'desktop/DesktopShell.vue'), 'utf8')
+    const allModulesSrc = readFileSync(resolve(desktopRoot, 'desktop/shell/AllModulesWorkbench.vue'), 'utf8')
+
+    // (a) DesktopShell syncs gatewayVol.switchWorkspace & resetVolBackend on switch & create
+    expect(shellSrc).toContain('gatewayVol.switchWorkspace')
+    expect(shellSrc).toContain('syncGatewayWorkspaceScope(ws)')
+    expect(shellSrc).toContain('syncGatewayWorkspaceScope(created)')
+
+    // AllModulesWorkbench re-keys ComputeWorkbenchPanel by workspaceId and switches researchBatch workspace
+    expect(allModulesSrc).toContain(':key="`compute-${workspaceId}-${moduleId}`"')
+    expect(allModulesSrc).toContain('researchBatch?.switchWorkspace(nextWorkspaceId)')
+
+    // Real runtime verification: gatewayVol.switchWorkspace + researchBatch.switchWorkspace update scope cleanly
+    _resetGatewayStateForTest()
+    const switched = gatewayVol.switchWorkspace({ workspaceId: 'ws-track-c-2', persist: false })
+    expect(switched.workspaceId).toBe('ws-track-c-2')
+    expect(gatewayVol.getSessionSnapshot().scope.workspaceId).toBe('ws-track-c-2')
+
+    const researchBatch = createResearchWorkbenchBatch({ workspaceId: 'ws-local-default', seedSynthetic: true })
+    expect(researchBatch.store.getWorkspaceId()).toBe('ws-local-default')
+    researchBatch.switchWorkspace('ws-track-c-2')
+    expect(researchBatch.store.getWorkspaceId()).toBe('ws-track-c-2')
+    researchBatch.dispose()
+    _resetGatewayStateForTest()
+
+    // (b) Gateway settings modal hint must NOT advertise ?token= or &token= URL query parameters
+    expect(shellSrc).not.toMatch(/[?&]token=/)
+    expect(shellSrc).not.toMatch(/[?&]amp;token=/)
   })
 })

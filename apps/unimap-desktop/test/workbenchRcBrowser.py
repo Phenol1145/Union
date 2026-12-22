@@ -70,8 +70,9 @@ def open_via_command_palette(page, query: str, item_testid: str) -> None:
     page.get_by_test_id("workbench-command-palette").wait_for(state="visible")
     cmd_input = page.get_by_test_id("workbench-command-input")
     cmd_input.fill(query)
-    page.get_by_test_id(item_testid).wait_for(state="visible")
-    page.keyboard.press("Enter")
+    item = page.get_by_test_id(item_testid)
+    item.wait_for(state="visible")
+    item.click()
 
 
 def main() -> int:
@@ -305,7 +306,37 @@ def main() -> int:
             page.get_by_test_id("agents-error-banner").wait_for(state="visible")
             visited_modules.append("unimcp")
 
-            # 9. Command palette + disable/reenable + reload persistence
+            # 9. Gate 2 Track C regressions: Gateway modal hint (no ?token=) + workspace switch sync across Compute & Research
+            page.get_by_test_id("gateway-status-pill").click()
+            page.get_by_test_id("gateway-settings-modal").wait_for(state="visible")
+            hint_text = page.get_by_test_id("gateway-settings-modal").inner_text()
+            assert "token=" not in hint_text, f"Gateway modal hint must not advertise URL token=: {hint_text}"
+            page.keyboard.press("Escape")
+
+            page.get_by_test_id("workspace-switcher-btn").click()
+            page.get_by_test_id("workspace-modal").wait_for(state="visible")
+            page.get_by_test_id("new-workspace-name-input").fill("TrackC隔离工作区")
+            page.get_by_test_id("create-workspace-submit-btn").click()
+            page.get_by_test_id("workspace-modal").wait_for(state="hidden")
+            assert "TrackC隔离工作区" in page.get_by_test_id("workspace-switcher-btn").inner_text()
+
+            page.get_by_test_id("catalog-module-unilab").click()
+            page.get_by_test_id("compute-workbench-panel").wait_for(state="visible")
+            compute_scope = page.locator('[data-testid="compute-workbench-panel"] .compute-scope-badge').inner_text()
+            assert compute_scope != "ws-local-default" and compute_scope.startswith("ws-"), f"Stale compute scope: {compute_scope}"
+
+            page.get_by_test_id("catalog-module-unisearch").click()
+            page.get_by_test_id("research-workbench-panel").wait_for(state="visible")
+            research_scope = page.locator('[data-testid="research-workbench-panel"] .ws-pill').inner_text()
+            assert research_scope == compute_scope, f"Research scope mismatch: {research_scope} != {compute_scope}"
+
+            # Switch back to default workspace so saved tabs stay intact for reload check
+            page.get_by_test_id("workspace-switcher-btn").click()
+            page.get_by_test_id("workspace-modal").wait_for(state="visible")
+            page.locator('[data-testid="workspace-modal"] .ws-select-btn').first.click()
+            page.get_by_test_id("workspace-modal").wait_for(state="hidden")
+
+            # 10. Command palette + disable/reenable + reload persistence
             open_via_command_palette(page, "workflow", "cmd-item-workflow-data")
             page.get_by_test_id("data-workflow-panel").wait_for(state="visible")
 

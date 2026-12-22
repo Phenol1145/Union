@@ -681,7 +681,7 @@
           </div>
 
           <div class="query-hint">
-            也支持通过 URL 参数免配置直连：<code>?gateway=http://127.0.0.1:47290&amp;token=...</code>
+            请在上方输入框填写 Gateway URL 与 Bearer Token；也支持仅通过 URL 参数预设网关地址（安全策略禁止 URL 携带 token）：<code>?gateway=http://127.0.0.1:47290</code>
           </div>
         </div>
 
@@ -1410,16 +1410,30 @@ function triggerFileImport() {
 
 // ---------- 工作区切换与管理 ----------
 
+function syncGatewayWorkspaceScope(ws: { id: string; gatewayUrl?: string }) {
+  gatewayVol.switchWorkspace({
+    workspaceId: ws.id,
+    ...(ws.gatewayUrl ? { url: ws.gatewayUrl } : {}),
+    persist: false,
+  })
+  resetVolBackend()
+}
+
 function handleSwitchWorkspace(id: string) {
   const ws = switchWorkspaceEntry(session, id)
   if (!ws) return
   selectedInspectModuleId.value = null
   activeWorkbenchModuleId.value = null
   mindMapMissingId.value = null
+  syncGatewayWorkspaceScope(ws)
   pushTask('切换工作区', 'completed', ws.name)
   const restoredTab = getActiveTab(session)
   if (restoredTab?.kind === 'mindmap') {
     void loadMindMapIntoStore(restoredTab.docId)
+  } else if (restoredTab?.kind === 'table') {
+    void dsStore.load()
+  } else if (restoredTab?.kind === 'literature') {
+    void litStore.load()
   }
 }
 
@@ -1431,6 +1445,7 @@ function handleCreateWorkspace() {
   selectedInspectModuleId.value = null
   activeWorkbenchModuleId.value = null
   workspaceModalOpen.value = false
+  syncGatewayWorkspaceScope(created)
   pushTask('新建并切换工作区', 'completed', created.name)
 }
 
@@ -1806,6 +1821,7 @@ async function submitConnect() {
     const ok = await gatewayVol.connect({
       url: formUrl.value.trim() || DEFAULT_GATEWAY_URL,
       token: formToken.value.trim(),
+      workspaceId: session.activeWorkspaceId,
       persist: true,
     })
     resetVolBackend()
@@ -1828,6 +1844,7 @@ async function quickReconnect() {
     const ok = await gatewayVol.connect({
       url: gatewayUrl.value || DEFAULT_GATEWAY_URL,
       token: gatewayToken.value,
+      workspaceId: session.activeWorkspaceId,
       persist: false,
     })
     resetVolBackend()
@@ -1953,7 +1970,10 @@ onMounted(async () => {
   window.addEventListener('onelook:doc-saved', handleDocSavedEvent)
   document.addEventListener('click', handleGlobalClickCloseMenu)
 
-  // 探测 Gateway（不阻塞离线启动）
+  // 同步当前会话工作区到 gatewayBusinessSession 并探测 Gateway（不阻塞离线启动）
+  if (activeWorkspace.value && activeWorkspace.value.id !== 'ws-local-default') {
+    syncGatewayWorkspaceScope(activeWorkspace.value)
+  }
   void gatewayVol.probe()
 
   // URL 查询直达（可选 ?sample=table|literature|mindmap 或 ?module=unichem）
