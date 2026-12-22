@@ -90,7 +90,7 @@ describe('ue CLI — lab <health|traces|analytics|sessions|export-nb>', () => {
   it('ue lab health / traces / analytics / sessions / export-nb end-to-end without colored emojis', async () => {
     assert.equal(EMOJI_RE.test(buildUsage('ue')), false);
 
-    // Seed a persistent Python PTC execution
+    // Refuse raw local execution. A pre-upgrade trace remains readable without starting a kernel.
     const ptcRes = await withEnv({ UNI_STATE_DIR: stateDir }, () =>
       cap([
         'rpc',
@@ -105,7 +105,14 @@ describe('ue CLI — lab <health|traces|analytics|sessions|export-nb>', () => {
         '--json',
       ])
     );
-    assert.equal(ptcRes.code, 0, ptcRes.err);
+    assert.equal(ptcRes.code, 1);
+    assert.match(ptcRes.err, /FORBIDDEN.*UniFlowEngine/);
+    const store = running!.gateway.services.lab!.store;
+    assert.equal(store.countTraces(), 0);
+    store.recordTrace({
+      source: 'ptc', toolName: 'ptc.execute', language: 'python', sessionId: 'cli-lab-sess',
+      agentName: 'CliTester', codeOrArgs: 'print(100)', outputPreview: '100', ok: true, durationMs: 5,
+    });
 
     // 1. lab health (--json and human-readable)
     const healthJson = await withEnv({ UNI_STATE_DIR: stateDir }, () =>
@@ -129,13 +136,13 @@ describe('ue CLI — lab <health|traces|analytics|sessions|export-nb>', () => {
     );
     assert.equal(sessJson.code, 0, sessJson.err);
     const parsedSess = JSON.parse(sessJson.out) as { activeSessionIds: string[] };
-    assert.ok(parsedSess.activeSessionIds.includes('cli-lab-sess'));
+    assert.deepEqual(parsedSess.activeSessionIds, []);
 
     const sessHuman = await withEnv({ UNI_STATE_DIR: stateDir }, () =>
       cap(['lab', 'sessions'])
     );
     assert.equal(sessHuman.code, 0, sessHuman.err);
-    assert.match(sessHuman.out, /cli-lab-sess/);
+    assert.match(sessHuman.out, /Sessions\s*:\s*\(none\)/);
     assert.equal(EMOJI_RE.test(sessHuman.out), false);
 
     // 3. lab traces
@@ -198,5 +205,8 @@ describe('ue CLI — lab <health|traces|analytics|sessions|export-nb>', () => {
 
     const nbStat = await fs.stat(path.join(productRoot, 'cli-exported.ipynb'));
     assert.ok(nbStat.isFile());
+    const saved = await fs.readFile(path.join(productRoot, 'cli-exported.ipynb'), 'utf8');
+    assert.match(saved, /print\(100\)/);
+    assert.doesNotMatch(saved, /cli_var/);
   });
 });
