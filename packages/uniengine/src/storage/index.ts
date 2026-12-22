@@ -146,3 +146,6 @@ export {
   type StorageSystemTableQueryResult,
   type StorageSystemTablesDeps,
 } from './systemTables.js';
+
+export { ResourceIndex, type ResourceActor, type ResourceAccess, type ResourceHit, type ResourceOptions } from './resourceIndex.js';
+export { createStoragePlugin, storageManifest } from './resourcePlugin.js';

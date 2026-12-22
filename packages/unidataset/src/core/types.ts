@@ -54,9 +54,14 @@ export interface TableColumn {
   options?: TableColumnOption[];
 }
 
+// Optional presentation metadata. It never replaces the source or its Medium scalar type.
+export type TableCellFormat = { kind: 'formula' } | { kind: 'code'; language: string };
+
 export interface TableRow {
   id: string;
   cells: Record<string, unknown>;
+  /** Same keys as cells. An absent entry keeps the ordinary text editor. */
+  cellTypes?: Record<string, TableCellFormat>;
 }
 
 export interface TableFilter {

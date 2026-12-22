@@ -276,6 +276,9 @@ importers:
       '@uni/pi-agent':
         specifier: workspace:*
         version: link:../pi-agent
+      '@uni/platform-contracts':
+        specifier: workspace:*
+        version: link:../platform-contracts
       '@uni/presentation':
         specifier: workspace:*
         version: link:../presentation
@@ -304,6 +307,9 @@ importers:
       '@types/node':
         specifier: ^22.10.0
         version: 22.20.5
+      '@uni/engine-host':
+        specifier: workspace:*
+        version: link:../engine-host
 
   packages/uniengine-compat:
     dependencies:

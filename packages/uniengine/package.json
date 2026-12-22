@@ -174,9 +174,11 @@
     "@uni/unidataset": "workspace:*",
     "@uni/uniagents": "workspace:*",
     "htmlparser2": "10.1.0",
-    "typescript": "^5.7.0"
+    "typescript": "^5.7.0",
+    "@uni/platform-contracts": "workspace:*"
   },
   "devDependencies": {
-    "@types/node": "^22.10.0"
+    "@types/node": "^22.10.0",
+    "@uni/engine-host": "workspace:*"
   }
 }
