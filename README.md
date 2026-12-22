@@ -37,10 +37,13 @@ UniGateway 在本机管理两个可分别安装的后端。UniDataEngine 负责�
 - 在 **VS Code** 中，计划用一个 Union 扩展按需加载 18 个子插件，保留原有工作区和用户的启用选择。
 - [平台适配](https://github.com/Phenol1145/Union/issues/113)计划覆盖 macOS、Windows 和 Linux。[GitHub Actions](https://github.com/Phenol1145/Union/issues/114) 先建立基本功能测试，分为引擎本体与插件两个子组，随后接入性能和安全测试。
 
-**[Union 2.2 里程碑](https://github.com/Phenol1145/Union/milestone/1)**　2.1 交付并通过验收后，计划推进两项工作，发布日期待定。
+**[Union 2.2 里程碑](https://github.com/Phenol1145/Union/milestone/1)**　2.1 交付并通过验收后，计划推进下列工作，发布日期待定。
 
+- [UniGateway 前端选择](https://github.com/Phenol1145/Union/issues/193) 将在只装引擎时提供图形前端选择，也可保留纯命令行偏好。
 - [UniGateway 凭据管理](https://github.com/Phenol1145/Union/wiki/Gateway-Credentials) 将用自有加密库保存 API Key 和邮件账户凭据。用户可以选择是否使用系统钥匙串快捷解锁。
 - 独立可选的 [UniInteractionEngine](https://github.com/Phenol1145/Union/wiki/UniInteractionEngine) 将支持低功耗待命、桌宠、鼠标跟随和语音交互，最后接入需单独授权的 Computer Use。
+
+**[Union 2.3 里程碑](https://github.com/Phenol1145/Union/milestone/3)**　2.2 交付并通过验收后，计划推进[便携主库与证明内核](https://github.com/Phenol1145/Union/wiki/Portable-Library)。在个人云盘、移动硬盘或 U 盘上先读索引，再按需取回 GraphDB、TensorDB 和证明分片。用户可扩展 Lean 规则，也可为每个库选择独立的默认内核。进度见[实现 #195](https://github.com/Phenol1145/Union/issues/195)和[验收 #196](https://github.com/Phenol1145/Union/issues/196)。
 
 欢迎[提交 Issue](https://github.com/Phenol1145/Union/issues/new/choose) 反馈故障和需求，也可在[已有议题](https://github.com/Phenol1145/Union/issues)补充复现方法。**目前仅仓库协作者可提交 Pull Request，暂不接受外部 PR。** 反馈前请移除私人文档、令牌和一次性登录链接。详见[反馈指南](CONTRIBUTING.md)。
 
