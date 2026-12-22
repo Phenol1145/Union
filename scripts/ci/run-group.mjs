@@ -1,0 +1,477 @@
+#!/usr/bin/env node
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { DEFAULT_MANIFEST_PATH, loadManifest } from './select-groups.mjs';
+
+const ciDir = dirname(fileURLToPath(import.meta.url));
+const defaultRepoRoot = resolve(ciDir, '..', '..');
+
+export function detectCurrentPlatform() {
+  if (process.platform === 'linux' && process.arch === 'x64') return 'linux-x64';
+  if (process.platform === 'darwin' && process.arch === 'arm64') return 'macos-arm64';
+  if (process.platform === 'win32' && process.arch === 'x64') return 'windows-x64';
+  const osName = process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : process.platform;
+  return `${osName}-${process.arch}`;
+}
+
+export function sanitizeText(input, extraPaths = []) {
+  let out = String(input ?? '');
+  const home = homedir();
+  const replacements = [
+    [home, '<HOME>'],
+    [home.replaceAll('\\', '/'), '<HOME>'],
+    ...extraPaths
+      .filter(Boolean)
+      .flatMap(p => [
+        [String(p), '<WORKSPACE>'],
+        [String(p).replaceAll('\\', '/'), '<WORKSPACE>'],
+      ]),
+  ];
+  for (const [needle, label] of replacements) {
+    if (needle && needle.length > 1) {
+      out = out.split(needle).join(label);
+    }
+  }
+  out = out.replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]');
+  out = out.replace(/\bgh[pousr]_[A-Za-z0-9_]{20,}\b/g, '[REDACTED_GH_TOKEN]');
+  out = out.replace(/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, '[REDACTED_GH_PAT]');
+  out = out.replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1[REDACTED]');
+  out = out.replace(/\b(Authorization\s*[:=]\s*)[^\r\n"']+/gi, '$1[REDACTED]');
+  out = out.replace(/\b(?:sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,})\b/g, '[REDACTED_API_KEY]');
+  out = out.replace(/\b(token|password|passwd|secret|api[_-]?key)(\s*[:=]\s*)(["']?)[^\s"',;]{6,}\3/gi, '$1$2[REDACTED]');
+  return out;
+}
+
+function canonicalize(value) {
+  if (Array.isArray(value)) {
+    return value.map(canonicalize);
+  }
+  if (value && typeof value === 'object') {
+    const sorted = {};
+    for (const key of Object.keys(value).sort()) {
+      if (value[key] !== undefined) {
+        sorted[key] = canonicalize(value[key]);
+      }
+    }
+    return sorted;
+  }
+  return value;
+}
+
+export function computeReportDigest(report) {
+  const clone = { ...report };
+  delete clone.reportSha256;
+  const serialized = JSON.stringify(canonicalize(clone));
+  return createHash('sha256').update(serialized, 'utf8').digest('hex');
+}
+
+function parseTapStats(output) {
+  const stats = {
+    testsTotal: 0,
+    testsPassed: 0,
+    testsFailed: 0,
+    testsSkipped: 0,
+    testsCancelled: 0,
+    testsTodo: 0,
+  };
+  for (const line of String(output || '').split(/\r?\n/)) {
+    let m;
+    if ((m = /^# tests (\d+)/.exec(line))) stats.testsTotal = Number(m[1]);
+    else if ((m = /^# pass (\d+)/.exec(line))) stats.testsPassed = Number(m[1]);
+    else if ((m = /^# fail (\d+)/.exec(line))) stats.testsFailed = Number(m[1]);
+    else if ((m = /^# skipped (\d+)/.exec(line))) stats.testsSkipped = Number(m[1]);
+    else if ((m = /^# cancelled (\d+)/.exec(line))) stats.testsCancelled = Number(m[1]);
+    else if ((m = /^# todo (\d+)/.exec(line))) stats.testsTodo = Number(m[1]);
+  }
+  return stats;
+}
+
+function resolveCommitSha(cwd, explicitSha) {
+  if (explicitSha) return explicitSha;
+  if (process.env.GITHUB_SHA) return process.env.GITHUB_SHA;
+  const res = spawnSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' });
+  if (res.status === 0 && res.stdout.trim()) return res.stdout.trim();
+  return 'unknown';
+}
+
+function runWorkspaceBuild(buildFilters, cwd) {
+  const startedAt = Date.now();
+  const args = [];
+  for (const filter of buildFilters || []) {
+    args.push('--filter', filter);
+  }
+  args.push('-r', 'run', 'build');
+  const res = spawnSync('pnpm', args, {
+    cwd,
+    encoding: 'utf8',
+    shell: process.platform === 'win32',
+    timeout: 300000,
+  });
+  const durationMs = Date.now() - startedAt;
+  const ok = res.status === 0;
+  return {
+    id: 'workspace-build',
+    kind: 'pnpm-build',
+    status: ok ? 'passed' : 'failed',
+    exitCode: res.status ?? 1,
+    durationMs,
+    testsTotal: 1,
+    testsPassed: ok ? 1 : 0,
+    testsFailed: ok ? 0 : 1,
+    testsSkipped: 0,
+    outputExcerpt: ok ? '' : sanitizeText((res.stdout || '') + '\n' + (res.stderr || ''), [cwd]).slice(-2000),
+  };
+}
+
+function runCheck(check, cwd) {
+  const startedAt = Date.now();
+
+  if (check.kind === 'node-test') {
+    const childEnv = { ...process.env };
+    delete childEnv.NODE_TEST_CONTEXT;
+    const res = spawnSync(
+      process.execPath,
+      ['--test', '--test-reporter=tap', ...check.files],
+      { cwd, env: childEnv, encoding: 'utf8', timeout: 120000 },
+    );
+    const durationMs = Date.now() - startedAt;
+    const stats = parseTapStats(res.stdout);
+    const ok =
+      res.status === 0 &&
+      stats.testsFailed === 0 &&
+      stats.testsCancelled === 0 &&
+      stats.testsSkipped === 0 &&
+      stats.testsTotal > 0;
+    const combined = `${res.stdout || ''}\n${res.stderr || ''}`.trim();
+    return {
+      id: check.id,
+      kind: check.kind,
+      files: check.files,
+      status: ok ? 'passed' : 'failed',
+      exitCode: res.status ?? 1,
+      durationMs,
+      testsTotal: stats.testsTotal,
+      testsPassed: stats.testsPassed,
+      testsFailed: stats.testsFailed,
+      testsSkipped: stats.testsSkipped,
+      testsCancelled: stats.testsCancelled,
+      outputExcerpt: ok ? '' : sanitizeText(combined, [cwd]).slice(-2500),
+    };
+  }
+
+  if (check.kind === 'tsc-noemit') {
+    const syntaxFiles = check.syntaxCheckFiles || [];
+    const totalCount = syntaxFiles.length + check.files.length;
+    for (const file of syntaxFiles) {
+      const syn = spawnSync(process.execPath, ['--check', file], { cwd, encoding: 'utf8', timeout: 30000 });
+      if (syn.status !== 0) {
+        return {
+          id: check.id,
+          kind: check.kind,
+          files: [...syntaxFiles, ...check.files],
+          status: 'failed',
+          exitCode: syn.status ?? 1,
+          durationMs: Date.now() - startedAt,
+          testsTotal: totalCount,
+          testsPassed: 0,
+          testsFailed: 1,
+          testsSkipped: 0,
+          testsCancelled: 0,
+          outputExcerpt: sanitizeText((syn.stdout || '') + '\n' + (syn.stderr || ''), [cwd]).slice(-2500),
+        };
+      }
+    }
+    const req = createRequire(join(cwd, 'package.json'));
+    const tscBin = req.resolve('typescript/bin/tsc');
+    const res = spawnSync(
+      process.execPath,
+      [tscBin, ...(check.tscArgs || []), ...check.files],
+      { cwd, encoding: 'utf8', timeout: 60000 },
+    );
+    const durationMs = Date.now() - startedAt;
+    const ok = res.status === 0;
+    return {
+      id: check.id,
+      kind: check.kind,
+      files: [...syntaxFiles, ...check.files],
+      status: ok ? 'passed' : 'failed',
+      exitCode: res.status ?? 1,
+      durationMs,
+      testsTotal: totalCount,
+      testsPassed: ok ? totalCount : syntaxFiles.length,
+      testsFailed: ok ? 0 : check.files.length,
+      testsSkipped: 0,
+      testsCancelled: 0,
+      outputExcerpt: ok ? '' : sanitizeText((res.stdout || '') + '\n' + (res.stderr || ''), [cwd]).slice(-2500),
+    };
+  }
+
+  if (check.kind === 'node-check') {
+    let passedCount = 0;
+    for (const file of check.files) {
+      const syn = spawnSync(process.execPath, ['--check', file], { cwd, encoding: 'utf8', timeout: 30000 });
+      if (syn.status !== 0) {
+        return {
+          id: check.id,
+          kind: check.kind,
+          files: check.files,
+          status: 'failed',
+          exitCode: syn.status ?? 1,
+          durationMs: Date.now() - startedAt,
+          testsTotal: check.files.length,
+          testsPassed: passedCount,
+          testsFailed: check.files.length - passedCount,
+          testsSkipped: 0,
+          testsCancelled: 0,
+          outputExcerpt: sanitizeText((syn.stdout || '') + '\n' + (syn.stderr || ''), [cwd]).slice(-2500),
+        };
+      }
+      passedCount += 1;
+    }
+    return {
+      id: check.id,
+      kind: check.kind,
+      files: check.files,
+      status: 'passed',
+      exitCode: 0,
+      durationMs: Date.now() - startedAt,
+      testsTotal: check.files.length,
+      testsPassed: passedCount,
+      testsFailed: 0,
+      testsSkipped: 0,
+      testsCancelled: 0,
+      outputExcerpt: '',
+    };
+  }
+
+  throw new Error(`Unsupported check kind "${check.kind}" for check "${check.id}"`);
+}
+
+function runLeafGroup({ manifest, groupId, platform, sha, outDir, build, cwd }) {
+  const groupDef = manifest.groups[groupId];
+  const hostPlatform = detectCurrentPlatform();
+  const startedIso = new Date().toISOString();
+  const t0 = Date.now();
+
+  let reportBase;
+
+  if (groupDef.status === 'pending') {
+    reportBase = {
+      schemaVersion: 1,
+      group: groupDef.id,
+      groupSlug: groupDef.slug,
+      platform,
+      hostPlatform,
+      commitSha: sha,
+      status: 'pending',
+      passed: false,
+      trackingIssue: groupDef.trackingIssue,
+      pendingReason: groupDef.pendingReason,
+      startedAt: startedIso,
+      finishedAt: new Date().toISOString(),
+      durationMs: Date.now() - t0,
+      summary: {
+        checksTotal: 0,
+        checksPassed: 0,
+        checksFailed: 0,
+        checksNotApplicable: 0,
+        testsTotal: 0,
+        testsPassed: 0,
+        testsFailed: 0,
+        testsSkipped: 0,
+      },
+      checks: [],
+      notApplicable: [],
+    };
+  } else {
+    const checks = [];
+    const notApplicable = [];
+
+    if (build && Array.isArray(groupDef.buildFilters) && groupDef.buildFilters.length > 0) {
+      checks.push(runWorkspaceBuild(groupDef.buildFilters, cwd));
+    }
+
+    for (const checkDef of groupDef.checks || []) {
+      const allowedPlatforms = checkDef.platforms || Object.keys(manifest.platforms);
+      if (!allowedPlatforms.includes(platform)) {
+        notApplicable.push({
+          id: checkDef.id,
+          files: checkDef.files,
+          platform,
+          status: 'not_applicable',
+          reason:
+            checkDef.notApplicableReasons?.[platform] ||
+            `Check ${checkDef.id} is restricted to platforms [${allowedPlatforms.join(', ')}] and is not applicable on ${platform}`,
+        });
+        continue;
+      }
+      checks.push(runCheck(checkDef, cwd));
+    }
+
+    const checksPassed = checks.filter(c => c.status === 'passed').length;
+    const checksFailed = checks.filter(c => c.status !== 'passed').length;
+    const testsTotal = checks.reduce((sum, c) => sum + (c.testsTotal || 0), 0);
+    const testsPassed = checks.reduce((sum, c) => sum + (c.testsPassed || 0), 0);
+    const testsFailed = checks.reduce((sum, c) => sum + (c.testsFailed || 0), 0);
+    const testsSkipped = checks.reduce((sum, c) => sum + (c.testsSkipped || 0), 0);
+
+    const passed = checksFailed === 0 && checksPassed > 0 && testsFailed === 0 && testsSkipped === 0;
+
+    reportBase = {
+      schemaVersion: 1,
+      group: groupDef.id,
+      groupSlug: groupDef.slug,
+      platform,
+      hostPlatform,
+      commitSha: sha,
+      status: passed ? 'passed' : 'failed',
+      passed,
+      trackingIssue: groupDef.trackingIssue,
+      startedAt: startedIso,
+      finishedAt: new Date().toISOString(),
+      durationMs: Date.now() - t0,
+      summary: {
+        checksTotal: checks.length,
+        checksPassed,
+        checksFailed,
+        checksNotApplicable: notApplicable.length,
+        testsTotal,
+        testsPassed,
+        testsFailed,
+        testsSkipped,
+      },
+      checks,
+      notApplicable,
+    };
+  }
+
+  const report = {
+    ...reportBase,
+    reportSha256: computeReportDigest(reportBase),
+  };
+
+  let reportPath = null;
+  if (outDir) {
+    mkdirSync(outDir, { recursive: true });
+    reportPath = join(outDir, `report-${groupDef.slug}-${platform}.json`);
+    writeFileSync(reportPath, JSON.stringify(report, null, 2) + '\n', 'utf8');
+  }
+
+  return { report, reportPath };
+}
+
+export function runGroup(options) {
+  const manifest = options.manifest ?? loadManifest(options.manifestPath || DEFAULT_MANIFEST_PATH);
+  const groupKey = options.group;
+  if (!groupKey || !Object.hasOwn(manifest.groups, groupKey)) {
+    const allowed = Object.keys(manifest.groups).join(', ');
+    throw new Error(`Unknown group "${groupKey}". Allowed groups: ${allowed}`);
+  }
+
+  const platform = options.platform || detectCurrentPlatform();
+  if (!Object.hasOwn(manifest.platforms, platform)) {
+    const allowed = Object.keys(manifest.platforms).join(', ');
+    throw new Error(`Unknown platform "${platform}". Allowed platforms: ${allowed}`);
+  }
+
+  const cwd = options.cwd || defaultRepoRoot;
+  const sha = resolveCommitSha(cwd, options.sha);
+  const groupDef = manifest.groups[groupKey];
+  const leafIds = groupDef.kind === 'composite' ? [...groupDef.members] : [groupDef.id];
+
+  const reports = [];
+  const reportPaths = [];
+  for (const leafId of leafIds) {
+    const { report, reportPath } = runLeafGroup({
+      manifest,
+      groupId: leafId,
+      platform,
+      sha,
+      outDir: options.outDir,
+      build: Boolean(options.build),
+      cwd,
+    });
+    reports.push(report);
+    if (reportPath) reportPaths.push(reportPath);
+  }
+
+  const hasFailed = reports.some(r => r.status === 'failed');
+  const hasPending = reports.some(r => r.status === 'pending');
+  const ok = !hasFailed && (!options.failOnPending || !hasPending);
+
+  return { ok, hasFailed, hasPending, reports, reportPaths };
+}
+
+function parseArgs(argv) {
+  const opts = {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    const next = () => {
+      if (i + 1 >= argv.length) throw new Error(`Missing value for ${arg}`);
+      return argv[++i];
+    };
+    switch (arg) {
+      case '--group':
+        opts.group = next();
+        break;
+      case '--platform':
+        opts.platform = next();
+        break;
+      case '--sha':
+        opts.sha = next();
+        break;
+      case '--out':
+        opts.outDir = resolve(next());
+        break;
+      case '--manifest':
+        opts.manifestPath = resolve(next());
+        break;
+      case '--cwd':
+        opts.cwd = resolve(next());
+        break;
+      case '--build':
+        opts.build = true;
+        break;
+      case '--fail-on-pending':
+        opts.failOnPending = true;
+        break;
+      default:
+        throw new Error(`Unknown argument: ${arg}`);
+    }
+  }
+  return opts;
+}
+
+if (import.meta.main) {
+  try {
+    const opts = parseArgs(process.argv.slice(2));
+    if (!opts.group) throw new Error('--group is required');
+    const result = runGroup(opts);
+    for (const r of result.reports) {
+      const s = r.summary;
+      if (r.status === 'pending') {
+        process.stdout.write(
+          `[PENDING] ${r.group} (${r.platform}) #${r.trackingIssue}: ${r.pendingReason} sha256=${r.reportSha256.slice(0, 12)}\n`,
+        );
+      } else {
+        process.stdout.write(
+          `[${r.status.toUpperCase()}] ${r.group} (${r.platform}) checks=${s.checksPassed}/${s.checksTotal} (na=${s.checksNotApplicable}) tests=${s.testsPassed}/${s.testsTotal} failed=${s.testsFailed} skipped=${s.testsSkipped} duration=${r.durationMs}ms sha256=${r.reportSha256.slice(0, 12)}\n`,
+        );
+        for (const c of r.checks.filter(x => x.status !== 'passed')) {
+          process.stderr.write(`  FAILED check ${c.id} (exit=${c.exitCode}):\n${c.outputExcerpt}\n`);
+        }
+      }
+    }
+    if (result.hasFailed) process.exitCode = 1;
+    else if (opts.failOnPending && result.hasPending) process.exitCode = 2;
+  } catch (error) {
+    process.stderr.write(`run-group error: ${error.message}\n`);
+    process.exitCode = 1;
+  }
+}

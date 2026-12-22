@@ -1,0 +1,357 @@
+name: CI Groups
+
+on:
+  push:
+    branches:
+      - release/union-2
+  pull_request:
+    branches:
+      - release/union-2
+  workflow_dispatch:
+    inputs:
+      group:
+        description: 'Test group to run'
+        required: true
+        default: 'basic'
+        type: choice
+        options:
+          - basic/core
+          - basic/plugins
+          - basic
+          - performance
+          - security
+          - all
+      platform:
+        description: 'Target platform'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - linux-x64
+          - macos-arm64
+          - windows-x64
+      mode:
+        description: 'Execution mode (candidate disables auto-cancellation)'
+        required: true
+        default: 'manual'
+        type: choice
+        options:
+          - manual
+          - candidate
+  schedule:
+    - cron: '0 3 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-groups-${{ github.ref }}-${{ github.event_name }}-${{ inputs.group || 'auto' }}-${{ inputs.platform || 'auto' }}-${{ inputs.mode || 'auto' }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' && inputs.mode != 'candidate' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    name: Select CI Groups & Platform Matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.select.outputs.mode }}
+      sha: ${{ steps.select.outputs.sha }}
+      run_basic_core: ${{ steps.select.outputs.run_basic_core }}
+      run_basic_plugins: ${{ steps.select.outputs.run_basic_plugins }}
+      run_pending_groups: ${{ steps.select.outputs.run_pending_groups }}
+      basic_core_matrix: ${{ steps.select.outputs.basic_core_matrix }}
+      basic_plugins_matrix: ${{ steps.select.outputs.basic_plugins_matrix }}
+      pending_matrix: ${{ steps.select.outputs.pending_matrix }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Syntax-check CI orchestration scripts
+        run: |
+          node --check scripts/ci/select-groups.mjs
+          node --check scripts/ci/run-group.mjs
+          node --check scripts/ci/summarize.mjs
+
+      - name: Compute group & platform execution plan
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_GROUP: ${{ inputs.group }}
+          INPUT_PLATFORM: ${{ inputs.platform }}
+          INPUT_MODE: ${{ inputs.mode }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          ARGS=(--event "$EVENT_NAME" --sha "$HEAD_SHA" --out ci-plan/plan.json --github-output "$GITHUB_OUTPUT" --markdown-out "$GITHUB_STEP_SUMMARY")
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            ARGS+=(--mode diff --base "$PR_BASE_SHA" --head "$HEAD_SHA")
+          elif [ "$EVENT_NAME" = "push" ]; then
+            ARGS+=(--mode diff --base "$PUSH_BEFORE_SHA" --head "$HEAD_SHA")
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            ARGS+=(--mode "$INPUT_MODE" --group "$INPUT_GROUP" --platform "$INPUT_PLATFORM")
+          elif [ "$EVENT_NAME" = "schedule" ]; then
+            ARGS+=(--mode schedule --group all --platform all)
+          fi
+          node scripts/ci/select-groups.mjs "${ARGS[@]}"
+
+      - name: Upload execution plan
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-plan
+          path: ci-plan/plan.json
+          retention-days: 14
+          if-no-files-found: error
+
+  basic-core:
+    name: basic/core (${{ matrix.platform }})
+    needs: plan
+    if: needs.plan.outputs.run_basic_core == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include: ${{ fromJson(needs.plan.outputs.basic_core_matrix) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.23.0
+
+      - name: Resolve pnpm store path
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore isolated pnpm store cache (basic/core)
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-basic-core-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-${{ runner.arch }}-basic-core-
+
+      - name: Install workspace dependencies (frozen, no lifecycle scripts)
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Build workspace packages
+        run: pnpm --filter './packages/*' --filter '!@uni/operation-entries' -r run build
+
+      - name: Run basic/core checks
+        env:
+          TARGET_PLATFORM: ${{ matrix.platform }}
+          COMMIT_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          mkdir -p ci-reports
+          node scripts/ci/run-group.mjs --group basic/core --platform "$TARGET_PLATFORM" --sha "$COMMIT_SHA" --out ci-reports
+
+      - name: Upload basic/core report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-report-basic-core-${{ matrix.platform }}
+          path: ci-reports/report-*.json
+          retention-days: 14
+          if-no-files-found: warn
+
+  basic-plugins:
+    name: basic/plugins (${{ matrix.platform }})
+    needs: plan
+    if: needs.plan.outputs.run_basic_plugins == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include: ${{ fromJson(needs.plan.outputs.basic_plugins_matrix) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.23.0
+
+      - name: Resolve pnpm store path
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore isolated pnpm store cache (basic/plugins)
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-basic-plugins-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-${{ runner.arch }}-basic-plugins-
+
+      - name: Install workspace dependencies (frozen, no lifecycle scripts)
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Build workspace packages
+        run: pnpm --filter './packages/*' --filter '!@uni/operation-entries' -r run build
+
+      - name: Run basic/plugins checks
+        env:
+          TARGET_PLATFORM: ${{ matrix.platform }}
+          COMMIT_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          mkdir -p ci-reports
+          node scripts/ci/run-group.mjs --group basic/plugins --platform "$TARGET_PLATFORM" --sha "$COMMIT_SHA" --out ci-reports
+
+      - name: Upload basic/plugins report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-report-basic-plugins-${{ matrix.platform }}
+          path: ci-reports/report-*.json
+          retention-days: 14
+          if-no-files-found: warn
+
+  pending-groups:
+    name: Record Pending Groups (Unimplemented)
+    needs: plan
+    if: needs.plan.outputs.run_pending_groups == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Download execution plan
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-plan
+          path: ci-plan
+
+      - name: Emit pending evidence reports (never marked passed)
+        env:
+          COMMIT_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          mkdir -p ci-reports
+          node -e '
+            const fs = require("node:fs");
+            const { spawnSync } = require("node:child_process");
+            const plan = JSON.parse(fs.readFileSync("ci-plan/plan.json", "utf8"));
+            for (const job of plan.expectedJobs.filter(j => j.status === "pending")) {
+              const r = spawnSync(process.execPath, [
+                "scripts/ci/run-group.mjs",
+                "--group", job.group,
+                "--platform", job.platform,
+                "--sha", process.env.COMMIT_SHA,
+                "--out", "ci-reports"
+              ], { stdio: "inherit" });
+              if (r.status !== 0) process.exit(r.status || 1);
+            }
+          '
+
+      - name: Upload pending group reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-report-pending
+          path: ci-reports/report-*.json
+          retention-days: 14
+          if-no-files-found: error
+
+  summary:
+    name: Verify Reports & Publish Summary
+    needs:
+      - plan
+      - basic-core
+      - basic-plugins
+      - pending-groups
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Download execution plan
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-plan
+          path: ci-plan
+
+      - name: Download group reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ci-report-*
+          path: ci-reports
+          merge-multiple: false
+
+      - name: Verify required reports, SHA-256 digests and commit SHA
+        env:
+          EXPECTED_SHA: ${{ needs.plan.outputs.sha || github.sha }}
+          PLAN_RESULT: ${{ needs.plan.result }}
+          CORE_RESULT: ${{ needs.basic-core.result }}
+          PLUGINS_RESULT: ${{ needs.basic-plugins.result }}
+          PENDING_RESULT: ${{ needs.pending-groups.result }}
+          RUN_PENDING: ${{ needs.plan.outputs.run_pending_groups }}
+        run: |
+          mkdir -p ci-reports ci-summary
+          JOB_STATUSES=$(node -e 'console.log(JSON.stringify({
+            plan: process.env.PLAN_RESULT,
+            "basic/core": process.env.CORE_RESULT,
+            "basic/plugins": process.env.PLUGINS_RESULT,
+            "pending-groups": process.env.PENDING_RESULT
+          }))')
+          EXTRA_ARGS=()
+          if [ "$RUN_PENDING" = "true" ]; then
+            EXTRA_ARGS+=(--require-pending-reports)
+          fi
+          node scripts/ci/summarize.mjs \
+            --plan ci-plan/plan.json \
+            --reports-dir ci-reports \
+            --sha "$EXPECTED_SHA" \
+            --job-statuses "$JOB_STATUSES" \
+            --out ci-summary/summary.json \
+            --markdown-out "$GITHUB_STEP_SUMMARY" \
+            "${EXTRA_ARGS[@]}"
+
+      - name: Upload verified summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-summary
+          path: ci-summary/summary.json
+          retention-days: 14
+          if-no-files-found: warn

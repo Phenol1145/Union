@@ -1,0 +1,454 @@
+{
+  "schemaVersion": 1,
+  "integrationBranch": "release/union-2",
+  "platforms": {
+    "linux-x64": {
+      "id": "linux-x64",
+      "os": "linux",
+      "arch": "x64",
+      "runner": "ubuntu-latest",
+      "posix": true,
+      "label": "Linux x64 (ubuntu-latest)"
+    },
+    "macos-arm64": {
+      "id": "macos-arm64",
+      "os": "darwin",
+      "arch": "arm64",
+      "runner": "macos-latest",
+      "posix": true,
+      "label": "macOS arm64 (macos-latest)"
+    },
+    "windows-x64": {
+      "id": "windows-x64",
+      "os": "win32",
+      "arch": "x64",
+      "runner": "windows-latest",
+      "posix": false,
+      "label": "Windows x64 (windows-latest)"
+    }
+  },
+  "modes": {
+    "diff": {
+      "description": "Incremental diff-based selection on push and pull_request",
+      "defaultPlatforms": ["linux-x64"],
+      "cancelInProgress": true
+    },
+    "manual": {
+      "description": "Manual rerun via workflow_dispatch for selected group and platform",
+      "defaultPlatforms": ["linux-x64", "macos-arm64", "windows-x64"],
+      "cancelInProgress": true
+    },
+    "schedule": {
+      "description": "Scheduled full-matrix verification across all supported platforms",
+      "defaultPlatforms": ["linux-x64", "macos-arm64", "windows-x64"],
+      "cancelInProgress": false
+    },
+    "candidate": {
+      "description": "Release candidate full-matrix verification without auto-cancellation",
+      "defaultPlatforms": ["linux-x64", "macos-arm64", "windows-x64"],
+      "cancelInProgress": false
+    }
+  },
+  "groups": {
+    "basic/core": {
+      "id": "basic/core",
+      "slug": "basic-core",
+      "kind": "leaf",
+      "status": "implemented",
+      "trackingIssue": 123,
+      "parentGroup": "basic",
+      "dependsOn": [],
+      "description": "Core engine, gateway, contracts, data/flow kernels and package lifecycle deterministic tests",
+      "buildFilters": ["./packages/*", "!@uni/operation-entries"],
+      "checks": [
+        {
+          "id": "platform-contracts",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "files": [
+            "packages/platform-contracts/test/authorization.test.mjs",
+            "packages/platform-contracts/test/legacy.test.mjs",
+            "packages/platform-contracts/test/manifest.test.mjs",
+            "packages/platform-contracts/test/operations.test.mjs"
+          ]
+        },
+        {
+          "id": "engine-host",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "files": [
+            "packages/engine-host/test/host.test.mjs",
+            "packages/engine-host/test/tasks.test.mjs"
+          ]
+        },
+        {
+          "id": "engine-host-posix-signals",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64"],
+          "notApplicableReasons": {
+            "windows-x64": "example.test.mjs asserts POSIX SIGTERM graceful exit [0, null], whereas Windows child.kill uses TerminateProcess"
+          },
+          "files": [
+            "packages/engine-host/test/example.test.mjs"
+          ]
+        },
+        {
+          "id": "unigateway",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "files": [
+            "packages/unigateway/test/router.test.mjs",
+            "packages/unigateway/test/transport.test.mjs"
+          ]
+        },
+        {
+          "id": "gateway-packages",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "files": [
+            "packages/gateway-packages/test/install.test.mjs",
+            "packages/gateway-packages/test/rollback.test.mjs"
+          ]
+        },
+        {
+          "id": "gateway-packages-posix-recovery",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64"],
+          "notApplicableReasons": {
+            "windows-x64": "recover.mjs calls fsyncSync on a read-only fd which raises EPERM under Windows FlushFileBuffers"
+          },
+          "files": [
+            "packages/gateway-packages/test/update.test.mjs"
+          ]
+        },
+        {
+          "id": "gateway-supervisor-posix",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64"],
+          "notApplicableReasons": {
+            "windows-x64": "gateway-supervisor forks workers with stripped env { PATH } without SystemRoot, which breaks Winsock initialization on Windows"
+          },
+          "files": [
+            "packages/gateway-supervisor/test/health.test.mjs",
+            "packages/gateway-supervisor/test/remote.test.mjs",
+            "packages/gateway-supervisor/test/supervisor.test.mjs",
+            "packages/gateway-supervisor/test/updates.test.mjs"
+          ]
+        },
+        {
+          "id": "gateway-console-posix",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64"],
+          "notApplicableReasons": {
+            "windows-x64": "console.test.mjs and trace.test.mjs assert POSIX 0o077 file permission bits / chmodSync(0o644) and spawn supervised workers"
+          },
+          "files": [
+            "packages/gateway-console/test/console.test.mjs",
+            "packages/gateway-console/test/management.test.mjs",
+            "packages/gateway-console/test/trace.test.mjs"
+          ]
+        },
+        {
+          "id": "uniflowengine-lab",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "files": [
+            "packages/uniflowengine/test/lab.test.mjs"
+          ]
+        },
+        {
+          "id": "uniflowengine-posix-supervisor",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64"],
+          "notApplicableReasons": {
+            "windows-x64": "jobs.test.mjs and network.test.mjs fork gateway-supervisor workers with stripped env and POSIX SIGKILL/socket assertions"
+          },
+          "files": [
+            "packages/uniflowengine/test/jobs.test.mjs",
+            "packages/uniflowengine/test/network.test.mjs"
+          ]
+        },
+        {
+          "id": "unidataset",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "files": [
+            "packages/unidataset/test/concurrency.test.ts",
+            "packages/unidataset/test/medium.test.ts",
+            "packages/unidataset/test/pointer.test.ts",
+            "packages/unidataset/test/protocol.test.ts",
+            "packages/unidataset/test/schema.test.ts",
+            "packages/unidataset/test/shelfContract.test.ts",
+            "packages/unidataset/test/tensor.test.ts",
+            "packages/unidataset/test/typedMedium.test.ts",
+            "packages/unidataset/test/vaultFs.test.ts",
+            "packages/unidataset/test/watcher.test.ts"
+          ]
+        },
+        {
+          "id": "unimap-engine",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "files": [
+            "packages/unimap-engine/test/codec.test.ts",
+            "packages/unimap-engine/test/engine.test.ts",
+            "packages/unimap-engine/test/fstree.test.ts",
+            "packages/unimap-engine/test/geometry.test.ts",
+            "packages/unimap-engine/test/layout.test.ts",
+            "packages/unimap-engine/test/mermaidCodec.test.ts",
+            "packages/unimap-engine/test/mermaidStudio.test.ts",
+            "packages/unimap-engine/test/model.test.ts",
+            "packages/unimap-engine/test/sdk.test.ts",
+            "packages/unimap-engine/test/typed.test.ts"
+          ]
+        },
+        {
+          "id": "uniengine-core",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "files": [
+            "packages/uniengine/test/gateway.test.ts",
+            "packages/uniengine/test/gatewayServer.test.ts",
+            "packages/uniengine/test/unimanager.test.ts",
+            "packages/uniengine/test/uniengine.test.ts"
+          ]
+        }
+      ]
+    },
+    "basic/plugins": {
+      "id": "basic/plugins",
+      "slug": "basic-plugins",
+      "kind": "leaf",
+      "status": "implemented",
+      "trackingIssue": 124,
+      "parentGroup": "basic",
+      "dependsOn": [],
+      "contractDependsOn": ["basic/core"],
+      "description": "Plugin manifests, DSH protocol matrix, view SDK, operation entries, agent operations and gateway client SDK tests",
+      "buildFilters": ["./packages/*", "!@uni/operation-entries"],
+      "checks": [
+        {
+          "id": "dsh-plugin-matrix",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "files": [
+            "scripts/dsh-plugin-matrix.test.mjs"
+          ]
+        },
+        {
+          "id": "dsh-plugins",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "files": [
+            "packages/dsh-plugin-unianki/tests/unianki.test.mjs",
+            "packages/dsh-plugin-unidesign/tests/unidesign.test.mjs",
+            "packages/dsh-plugin-unilab/tests/unilab.test.mjs",
+            "packages/dsh-plugin-unimanager/tests/unimanager.test.mjs",
+            "packages/dsh-plugin-unimap/tests/unimap.test.mjs",
+            "packages/dsh-plugin-unioffice/tests/unioffice.test.mjs",
+            "packages/dsh-plugin-unipapers/tests/unipapers.test.mjs",
+            "packages/dsh-plugin-unisearch/tests/unisearch.test.mjs",
+            "packages/dsh-plugin-unistorage/tests/unistorage.test.mjs"
+          ]
+        },
+        {
+          "id": "view-sdk",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "files": [
+            "packages/view-sdk/test/contracts.test.mjs",
+            "packages/view-sdk/test/forms.test.mjs",
+            "packages/view-sdk/test/typedBlocks.test.mjs"
+          ]
+        },
+        {
+          "id": "operation-entries-types",
+          "kind": "tsc-noemit",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "tscArgs": ["--module", "NodeNext", "--strict", "--noEmit"],
+          "syntaxCheckFiles": [
+            "packages/operation-entries/src/index.mjs",
+            "packages/operation-entries/src/mcp.mjs",
+            "packages/operation-entries/src/view.mjs"
+          ],
+          "files": [
+            "packages/operation-entries/src/index.d.mts",
+            "packages/operation-entries/src/mcp.d.mts",
+            "packages/operation-entries/src/view.d.mts"
+          ]
+        },
+        {
+          "id": "operation-entries-adapters",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "files": [
+            "packages/operation-entries/test/adapters.test.mjs"
+          ]
+        },
+        {
+          "id": "operation-entries-standalone-posix",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64"],
+          "notApplicableReasons": {
+            "windows-x64": "standalone.test.mjs creates directory symlinks with type 'dir' which requires elevated privileges on Windows"
+          },
+          "files": [
+            "packages/operation-entries/test/standalone.test.mjs"
+          ]
+        },
+        {
+          "id": "agent-operations",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "files": [
+            "packages/agent-operations/test/catalog.test.mjs",
+            "packages/agent-operations/test/execution.test.mjs"
+          ]
+        },
+        {
+          "id": "gateway-client",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "files": [
+            "packages/gateway-client/test/client.test.mjs",
+            "packages/gateway-client/test/discovery.test.mjs"
+          ]
+        },
+        {
+          "id": "presentation",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "files": [
+            "packages/presentation/test/blocks.test.ts",
+            "packages/presentation/test/docx.test.ts",
+            "packages/presentation/test/renderer.test.ts"
+          ]
+        },
+        {
+          "id": "pi-agent",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "files": [
+            "packages/pi-agent/test/agent.test.ts",
+            "packages/pi-agent/test/streaming.test.ts",
+            "packages/pi-agent/test/transcript.test.ts",
+            "packages/pi-agent/test/validation.test.ts"
+          ]
+        }
+      ]
+    },
+    "basic": {
+      "id": "basic",
+      "slug": "basic",
+      "kind": "composite",
+      "status": "implemented",
+      "trackingIssue": 118,
+      "members": ["basic/core", "basic/plugins"],
+      "description": "Composite alias covering both basic/core (#123) and basic/plugins (#124)"
+    },
+    "performance": {
+      "id": "performance",
+      "slug": "performance",
+      "kind": "leaf",
+      "status": "pending",
+      "trackingIssue": 119,
+      "dependsOn": ["basic/core"],
+      "pendingReason": "Performance regression benchmark suite is tracked in #119 and not yet implemented; never reported as passed.",
+      "description": "Comparable baseline vs candidate performance benchmarks (pending #119)",
+      "checks": []
+    },
+    "security": {
+      "id": "security",
+      "slug": "security",
+      "kind": "leaf",
+      "status": "pending",
+      "trackingIssue": 120,
+      "dependsOn": ["basic/core", "basic/plugins"],
+      "pendingReason": "Security boundary, credential hygiene, package verification and recovery suite is tracked in #120 and not yet implemented; never reported as passed.",
+      "description": "Permission boundary, credential hygiene and package integrity checks (pending #120)",
+      "checks": []
+    },
+    "all": {
+      "id": "all",
+      "slug": "all",
+      "kind": "composite",
+      "status": "partial",
+      "trackingIssue": 114,
+      "members": ["basic/core", "basic/plugins", "performance", "security"],
+      "description": "All defined CI groups (basic/core and basic/plugins implemented; performance and security pending)"
+    }
+  },
+  "pathRules": [
+    {
+      "reason": "shared-contract-or-orchestration-change",
+      "groups": ["basic/core", "basic/plugins"],
+      "patterns": [
+        "packages/platform-contracts/**",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+        "package.json",
+        "tsconfig.json",
+        "tsconfig.*.json",
+        "vitest.config.ts",
+        "vite.config.ts",
+        ".github/workflows/**",
+        "scripts/ci/**",
+        "scripts/platform/**",
+        "scripts/workflow/**"
+      ]
+    },
+    {
+      "reason": "core-engine-or-gateway-change",
+      "groups": ["basic/core"],
+      "patterns": [
+        "packages/unigateway/**",
+        "packages/gateway-console/**",
+        "packages/gateway-packages/**",
+        "packages/gateway-supervisor/**",
+        "packages/engine-host/**",
+        "packages/uniengine/**",
+        "packages/uniengine-compat/**",
+        "packages/uniflowengine/**",
+        "packages/unidataset/**",
+        "packages/type-kernel/**",
+        "packages/uni-cli/**",
+        "packages/uni-mcp/**",
+        "packages/unicards/**",
+        "packages/unimap-engine/**"
+      ]
+    },
+    {
+      "reason": "plugin-or-sdk-change",
+      "groups": ["basic/plugins"],
+      "patterns": [
+        "vscode-*/**",
+        "packages/dsh-plugin-*/**",
+        "packages/view-sdk/**",
+        "packages/presentation/**",
+        "packages/operation-entries/**",
+        "packages/agent-operations/**",
+        "packages/gateway-client/**",
+        "packages/uniagents/**",
+        "packages/pi-agent/**",
+        "packages/subplugin-sdk/**",
+        "apps/**",
+        "src/**",
+        "tests/**",
+        "examples/**",
+        "scripts/dsh-plugin-matrix.test.mjs"
+      ]
+    },
+    {
+      "reason": "docs-or-metadata-only",
+      "groups": [],
+      "docsOnly": true,
+      "patterns": [
+        "docs/**",
+        "*.md",
+        ".github/ISSUE_TEMPLATE/**",
+        "LICENSE",
+        "THIRD_PARTY_NOTICES/**"
+      ]
+    }
+  ]
+}

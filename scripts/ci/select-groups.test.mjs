@@ -1,0 +1,562 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { getChangedFilesFromGit, loadManifest, selectGroups, writeGitHubOutputs } from './select-groups.mjs';
+import { computeReportDigest, detectCurrentPlatform, runGroup, sanitizeText } from './run-group.mjs';
+import { renderSummaryMarkdown, verifyReports } from './summarize.mjs';
+
+const ciDir = dirname(fileURLToPath(import.meta.url));
+const repoRoot = resolve(ciDir, '..', '..');
+const selectCli = join(ciDir, 'select-groups.mjs');
+const runCli = join(ciDir, 'run-group.mjs');
+const summarizeCli = join(ciDir, 'summarize.mjs');
+const workflowPath = join(repoRoot, '.github', 'workflows', 'ci-groups.yml');
+const TEST_SHA = 'daf0a42a52d74256df994b4558821ded9c8d75fe';
+
+function makeTempDir(t, prefix = 'union-ci-test-') {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test('manifest defines required groups, platforms, modes and pending metadata', () => {
+  const manifest = loadManifest();
+  assert.equal(manifest.schemaVersion, 1);
+  assert.deepEqual(Object.keys(manifest.platforms).sort(), ['linux-x64', 'macos-arm64', 'windows-x64']);
+  assert.deepEqual(Object.keys(manifest.modes).sort(), ['candidate', 'diff', 'manual', 'schedule']);
+  assert.deepEqual(Object.keys(manifest.groups).sort(), [
+    'all',
+    'basic',
+    'basic/core',
+    'basic/plugins',
+    'performance',
+    'security',
+  ]);
+  assert.equal(manifest.groups['basic/core'].status, 'implemented');
+  assert.equal(manifest.groups['basic/plugins'].status, 'implemented');
+  assert.equal(manifest.groups.performance.status, 'pending');
+  assert.equal(manifest.groups.performance.trackingIssue, 119);
+  assert.ok(manifest.groups.performance.pendingReason.length > 0);
+  assert.equal(manifest.groups.security.status, 'pending');
+  assert.equal(manifest.groups.security.trackingIssue, 120);
+  assert.ok(manifest.groups.security.pendingReason.length > 0);
+});
+
+test('diff mode: single plugin file selects basic/plugins only', () => {
+  const plan = selectGroups({
+    event: 'pull_request',
+    mode: 'diff',
+    sha: TEST_SHA,
+    files: ['vscode-unichem/src/extension.ts'],
+  });
+  assert.deepEqual(plan.selectedGroups, ['basic/plugins']);
+  assert.deepEqual(plan.pendingGroups, []);
+  assert.deepEqual(plan.platforms, ['linux-x64']);
+  assert.equal(plan.expectedJobs.length, 1);
+  assert.equal(plan.expectedJobs[0].group, 'basic/plugins');
+  assert.equal(plan.expectedJobs[0].platform, 'linux-x64');
+  assert.equal(plan.expectedJobs[0].runner, 'ubuntu-latest');
+  assert.ok(plan.reasons.some(r => r.rule === 'plugin-or-sdk-change'));
+});
+
+test('diff mode: single core file selects basic/core only', () => {
+  const plan = selectGroups({
+    event: 'pull_request',
+    mode: 'diff',
+    sha: TEST_SHA,
+    files: ['packages/unigateway/src/router.mjs'],
+  });
+  assert.deepEqual(plan.selectedGroups, ['basic/core']);
+  assert.deepEqual(plan.pendingGroups, []);
+  assert.deepEqual(plan.platforms, ['linux-x64']);
+  assert.ok(plan.reasons.some(r => r.rule === 'core-engine-or-gateway-change'));
+});
+
+test('diff mode: shared contracts, lockfile and workflow changes expand to basic/core + basic/plugins', () => {
+  for (const file of [
+    'packages/platform-contracts/src/index.ts',
+    'pnpm-lock.yaml',
+    '.github/workflows/ci-groups.yml',
+    'scripts/ci/select-groups.mjs',
+  ]) {
+    const plan = selectGroups({
+      event: 'push',
+      mode: 'diff',
+      sha: TEST_SHA,
+      files: [file],
+    });
+    assert.deepEqual(plan.selectedGroups, ['basic/core', 'basic/plugins'], file);
+    assert.deepEqual(plan.pendingGroups, [], file);
+    assert.ok(
+      plan.reasons.some(r => r.rule === 'shared-contract-or-orchestration-change'),
+      `expected shared-contract reason for ${file}`,
+    );
+  }
+});
+
+test('diff mode: unknown path and empty diff trigger conservative expansion', () => {
+  const unknownPlan = selectGroups({
+    event: 'pull_request',
+    mode: 'diff',
+    sha: TEST_SHA,
+    files: ['experimental/new-subsystem/foo.txt'],
+  });
+  assert.deepEqual(unknownPlan.selectedGroups, ['basic/core', 'basic/plugins']);
+  assert.ok(unknownPlan.reasons.some(r => r.rule === 'unknown-path-conservative'));
+
+  const emptyPlan = selectGroups({
+    event: 'push',
+    mode: 'diff',
+    sha: TEST_SHA,
+    files: [],
+  });
+  assert.deepEqual(emptyPlan.selectedGroups, ['basic/core', 'basic/plugins']);
+  assert.ok(emptyPlan.reasons.some(r => r.rule === 'missing-diff-conservative'));
+});
+
+test('diff mode: docs-only changes select minimal basic/core gate without pulling core on plugin+doc changes', () => {
+  const docsOnly = selectGroups({
+    event: 'pull_request',
+    mode: 'diff',
+    sha: TEST_SHA,
+    files: ['docs/guide/ci-groups.md'],
+  });
+  assert.deepEqual(docsOnly.selectedGroups, ['basic/core']);
+  assert.ok(docsOnly.reasons.some(r => r.rule === 'docs-only-minimal-core-gate'));
+
+  const pluginWithDocs = selectGroups({
+    event: 'pull_request',
+    mode: 'diff',
+    sha: TEST_SHA,
+    files: ['vscode-unichem/src/extension.ts', 'docs/guide/ci-groups.md'],
+  });
+  assert.deepEqual(pluginWithDocs.selectedGroups, ['basic/plugins']);
+});
+
+test('manual mode supports single group + single platform and validates inputs', () => {
+  const plan = selectGroups({
+    event: 'workflow_dispatch',
+    mode: 'manual',
+    group: 'basic/plugins',
+    platform: 'macos-arm64',
+    sha: TEST_SHA,
+  });
+  assert.deepEqual(plan.selectedGroups, ['basic/plugins']);
+  assert.deepEqual(plan.pendingGroups, []);
+  assert.deepEqual(plan.platforms, ['macos-arm64']);
+  assert.deepEqual(
+    plan.expectedJobs.map(j => [j.group, j.platform, j.runner, j.status]),
+    [['basic/plugins', 'macos-arm64', 'macos-latest', 'implemented']],
+  );
+});
+
+test('schedule and candidate modes cover all 3 platforms and keep performance/security as pending', () => {
+  for (const cfg of [
+    { event: 'schedule', mode: 'schedule' },
+    { event: 'workflow_dispatch', mode: 'candidate', group: 'all', platform: 'all' },
+  ]) {
+    const plan = selectGroups({ ...cfg, sha: TEST_SHA });
+    assert.deepEqual(plan.selectedGroups, ['basic/core', 'basic/plugins']);
+    assert.deepEqual(plan.pendingGroups.map(g => g.group), ['performance', 'security']);
+    assert.deepEqual(plan.platforms, ['linux-x64', 'macos-arm64', 'windows-x64']);
+    const implJobs = plan.expectedJobs.filter(j => j.status === 'implemented');
+    const pendingJobs = plan.expectedJobs.filter(j => j.status === 'pending');
+    assert.equal(implJobs.length, 6);
+    assert.equal(pendingJobs.length, 6);
+    assert.ok(pendingJobs.every(j => j.required === false));
+  }
+});
+
+test('negative: unknown group and unknown platform are rejected with non-zero exit', () => {
+  assert.throws(
+    () => selectGroups({ event: 'workflow_dispatch', mode: 'manual', group: 'nonexistent', platform: 'all', sha: TEST_SHA }),
+    /Unknown group/,
+  );
+  assert.throws(
+    () => selectGroups({ event: 'workflow_dispatch', mode: 'manual', group: 'basic', platform: 'solaris-sparc', sha: TEST_SHA }),
+    /Unknown platform/,
+  );
+
+  const badGroupCli = spawnSync(
+    process.execPath,
+    [selectCli, '--event', 'workflow_dispatch', '--mode', 'manual', '--group', 'bad/group', '--platform', 'linux-x64', '--sha', TEST_SHA],
+    { encoding: 'utf8' },
+  );
+  assert.notEqual(badGroupCli.status, 0);
+
+  const badPlatformCli = spawnSync(
+    process.execPath,
+    [selectCli, '--event', 'workflow_dispatch', '--mode', 'manual', '--group', 'basic', '--platform', 'freebsd-x64', '--sha', TEST_SHA],
+    { encoding: 'utf8' },
+  );
+  assert.notEqual(badPlatformCli.status, 0);
+});
+
+test('sanitizeText strips user home paths and redacts secret-like patterns', () => {
+  const sample = `Error at ${homedir()}/secret-dir with Authorization: Bearer super_secret_tok_1234567890 and ghp_abcdefghijklmnopqrstuvwxyz0123456789`;
+  const clean = sanitizeText(sample);
+  assert.equal(clean.includes(homedir()), false);
+  assert.equal(clean.includes('super_secret_tok_1234567890'), false);
+  assert.equal(clean.includes('ghp_abcdefghijklmnopqrstuvwxyz0123456789'), false);
+});
+
+test('pending groups write status=pending, passed=false and never claim pass', (t) => {
+  const outDir = makeTempDir(t, 'union-pending-');
+  for (const group of ['performance', 'security']) {
+    const res = runGroup({
+      group,
+      platform: 'linux-x64',
+      sha: TEST_SHA,
+      outDir,
+      cwd: repoRoot,
+    });
+    assert.equal(res.reports.length, 1);
+    const report = res.reports[0];
+    assert.equal(report.status, 'pending');
+    assert.equal(report.passed, false);
+    assert.ok(report.trackingIssue === 119 || report.trackingIssue === 120);
+    assert.ok(report.pendingReason.length > 0);
+    assert.equal(report.reportSha256, computeReportDigest(report));
+  }
+
+  const strictRun = spawnSync(
+    process.execPath,
+    [runCli, '--group', 'performance', '--platform', 'linux-x64', '--sha', TEST_SHA, '--out', outDir, '--fail-on-pending'],
+    { encoding: 'utf8', cwd: repoRoot },
+  );
+  assert.notEqual(strictRun.status, 0);
+});
+
+test('summarize.mjs rejects failed, skipped, cancelled, missing, tampered digest, wrong commitSha, and fake-passed pending reports', (t) => {
+  function makeValidReport(group, groupSlug, platform, overrides = {}) {
+    const base = {
+      schemaVersion: 1,
+      group,
+      groupSlug,
+      platform,
+      hostPlatform: platform,
+      commitSha: TEST_SHA,
+      status: 'passed',
+      passed: true,
+      trackingIssue: group === 'basic/core' ? 123 : 124,
+      startedAt: '2026-12-22T00:00:00.000Z',
+      finishedAt: '2026-12-22T00:00:01.000Z',
+      durationMs: 1000,
+      summary: {
+        checksTotal: 1,
+        checksPassed: 1,
+        checksFailed: 0,
+        checksNotApplicable: 0,
+        testsTotal: 5,
+        testsPassed: 5,
+        testsFailed: 0,
+        testsSkipped: 0,
+      },
+      checks: [{ id: 'sample', status: 'passed', testsTotal: 5, testsPassed: 5, testsFailed: 0, testsSkipped: 0 }],
+      notApplicable: [],
+      ...overrides,
+    };
+    const digest = overrides.reportSha256 ?? computeReportDigest(base);
+    return { ...base, reportSha256: digest };
+  }
+
+  const plan = selectGroups({
+    event: 'workflow_dispatch',
+    mode: 'manual',
+    group: 'basic',
+    platform: 'linux-x64',
+    sha: TEST_SHA,
+  });
+
+  // Positive control
+  {
+    const dir = makeTempDir(t, 'sum-ok-');
+    writeFileSync(join(dir, 'report-basic-core-linux-x64.json'), JSON.stringify(makeValidReport('basic/core', 'basic-core', 'linux-x64')));
+    writeFileSync(join(dir, 'report-basic-plugins-linux-x64.json'), JSON.stringify(makeValidReport('basic/plugins', 'basic-plugins', 'linux-x64')));
+    const res = verifyReports({ plan, reportsDir: dir, expectedSha: TEST_SHA });
+    assert.equal(res.ok, true);
+    assert.equal(res.verdict, 'passed');
+    assert.equal(res.violations.length, 0);
+  }
+
+  // 1. Failed report
+  {
+    const dir = makeTempDir(t, 'sum-fail-');
+    writeFileSync(join(dir, 'report-basic-core-linux-x64.json'), JSON.stringify(makeValidReport('basic/core', 'basic-core', 'linux-x64', {
+      status: 'failed',
+      passed: false,
+      summary: { checksTotal: 1, checksPassed: 0, checksFailed: 1, checksNotApplicable: 0, testsTotal: 5, testsPassed: 4, testsFailed: 1, testsSkipped: 0 },
+    })));
+    writeFileSync(join(dir, 'report-basic-plugins-linux-x64.json'), JSON.stringify(makeValidReport('basic/plugins', 'basic-plugins', 'linux-x64')));
+    const res = verifyReports({ plan, reportsDir: dir, expectedSha: TEST_SHA });
+    assert.equal(res.ok, false);
+    assert.ok(res.violations.some(v => v.code === 'JOB_FAILED'));
+  }
+
+  // 2. Skipped report (via report status and via jobStatuses)
+  {
+    const dir = makeTempDir(t, 'sum-skip-');
+    writeFileSync(join(dir, 'report-basic-core-linux-x64.json'), JSON.stringify(makeValidReport('basic/core', 'basic-core', 'linux-x64', {
+      status: 'skipped',
+      passed: false,
+    })));
+    writeFileSync(join(dir, 'report-basic-plugins-linux-x64.json'), JSON.stringify(makeValidReport('basic/plugins', 'basic-plugins', 'linux-x64')));
+    const res = verifyReports({ plan, reportsDir: dir, expectedSha: TEST_SHA, jobStatuses: { 'basic/core': 'skipped', 'basic/plugins': 'success' } });
+    assert.equal(res.ok, false);
+    assert.ok(res.violations.some(v => v.code === 'JOB_SKIPPED'));
+  }
+
+  // 3. Cancelled report
+  {
+    const dir = makeTempDir(t, 'sum-cancel-');
+    writeFileSync(join(dir, 'report-basic-core-linux-x64.json'), JSON.stringify(makeValidReport('basic/core', 'basic-core', 'linux-x64', {
+      status: 'cancelled',
+      passed: false,
+    })));
+    writeFileSync(join(dir, 'report-basic-plugins-linux-x64.json'), JSON.stringify(makeValidReport('basic/plugins', 'basic-plugins', 'linux-x64')));
+    const res = verifyReports({ plan, reportsDir: dir, expectedSha: TEST_SHA, jobStatuses: { 'basic/core': 'cancelled', 'basic/plugins': 'success' } });
+    assert.equal(res.ok, false);
+    assert.ok(res.violations.some(v => v.code === 'JOB_CANCELLED'));
+  }
+
+  // 4. Missing report
+  {
+    const dir = makeTempDir(t, 'sum-missing-');
+    writeFileSync(join(dir, 'report-basic-core-linux-x64.json'), JSON.stringify(makeValidReport('basic/core', 'basic-core', 'linux-x64')));
+    const planPath = join(dir, 'plan.json');
+    writeFileSync(planPath, JSON.stringify(plan));
+    const cli = spawnSync(
+      process.execPath,
+      [summarizeCli, '--plan', planPath, '--reports-dir', dir, '--sha', TEST_SHA],
+      { encoding: 'utf8' },
+    );
+    assert.notEqual(cli.status, 0);
+    assert.match(cli.stdout + cli.stderr, /MISSING_REPORT/);
+  }
+
+  // 5. Tampered reportSha256
+  {
+    const dir = makeTempDir(t, 'sum-tamper-');
+    const tampered = makeValidReport('basic/core', 'basic-core', 'linux-x64');
+    tampered.summary.testsPassed = 999; // Mutate after computing digest
+    writeFileSync(join(dir, 'report-basic-core-linux-x64.json'), JSON.stringify(tampered));
+    writeFileSync(join(dir, 'report-basic-plugins-linux-x64.json'), JSON.stringify(makeValidReport('basic/plugins', 'basic-plugins', 'linux-x64')));
+    const res = verifyReports({ plan, reportsDir: dir, expectedSha: TEST_SHA });
+    assert.equal(res.ok, false);
+    assert.ok(res.violations.some(v => v.code === 'DIGEST_MISMATCH'));
+  }
+
+  // 6. Wrong commitSha
+  {
+    const dir = makeTempDir(t, 'sum-sha-');
+    writeFileSync(join(dir, 'report-basic-core-linux-x64.json'), JSON.stringify(makeValidReport('basic/core', 'basic-core', 'linux-x64', {
+      commitSha: '000000000000000000000000000000000000dead',
+    })));
+    writeFileSync(join(dir, 'report-basic-plugins-linux-x64.json'), JSON.stringify(makeValidReport('basic/plugins', 'basic-plugins', 'linux-x64')));
+    const res = verifyReports({ plan, reportsDir: dir, expectedSha: TEST_SHA });
+    assert.equal(res.ok, false);
+    assert.ok(res.violations.some(v => v.code === 'SHA_MISMATCH'));
+  }
+
+  // 7. Pending group falsely marked passed must be rejected
+  {
+    const allPlan = selectGroups({
+      event: 'workflow_dispatch',
+      mode: 'manual',
+      group: 'all',
+      platform: 'linux-x64',
+      sha: TEST_SHA,
+    });
+    const dir = makeTempDir(t, 'sum-pending-fake-');
+    writeFileSync(join(dir, 'report-basic-core-linux-x64.json'), JSON.stringify(makeValidReport('basic/core', 'basic-core', 'linux-x64')));
+    writeFileSync(join(dir, 'report-basic-plugins-linux-x64.json'), JSON.stringify(makeValidReport('basic/plugins', 'basic-plugins', 'linux-x64')));
+    writeFileSync(join(dir, 'report-performance-linux-x64.json'), JSON.stringify(makeValidReport('performance', 'performance', 'linux-x64')));
+    const res = verifyReports({ plan: allPlan, reportsDir: dir, expectedSha: TEST_SHA });
+    assert.equal(res.ok, false);
+    assert.ok(res.violations.some(v => v.code === 'PENDING_MARKED_PASSED'));
+  }
+});
+
+test('workflow .github/workflows/ci-groups.yml satisfies security, matrix, concurrency and trigger invariants', () => {
+  const yml = readFileSync(workflowPath, 'utf8');
+  // Minimal read-only permissions, no write permissions or publish tokens
+  assert.match(yml, /permissions:\s*\n\s+contents:\s*read/);
+  assert.doesNotMatch(yml, /\b(packages|deployments|id-token|actions|checks|pull-requests|issues|statuses):\s*write/);
+  assert.doesNotMatch(yml, /contents:\s*write/);
+  assert.doesNotMatch(yml, /NPM_TOKEN|VSCE_PAT|OVSX_PAT|npm publish|vsce publish|gh release/);
+
+  // Targets release/union-2 without modifying default branch main
+  assert.match(yml, /push:\s*\n\s+branches:\s*\n\s+-\s*release\/union-2/);
+  assert.match(yml, /pull_request:\s*\n\s+branches:\s*\n\s+-\s*release\/union-2/);
+  assert.doesNotMatch(yml, /branches:\s*\n\s+-\s*main\b/);
+
+  // workflow_dispatch choices & schedule trigger
+  assert.match(yml, /workflow_dispatch:/);
+  for (const key of ['basic/core', 'basic/plugins', 'basic', 'performance', 'security', 'all']) {
+    assert.ok(yml.includes(key), `workflow missing group choice ${key}`);
+  }
+  for (const plat of ['linux-x64', 'macos-arm64', 'windows-x64']) {
+    assert.ok(yml.includes(plat), `workflow missing platform ${plat}`);
+  }
+  assert.match(yml, /schedule:\s*\n\s+-\s*cron:/);
+
+  // Concurrency, fail-fast: false, max-parallel, timeout-minutes, frozen lockfile
+  assert.match(yml, /concurrency:/);
+  assert.match(yml, /cancel-in-progress:\s*\$\{\{\s*github\.event_name\s*!=\s*'schedule'\s*&&\s*inputs\.mode\s*!=\s*'candidate'\s*\}\}/);
+  assert.match(yml, /fail-fast:\s*false/);
+  assert.match(yml, /max-parallel:\s*3/);
+  assert.match(yml, /pnpm install --frozen-lockfile --ignore-scripts/);
+  assert.match(yml, /actions\/checkout@v4/);
+  assert.match(yml, /actions\/setup-node@v4/);
+  assert.match(yml, /pnpm\/action-setup@v4/);
+  assert.match(yml, /actions\/cache@v4/);
+  assert.match(yml, /shell:\s*bash/);
+
+  // Every job under jobs: must declare explicit timeout-minutes
+  const jobsSection = yml.split(/\njobs:\s*\n/)[1];
+  assert.ok(jobsSection, 'workflow missing jobs: section');
+  const jobBlocks = jobsSection.split(/\n(?=  [a-z0-9-]+:\s*\n)/).filter(Boolean);
+  assert.equal(jobBlocks.length, 5, `expected 5 jobs (plan, basic-core, basic-plugins, pending-groups, summary), got ${jobBlocks.length}`);
+  for (const block of jobBlocks) {
+    const jobName = block.trim().split(':')[0].trim();
+    assert.match(block, /timeout-minutes:\s*\d+/, `job ${jobName} missing timeout-minutes`);
+  }
+});
+
+test('live local execution: synthetic self-check + actual basic/core and basic/plugins pass and verify via summarize.mjs', { timeout: 120000 }, (t) => {
+  const outDir = makeTempDir(t, 'union-live-ci-');
+  const currentPlatform = detectCurrentPlatform();
+
+  // 1. Synthetic scripts/ci self-check via custom manifest
+  const syntheticDir = makeTempDir(t, 'union-synth-');
+  const synthTest = join(syntheticDir, 'ok.test.mjs');
+  writeFileSync(synthTest, "import test from 'node:test'; import assert from 'node:assert/strict'; test('synth ok', () => assert.equal(1 + 1, 2));\n");
+  const synthManifest = loadManifest();
+  synthManifest.groups['basic/core'] = {
+    ...synthManifest.groups['basic/core'],
+    checks: [{ id: 'synth-self-check', kind: 'node-test', platforms: [currentPlatform], files: [synthTest] }],
+  };
+  const synthManifestPath = join(syntheticDir, 'groups.json');
+  writeFileSync(synthManifestPath, JSON.stringify(synthManifest, null, 2));
+  const synthOut = join(syntheticDir, 'out');
+  const synthRun = spawnSync(
+    process.execPath,
+    [runCli, '--group', 'basic/core', '--platform', currentPlatform, '--sha', TEST_SHA, '--manifest', synthManifestPath, '--out', synthOut],
+    { encoding: 'utf8', cwd: repoRoot },
+  );
+  assert.equal(synthRun.status, 0, synthRun.stdout + synthRun.stderr);
+
+  // 2. Live actual basic/core and basic/plugins + pending reports verified end-to-end
+  const plan = selectGroups({
+    event: 'workflow_dispatch',
+    mode: 'manual',
+    group: 'all',
+    platform: currentPlatform,
+    sha: TEST_SHA,
+  });
+  const planPath = join(outDir, 'plan.json');
+  writeFileSync(planPath, JSON.stringify(plan, null, 2));
+
+  for (const group of ['basic/core', 'basic/plugins', 'performance', 'security']) {
+    const run = spawnSync(
+      process.execPath,
+      [runCli, '--group', group, '--platform', currentPlatform, '--sha', TEST_SHA, '--out', outDir],
+      { encoding: 'utf8', cwd: repoRoot, timeout: 90000 },
+    );
+    assert.equal(run.status, 0, `group ${group} failed:\n${run.stdout}\n${run.stderr}`);
+  }
+
+  const mdOut = join(outDir, 'summary.md');
+  const sumOut = join(outDir, 'summary.json');
+  const sumCli = spawnSync(
+    process.execPath,
+    [summarizeCli, '--plan', planPath, '--reports-dir', outDir, '--sha', TEST_SHA, '--out', sumOut, '--markdown-out', mdOut],
+    { encoding: 'utf8', cwd: repoRoot },
+  );
+  assert.equal(sumCli.status, 0, sumCli.stdout + sumCli.stderr);
+
+  const summary = JSON.parse(readFileSync(sumOut, 'utf8'));
+  assert.equal(summary.ok, true);
+  assert.equal(summary.verdict, 'partial');
+  assert.equal(summary.implementedPassed.length, 2);
+  assert.equal(summary.pending.length, 2);
+  assert.equal(summary.violations.length, 0);
+
+  const md = renderSummaryMarkdown(summary);
+  assert.match(md, /basic\/core/);
+  assert.match(md, /basic\/plugins/);
+  assert.match(md, /performance/);
+  assert.match(md, /security/);
+  assert.match(md, /#119/);
+  assert.match(md, /#120/);
+});
+
+test('git zero-base fallback and writeGitHubOutputs produce valid workflow matrix outputs', (t) => {
+  const diffRes = getChangedFilesFromGit({ base: '0000000000000000000000000000000000000000', head: 'HEAD', cwd: repoRoot });
+  assert.equal(diffRes.diffUnavailable, true);
+  assert.deepEqual(diffRes.files, []);
+
+  const dir = makeTempDir(t, 'union-gh-out-');
+  const outPath = join(dir, 'github-output.txt');
+  const plan = selectGroups({
+    event: 'workflow_dispatch',
+    mode: 'candidate',
+    group: 'all',
+    platform: 'all',
+    sha: TEST_SHA,
+  });
+  writeGitHubOutputs(plan, outPath);
+  const content = readFileSync(outPath, 'utf8');
+  assert.match(content, /^run_basic_core=true$/m);
+  assert.match(content, /^run_basic_plugins=true$/m);
+  assert.match(content, /^run_pending_groups=true$/m);
+  assert.match(content, /^basic_core_matrix=\[.*"ubuntu-latest".*"macos-latest".*"windows-latest".*\]$/m);
+  assert.match(content, /^plan_json<<EOF_/m);
+});
+
+test('multi-platform matrix preserves passing sibling evidence when one platform fails', (t) => {
+  const dir = makeTempDir(t, 'union-matrix-partial-');
+  const plan = selectGroups({
+    event: 'workflow_dispatch',
+    mode: 'manual',
+    group: 'basic/core',
+    platform: 'all',
+    sha: TEST_SHA,
+  });
+  const makeRep = (platform, ok) => {
+    const base = {
+      schemaVersion: 1,
+      group: 'basic/core',
+      groupSlug: 'basic-core',
+      platform,
+      hostPlatform: platform,
+      commitSha: TEST_SHA,
+      status: ok ? 'passed' : 'failed',
+      passed: ok,
+      trackingIssue: 123,
+      startedAt: '2026-12-22T00:00:00.000Z',
+      finishedAt: '2026-12-22T00:00:01.000Z',
+      durationMs: 500,
+      summary: { checksTotal: 1, checksPassed: ok ? 1 : 0, checksFailed: ok ? 0 : 1, checksNotApplicable: 0, testsTotal: 1, testsPassed: ok ? 1 : 0, testsFailed: ok ? 0 : 1, testsSkipped: 0 },
+      checks: [],
+      notApplicable: platform === 'windows-x64' ? [{ id: 'gateway-console-posix', reason: 'POSIX only' }] : [],
+    };
+    return { ...base, reportSha256: computeReportDigest(base) };
+  };
+  writeFileSync(join(dir, 'report-basic-core-linux-x64.json'), JSON.stringify(makeRep('linux-x64', true)));
+  writeFileSync(join(dir, 'report-basic-core-macos-arm64.json'), JSON.stringify(makeRep('macos-arm64', true)));
+  writeFileSync(join(dir, 'report-basic-core-windows-x64.json'), JSON.stringify(makeRep('windows-x64', false)));
+
+  const res = verifyReports({ plan, reportsDir: dir, expectedSha: TEST_SHA, jobStatuses: { 'basic/core': 'failure' } });
+  assert.equal(res.ok, false);
+  assert.equal(res.verdict, 'failed');
+  assert.deepEqual(res.implementedPassed.map(j => j.platform), ['linux-x64', 'macos-arm64']);
+  assert.deepEqual(res.implementedFailed.map(j => j.platform), ['windows-x64']);
+  assert.equal(res.notApplicable.length, 1);
+  assert.equal(res.notApplicable[0].checkId, 'gateway-console-posix');
+});
