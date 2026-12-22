@@ -14,6 +14,7 @@ import {
   watchFile,
   writeFileSync,
 } from 'node:fs'
+import { configureDynamicLink } from '../src/dynamicLink.mjs'
 import { readPrivateJson, statePaths } from '../src/daemon.mjs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -161,6 +162,8 @@ const KNOWN_COMMANDS = Object.freeze([
   'help',
   'version',
   'quickstart',
+  'link-vscode',
+  'unlink-vscode',
   'serve',
   'start',
   'stop',
@@ -196,6 +199,8 @@ const KNOWN_COMMANDS = Object.freeze([
 const COMMAND_HELP = Object.freeze({
   help: 'help [COMMAND] [--json] — Show CLI usage, commands, exit codes, and reserved names',
   version: 'version [--json] — Show UniGateway CLI version, Management API version, and runtime info',
+  'link-vscode': 'link-vscode [--yes|--dry-run] — Bind this verified CLI and its private package worker to VS Code',
+  'unlink-vscode': 'unlink-vscode [--yes|--dry-run] — Remove the VS Code binding without deleting package data',
   quickstart:
     'quickstart [--wizard|--cli|--gui] [--config FILE] [--bundle FILE] [--profile NAME] [--combination NAME] [--engines LIST] [--with-ui] [--ui-dir DIR] [--with-workbench] [--workbench-dir DIR] [--resume] [--plan-digest SHA256] [--ttl S|--ttl-ms MS] [--attach-existing] [--no-browser] [--auto-fallback-cli] [--yes|--no|--dry-run] [--json] — Non-interactive, terminal wizard, or GUI first-run setup',
   serve:
@@ -614,6 +619,7 @@ function printHelp(subcommand, asJson, uiInfo) {
       '  start [ID] [--foreground] [--with-ui] [--config FILE] [--port N] [--rpc-port N]\n' +
       '  stop [ID] | restart [ID] | status | health | capabilities | engines | packages | routes | grants\n' +
       'Packages & Recovery:\n' +
+      '  link-vscode | unlink-vscode [--yes|--dry-run]\n' +
       '  import FILE | refresh | plan install|update|upgrade|repair|rollback|remove ID[@VERSION]... [--ttl S|--ttl-ms MS]\n' +
       '  apply PLAN_ID [--plan-digest SHA256] [--cancel|--no]\n' +
       '  repair [ID...] [--yes|--no|--dry-run] | upgrade [ID[@VERSION]...] [--yes|--no|--dry-run]\n' +
@@ -1062,6 +1068,19 @@ async function main() {
   if (rawAction === 'version') {
     if (args.length > 0) fail('INVALID_REQUEST', 'version takes no positional arguments')
     printVersion(asJson)
+    return
+  }
+
+  if (rawAction === 'link-vscode' || rawAction === 'unlink-vscode') {
+    if (args.length) fail('INVALID_REQUEST', 'No executable path or arguments accepted')
+    const unlink = rawAction === 'unlink-vscode'
+    const preview = values['dry-run'] === true
+    if (values.no || values.cancel || (!preview && !await confirmInteractive(unlink
+      ? 'Remove this user’s UniGateway link for VS Code?'
+      : 'Allow VS Code to start the local package worker from this trusted UniGateway distribution?', values))) {
+      fail('CANCELLED', 'Binding unchanged')
+    }
+    console.log(JSON.stringify(configureDynamicLink(import.meta.url, unlink, preview)))
     return
   }
 

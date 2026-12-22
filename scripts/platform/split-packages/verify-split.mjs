@@ -146,6 +146,7 @@ export function assertCliHasZeroUiAssets(
     'payload/unigateway-console',
     'payload/bin/console.mjs',
     'payload/bin/worker.mjs',
+    'payload/bin/unigateway-dynamic.mjs',
     'payload/bin/recover.mjs',
     'payload/config.json',
     'payload/offline.json',

@@ -306,6 +306,7 @@ function buildCliReadme({ candidateSha, includeNodeRuntime }) {
     '',
     '## 快速开始（无头 CLI 与离线双引擎）',
     '',
+    ...(includeNodeRuntime ? ['- VS Code 动态视图可在可信安装目录运行 `./unigateway link-vscode --dry-run` 预览，再执行 `./unigateway link-vscode --yes`。移动或更新后重新绑定。`./unigateway unlink-vscode --yes` 可解除绑定。'] : []),
     '- 运行 `./unigateway quickstart --gui` 打开内置首开页，或用 `./unigateway quickstart --cli` 进入终端向导。',
     '- 安装可选包时，在上述命令后加 `--ui-dir /path/to/unigateway-ui/payload` 或 `--workbench-dir /path/to/union-workbench/payload`，保留各包原有的清单和签名。',
     '',
@@ -432,6 +433,7 @@ async function buildCliSplitArtifact({
     put('dist-onboarding/' + name, readFileSync(join(launcherUi.outDir, name)))
   }
   put('bin/console.mjs', await bundleNodeEntry('packages/gateway-console/bin/console.mjs', notices))
+  put('bin/unigateway-dynamic.mjs', await bundleNodeEntry('packages/gateway-packages/src/dynamic-worker.mjs', notices))
   put('bin/worker.mjs', await bundleNodeEntry('packages/gateway-supervisor/src/worker.mjs', notices))
   put('bin/recover.mjs', readRepo('packages/gateway-packages/src/recover.mjs'))
 

@@ -65,7 +65,8 @@ exports.run = async () => {
     await ext.activate()
     const install = () => call('installOffline', {catalog:first, install:{packageId:id, onConsent:()=>true}})
     const dir = path.join(root, 'profile', 'User', 'globalStorage', 'union.union', 'dynamic-views')
-    assert.equal(fs.existsSync(dir), false, 'Fresh activation created a dynamic registry')
+    const launch = Number(process.env.UNION_TEST_LAUNCH)
+    if (launch === 0) assert.equal(fs.existsSync(dir), false, 'Fresh activation created a dynamic registry')
     if (__EXPECT_UNAVAILABLE__) {
       const unavailable = error => {
         report.message = String(error.message)
@@ -86,16 +87,29 @@ exports.run = async () => {
         assert.deepEqual(fs.readdirSync(dir), ['installed.sqlite'])
         assert.equal(fs.readFileSync(sentinel, 'utf8'), 'keep')
       }
-    } else {
+    } else if (launch === 0) {
+      await assert.rejects(() => call('installOffline', {catalog:first,install:{packageId:id,onConsent:()=>false}}))
+      await check(null)
       await install()
       assert.ok(fs.existsSync(path.join(dir, 'installed.sqlite')))
       await check('1.0.0')
       await call('updateOffline', {catalog:second, update:{packageId:id, onConsent:()=>true}})
       await check('1.1.0')
+    } else if (launch === 1) {
+      await check('1.1.0')
+      const view = await call('mount', {packageId:id, selectionTitle:'Test', selectionItems:[],
+        onEditProposal:()=>{}, observeTask:()=>()=>{}, onGuestTask:()=>{}})
+      assert.equal(view.viewId,id)
+      await call('unmount',id)
       await call('rollback', id)
+      await check('1.0.0')
+    } else if (launch === 2) {
       await check('1.0.0')
       await call('uninstall', id)
       await check(null)
+    } else {
+      await check(null)
+      assert.deepEqual(await call('list'), [])
     }
   } catch(e) {
     report.error = String(e.message) + ' ' + JSON.stringify(report)
@@ -109,6 +123,7 @@ exports.run = async () => {
 def run():
     parser = argparse.ArgumentParser()
     parser.add_argument('--expect-unavailable', action='store_true')
+    parser.add_argument('--gateway', type=Path, help='Verified unpacked UniGateway CLI with bundled Node')
     parser.add_argument('--vsix', type=Path, default=fixture.DEFAULT_VSIX)
     parser.add_argument('--cli', type=Path, default=Path(os.getenv('VSCODE_CLI', fixture.DEFAULT_CLI)))
     parser.add_argument('--code', type=Path, default=Path(os.getenv('VSCODE_EXECUTABLE', fixture.DEFAULT_CODE)))
@@ -117,7 +132,18 @@ def run():
         pair = subprocess.check_output(['node', '-e', PACK, tmp], cwd=fixture.REPO_ROOT, text=True)
     runner = RUNNER.replace('__EXPECT_UNAVAILABLE__', json.dumps(args.expect_unavailable))
     fixture.E2E_RUNNER_JS = runner.replace('__PACKAGES__', pair)
-    print(json.dumps(fixture.run_single_host_e2e(args.vsix.resolve(), args.cli, args.code), ensure_ascii=False, indent=2))
+    def setup(root, env):
+        if args.gateway:
+            cmd = [str(args.gateway.resolve()), 'link-vscode', '--json']
+            preview = subprocess.check_output([*cmd, '--dry-run'], env=env, cwd=root, text=True)
+            assert json.loads(preview)['preview']
+            link = root / '.union-vscode-gateway' / 'link.json'
+            assert not link.exists()
+            result = subprocess.check_output([*cmd, '--yes'], env=env, cwd=root, text=True)
+            assert json.loads(result)['linked'] and link.is_file()
+    report = fixture.run_single_host_e2e(args.vsix.resolve(), args.cli, args.code,
+                                         setup=setup, launches=1 if args.expect_unavailable else 4)
+    print(json.dumps(report, ensure_ascii=False, indent=2))
 
 
 if __name__ == '__main__':

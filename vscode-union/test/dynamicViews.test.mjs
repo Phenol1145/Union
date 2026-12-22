@@ -1270,3 +1270,125 @@ test('signed upgrades and rollback are reachable from the public host and update
   await call('installOffline',{catalog:catalog(first), install:{packageId:id, onConsent:()=>true}})
   assert.equal(version(),'1.0.0')
 })
+
+test('#256 the installed host has no SQLite registry code and UniGateway owns the store', async t => {
+  const host = fs.readFileSync(path.join(compileDir, 'dist/extension.js'), 'utf8')
+  assert.doesNotMatch(host, /CREATE TABLE IF NOT EXISTS registry/)
+  const worker = path.join(compileDir, 'dist/unigateway-dynamic.mjs')
+  assert.ok(fs.statSync(worker).size > 0)
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gateway-views-'))
+  t.after(() => fs.rmSync(root, {recursive:true, force:true}))
+  const request = value => JSON.parse(execFileSync(process.execPath, [worker], {
+    encoding:'utf8', input:JSON.stringify({protocol:1,root,...value}),
+  }))
+  assert.equal(request({op:'execute'}).error, 'INVALID_REQUEST')
+  const opened = request({op:'recover'})
+  assert.equal(opened.ok, true)
+  assert.deepEqual(opened.entries, [])
+  assert.ok(fs.existsSync(path.join(root, 'installed.sqlite')))
+  assert.equal(request({op:'install',id:'org.test.frontend'}).ok,false)
+  assert.deepEqual(request({op:'list'}).entries, [])
+})
+
+async function gatewayUpgradeFixture(t) {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'union-256-gateway-'))
+  const gatewayRoot = path.join(workDir, 'gateway')
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+  const catalog = (version, marker = version) => {
+    const built = buildExternalDynamicHelloView(workDir, {
+      version,
+      sourceTransform: source => source + '\n// ' + marker + '\n',
+    })
+    const { issuer } = built.manifest
+    return {
+      kind: 'offline',
+      trustedIssuers: { [issuer]: publicKey.export({type:'spki', format:'pem'}).toString() },
+      bundle: createSignedBundle(issuer, privateKey, [built]),
+    }
+  }
+  const manager = await DynamicViewHostManager.create({ gatewayRoot })
+  t.after(() => {
+    manager.dispose()
+    fs.rmSync(workDir, { recursive: true, force: true })
+  })
+  const first = catalog('1.0.0')
+  const second = catalog('1.1.0')
+  const { id } = JSON.parse(first.bundle.catalog.payload).packages[0].manifest
+  const install = { packageId: id, onConsent: () => true }
+  await manager.installFromCatalog(first, install)
+  await manager.updateFromCatalog(second, { packageId: id })
+  return { manager, gatewayRoot, id, catalog, second, install }
+}
+
+test('gateway #256 repeating a verified install keeps both slots and rejects changed bytes', async t => {
+  const { manager, id, catalog, second, install } = await gatewayUpgradeFixture(t)
+  const before = manager.getView(id)
+  const overwrite = { ...install, allowOverwrite: true }
+  await assert.rejects(manager.installFromCatalog(second, install), { code: 'DUPLICATE_VIEW_ID' })
+  const repeated = await manager.installFromCatalog(second, overwrite)
+  assert.equal(repeated.view.directory, before.directory)
+  assert.equal(repeated.view.previousVersion, '1.0.0')
+  await assert.rejects(manager.installFromCatalog(catalog('1.1.0', 'changed'), overwrite), { code: 'VERSION_REUSED' })
+  assert.equal(manager.getView(id).directory, before.directory)
+  assert.equal((await manager.rollbackView(id)).view.version, '1.0.0')
+})
+
+test('gateway #256 failed switch refreshes the previous slot without a host restart', async t => {
+  const { manager, id, catalog } = await gatewayUpgradeFixture(t)
+  assert.equal(manager.getView(id).previousVersion, '1.0.0')
+  await assert.rejects(
+    manager.updateFromCatalog(catalog('1.2.0'), { packageId: id, simulateInterruptAt: 'switch' }),
+    { code: 'INTERRUPTED_UPDATE' },
+  )
+  assert.equal(manager.getView(id).version, '1.1.0')
+  assert.equal(manager.verifyInstalled(id), true)
+  // The switch retired v1.0.0 before recovery restored v1.1.0.
+  assert.equal(manager.getView(id).previousVersion, undefined)
+  await assert.rejects(manager.rollbackView(id), { code: 'NO_PREVIOUS' })
+})
+
+test('gateway #256 rollback verifies its target even when the current slot is damaged', async t => {
+  const { manager, id } = await gatewayUpgradeFixture(t)
+  const current = manager.getView(id)
+  fs.appendFileSync(path.join(current.directory, current.manifest.entry), '\n// damaged\n')
+  assert.throws(() => manager.verifyInstalled(id), { code: 'DIGEST_MISMATCH' })
+  assert.equal((await manager.rollbackView(id)).view.version, '1.0.0')
+  assert.equal(manager.verifyInstalled(id), true)
+  // The damaged slot must never be accepted as the next rollback target.
+  await assert.rejects(manager.rollbackView(id), { code: 'DIGEST_MISMATCH' })
+  assert.equal(manager.getView(id).version, '1.0.0')
+})
+
+test('gateway #256 rollback cannot grant permissions from a manifest when approval history is missing', async t => {
+  const { manager, gatewayRoot, id } = await gatewayUpgradeFixture(t)
+  const file = path.join(gatewayRoot, 'dynamic-approvals.json')
+  const state = JSON.parse(fs.readFileSync(file, 'utf8'))
+  delete state.approvals[id].history
+  fs.writeFileSync(file, JSON.stringify(state))
+  const reopened = await DynamicViewHostManager.create({ gatewayRoot })
+  t.after(() => reopened.dispose())
+  await assert.rejects(reopened.rollbackView(id), { code: 'UNAPPROVED_VIEW' })
+  assert.equal(reopened.getView(id).directory, manager.getView(id).directory)
+  assert.equal(reopened.verifyInstalled(id), true)
+})
+
+test('gateway #256 lost consent must not grant an update from the installed manifest', async t => {
+  const { manager, id, catalog, gatewayRoot } = await gatewayUpgradeFixture(t)
+  fs.unlinkSync(path.join(gatewayRoot, 'dynamic-approvals.json'))
+  const third = catalog('1.2.0')
+  await assert.rejects(manager.updateFromCatalog(third, {packageId:id}),
+    error => ['PERMISSION_ESCALATION','UNAPPROVED_VIEW'].includes(error.code))
+  assert.equal(manager.getView(id).version, '1.1.0')
+  let asked = false
+  await manager.updateFromCatalog(third, {packageId:id, onConsent:() => { asked = true; return true }})
+  assert.ok(asked)
+})
+
+test('gateway #256 a second window must observe removal before reusing a stale approval', async t => {
+  const { manager, id, catalog, gatewayRoot } = await gatewayUpgradeFixture(t)
+  const other = await DynamicViewHostManager.create({gatewayRoot})
+  t.after(() => other.dispose())
+  await other.uninstallView(id)
+  await assert.rejects(manager.updateFromCatalog(catalog('1.2.0'), {packageId:id}), {code:'NOT_INSTALLED'})
+  assert.equal(manager.getView(id), undefined)
+})

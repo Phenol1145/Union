@@ -10,3 +10,8 @@ function deferred() {
 }
 
 export { deferred as 'Promise.withResolvers' }
+
+// Older Extension Hosts omit the Web Crypto globals even when Node provides them.
+import { webcrypto } from 'node:crypto'
+const { CryptoKey } = webcrypto
+export { webcrypto as crypto, CryptoKey }

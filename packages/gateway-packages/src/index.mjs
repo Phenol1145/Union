@@ -118,10 +118,10 @@ export function createPackageManager({ root, source, keys, platform = process.pl
     }
   }
 
-  function list() {
-    return store.read().installed.map(({ manifest, publisher, slot, pinned, previous }) => ({
-      manifest, publisher, pinned, directory: store.folder(slot),
-      previous: previous && { manifest: previous.manifest, directory: store.folder(previous.slot) },
+  function list({ withFiles = false } = {}) {
+    return store.read().installed.map(({ manifest, publisher, slot, pinned, previous, files }) => ({
+      manifest, publisher, pinned, directory: store.folder(slot), ...(withFiles ? {files} : {}),
+      previous: previous && { manifest: previous.manifest, directory: store.folder(previous.slot), ...(withFiles ? {files: previous.files} : {}) },
     }))
   }
 

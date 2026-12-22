@@ -236,6 +236,7 @@ with zipfile.ZipFile(vsix_path) as z:
         'extension/dist/map/mermaid.min.js',
         'extension/dist/map/mermaid-LICENSE.txt',
         'extension/dist/extension.js',
+        'extension/dist/unigateway-dynamic.mjs',
         'extension/dist/manifest-report.json',
         'extension/' + meta['icon'].removeprefix('./'),
     ]
@@ -464,6 +465,15 @@ export async function buildSingleHostVsix(options = {}) {
       minify: false,
       alias,
       outfile: path.join(reportDir, 'extension.js'),
+      logLevel: 'silent',
+    });
+
+    // Package transactions always run in a separate UniGateway process.
+    await esbuild.build({
+      entryPoints: [path.join(repoRoot, 'packages/gateway-packages/src/dynamic-worker.mjs')],
+      bundle: true, platform: 'node', target: 'node22', format: 'esm',
+      define: { 'import.meta.main': 'false' },
+      outfile: path.join(reportDir, 'unigateway-dynamic.mjs'),
       logLevel: 'silent',
     });
 

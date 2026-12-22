@@ -589,7 +589,7 @@ def run_cli(cli: Path, profile: Path, ext_dir: Path, cwd: Path, env: dict[str, s
     return proc.stdout.strip()
 
 
-def run_single_host_e2e(vsix_path: Path, cli: Path, code: Path) -> dict:
+def run_single_host_e2e(vsix_path: Path, cli: Path, code: Path, *, setup=None, launches=1) -> dict:
     with tempfile.TemporaryDirectory(prefix='union-96-e2e-', dir='/tmp' if sys.platform == 'darwin' else None) as tmp:
         root = Path(tmp).resolve()
         profile = root / 'profile'
@@ -643,16 +643,25 @@ def run_single_host_e2e(vsix_path: Path, cli: Path, code: Path) -> dict:
         if sys.platform == 'darwin':
             args.insert(1, '--use-mock-keychain')
 
-        proc = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True, timeout=120)
-        result_path = root / 'result.json'
-        if not result_path.is_file():
-            raise RuntimeError(
-                f'Missing result.json from single-host E2E (rc={proc.returncode}):\n'
-                f'STDOUT:\n{proc.stdout[-1500:]}\nSTDERR:\n{proc.stderr[-1500:]}'
-            )
-        report = json.loads(result_path.read_text(encoding='utf-8'))
-        if proc.returncode != 0 or 'error' in report:
-            raise RuntimeError(f'Single-host E2E failed (rc={proc.returncode}): {report.get("error")}')
+        if setup:
+            setup(root, env)
+        reports = []
+        for launch in range(launches):
+            (root / 'result.json').unlink(missing_ok=True)
+            env['UNION_TEST_LAUNCH'] = str(launch)
+            proc = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True, timeout=120)
+            result_path = root / 'result.json'
+            if not result_path.is_file():
+                raise RuntimeError(
+                    f'Missing result.json from single-host E2E (rc={proc.returncode}):\n'
+                    f'STDOUT:\n{proc.stdout[-1500:]}\nSTDERR:\n{proc.stderr[-1500:]}'
+                )
+            report = json.loads(result_path.read_text(encoding='utf-8'))
+            if proc.returncode != 0 or 'error' in report:
+                raise RuntimeError(f'Single-host E2E failed (rc={proc.returncode}): {report.get("error")}')
+            reports.append(report)
+        if launches > 1:
+            report = {'sessions': reports, 'vscode': report['vscode']}
         trace_lines = [l for l in trace_file.read_text(encoding='utf-8').splitlines() if l.strip()] if trace_file.is_file() else []
         report['installedExtensions'] = installed
         report['traceEntries'] = len(trace_lines)

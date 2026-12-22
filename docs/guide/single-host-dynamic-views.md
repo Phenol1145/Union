@@ -8,7 +8,8 @@
 
 | 组件 | 路径 | 职责 |
 | --- | --- | --- |
-| 动态视图宿主管理器 | `vscode-union/src/host/dynamicViews.ts` | 串联 `@uni/gateway-packages`（槽位存储、`installed.sqlite` 原子切换、`createUpdater`、`recoverLocal`）、`@uni/view-sdk`（签名目录校验、权限增量核验、`RestrictedViewBridge`）与 `SingleHostKernel` / `SubpluginManagerService` |
+| 动态视图宿主管理器 | `vscode-union/src/host/dynamicViews.ts` | 通过 `dynamicGateway.ts` 请求包操作，负责用户授权与状态同步，连接 `@uni/view-sdk`（签名目录校验、权限增量核验、`RestrictedViewBridge`）与 `SingleHostKernel` / `SubpluginManagerService` |
+| UniGateway 动态包进程 | `packages/gateway-packages/src/dynamic-worker.mjs` | 独立校验签名、内容和授权，管理槽位、SQLite 事务、恢复与回退。每次请求独立启动，用标准输入输出通信 |
 | 单宿主内核与管理面板（只读消费） | `vscode-union/src/host/kernel.ts`、`vscode-union/src/manager/managerService.ts` | 通过公开 API `registerSubplugin`、`ensureModuleActivated`、`frontendServices.modules.addCleanupHook` 与 `registerSourceMetadata` 接入管理界面与按工作区持久化开关，**不改动主 VSIX 内核源码** |
 | 受限视图接口与包契约（上游 `#92`） | `packages/view-sdk/src/dynamicPackage.ts` | `verifySignedDynamicCatalog`、`verifyDynamicPackageAssets`、`authorizeDynamicPackage`、`checkHostApiCompatibility` 与 `RestrictedViewBridge` |
 | 独立外部视图示例（上游 `#92`） | `examples/dynamic-hello-view/` | 零工作区依赖独立构建（`node build.mjs`），在主 VSIX 打包后于外部临时目录生成 `v1.0.0` / `v1.1.0` / `v1.2.0` 测试载荷 |
@@ -58,20 +59,31 @@ node vscode-union/scripts/build-vsix.mjs --json
 
 ## 4. 宿主兼容性、验证与回退
 
-18 个随包模块可以在 VS Code 1.85.0 中使用。动态视图的安装、更新和回退还需要扩展宿主提供 `node:sqlite`。首次启动时没有动态视图目录，Union 会等到用户首次安装时再初始化。如果已有动态视图目录，支持 SQLite 的宿主会在启动时恢复安装记录。缺少 SQLite 的宿主会在启动时给出提示，保留本地记录。此时管理页动态计数为零，原有动态插件仍在磁盘上。
+18 个随包模块在 VS Code 1.85.0 和 1.151.1 都可用。动态包管理由 UniGateway 子进程执行。扩展宿主只维护视图和授权，查看包状态时会刷新本地快照。无需启动常驻服务，也不需要打开端口。
 
-遇到 `DYNAMIC_RUNTIME_UNAVAILABLE` 时，请保留原有动态视图目录和资料，升级到具备该模块的 VS Code 后重试。本次在 VS Code 1.151.1 中验证通过。单独更新终端里的 Node.js 无法更换 VS Code 的扩展宿主。
+- VS Code 1.85.0 需要先绑定含内置 Node 的 UniGateway CLI。只使用来源可信、与本机平台匹配的完整发行包。先解压到固定位置，在包内的 `payload` 目录执行下面的命令。
+- VS Code 1.151.1 也可直接用 VSIX 中的同一份 UniGateway 程序，由宿主自带的兼容运行时在独立进程执行。显式绑定优先。已绑定文件损坏或变更时会拒绝运行。
+- 绑定以当前操作系统用户为单位。CLI 校验本包签名与文件清单，将运行时和程序的摘要写入 `~/.union-vscode-gateway/link.json`。扩展不会从工作区配置或 `PATH` 选择程序。首次选择可信发行包的责任在用户。
+
+```sh
+./unigateway link-vscode --dry-run
+./unigateway link-vscode --yes
+```
+
+若出现 `DYNAMIC_RUNTIME_UNAVAILABLE`，请保留原来的动态目录，在核实安装来源和文件完整性后重新绑定并重试。更换安装路径或升级 CLI 后也需要重新绑定。`./unigateway unlink-vscode --yes` 只解除绑定，保留安装记录和授权。
 
 ### 真实宿主复测
 
-使用打包后的 VSIX 和独立配置。切换宿主时同时设置对应安装的 `VSCODE_CLI` 与 `VSCODE_EXECUTABLE`。下面两条命令分别用于具备和缺少原生 SQLite 的宿主。
+使用独立配置和打包后的 VSIX。切换宿主时同时指定对应安装的 `VSCODE_CLI` 和 `VSCODE_EXECUTABLE`。
 
 ```sh
+# 1.85.0 和 1.151.1 均使用完整 CLI，核对安装、挂载、重启、升级、回滚和卸载
+python3 -I -B vscode-union/test/dynamic75-vscode-e2e.py --gateway /absolute/path/to/payload/unigateway
+# 1.151.1 不绑定额外 CLI
 python3 -I -B vscode-union/test/dynamic75-vscode-e2e.py
+# 1.85.0 缺少运行时时应反复给出可操作提示，内置模块及已有数据保持可用
 python3 -I -B vscode-union/test/dynamic75-vscode-e2e.py --expect-unavailable
 ```
-
-第一条命令用一次性签名构建两个示例版本，核对安装、升级、回退和卸载后的管理页版本与计数。第二条检查重复安装均给出明确提示，首次配置不创建动态目录，已有目录中的测试文件保持原样，同时核对随包模块数量。两条命令都不会修改日常扩展目录。
 
 ### 回退与卸载
 

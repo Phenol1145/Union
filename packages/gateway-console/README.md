@@ -67,3 +67,7 @@ node --test scripts/platform/workflow-plugins.test.mjs
 ```
 
 第一组检查重启、保留上限、本机权限和撤权。第二组核对真实回环网络查询与执行端的关联，以及代码格读取、执行和结果写入的同一调用链。
+
+## 将 VS Code 动态包管理交给 UniGateway
+
+使用带内置 Node 的可信完整发行包。在固定安装目录的 `payload` 下先运行 `./unigateway link-vscode --dry-run`，确认后运行 `./unigateway link-vscode --yes`。CLI 校验本包清单，记录当前用户的运行时和包管理程序摘要。移动或更新后需重新绑定。运行 `./unigateway unlink-vscode --yes` 可解除绑定，已装插件与数据保留。具体兼容范围见[单宿主动态视图](../../docs/guide/single-host-dynamic-views.md)。

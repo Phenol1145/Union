@@ -702,6 +702,7 @@ export class SingleHostKernel {
         'union.dynamicViews.list',
         async () => {
           const mgr = await this.getOrLoadExistingDynamicViewManager()
+          await mgr?.refresh()
           return mgr ? mgr.listViews() : []
         },
       ],

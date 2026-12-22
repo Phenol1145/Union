@@ -1,7 +1,9 @@
-import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { KeyObject } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { callDynamicGateway } from './dynamicGateway.js'
+// @ts-expect-error -- shared read-only verifier bundled without the registry
+import { verifySlot } from '../../../packages/gateway-packages/src/slot.mjs'
 import {
   SubpluginError,
   type SubpluginCapability,
@@ -32,6 +34,7 @@ import {
   type RestrictedViewSession,
   type SignedCatalogEnvelope,
   type TrustedIssuerMap,
+  type TrustedKeyInput,
 } from '../../../packages/view-sdk/dist/index.js'
 import type { ManagerModuleEntry, ManagerToggleOptions, ManagerToggleResult } from '../manager/managerService.js'
 import type { SingleHostKernel } from './kernel.js'
@@ -70,76 +73,6 @@ export interface GatewayPackageEntry {
     readonly directory: string
     readonly files?: readonly GatewayPackageFileDescriptor[]
   }
-}
-
-export interface GatewayCatalogHandle {
-  readonly packages: readonly {
-    readonly publisher: string
-    readonly manifest: GatewayPackageEntry['manifest']
-    readonly files: readonly GatewayPackageFileDescriptor[]
-  }[]
-}
-
-export interface GatewayPlanHandle {
-  readonly id: string
-  readonly changes: readonly {
-    readonly id: string
-    readonly from: string | null
-    readonly to: string | null
-    readonly kind: string
-    readonly host: string
-    readonly publisher: string
-    readonly dependencies: Readonly<Record<string, string>>
-    readonly permissions: readonly string[]
-  }[]
-  readonly affected: readonly string[]
-  readonly permissions: readonly string[]
-  readonly bytes: number
-}
-
-export interface GatewayPackageManager {
-  catalog(offline?: Uint8Array, options?: { readonly signal?: AbortSignal }): Promise<GatewayCatalogHandle>
-  plan(catalog: GatewayCatalogHandle, requests: readonly { readonly id: string; readonly version?: string; readonly repair?: boolean }[]): GatewayPlanHandle
-  planRemove(ids: readonly string[]): GatewayPlanHandle
-  planRollback(id: string): GatewayPlanHandle
-  verifyInstalled(id: string): boolean
-  download(plan: GatewayPlanHandle, options?: { readonly confirm?: string; readonly signal?: AbortSignal }): Promise<unknown>
-  verify(downloaded: unknown): unknown
-  stage(verified: unknown): { readonly plan: GatewayPlanHandle; readonly slots: readonly { readonly id: string; readonly directory: string }[] }
-  activate(candidate: unknown): { readonly retained: readonly string[] }
-  discard(candidate: unknown): { readonly retained: readonly string[] }
-  apply(plan: GatewayPlanHandle, options?: { readonly confirm?: string; readonly signal?: AbortSignal }): Promise<{ readonly retained: readonly string[] }>
-  list(): readonly GatewayPackageEntry[]
-  pin(id: string, version: string | null): void
-  close(): void
-}
-
-export interface GatewayUpdater {
-  update(
-    plan: GatewayPlanHandle,
-    options?: { readonly confirm?: string; readonly signal?: AbortSignal },
-  ): Promise<{ readonly retained: readonly string[] }>
-  recover(): { readonly restored: boolean; readonly retained?: string }
-}
-
-export interface GatewayPackagesRuntime {
-  createPackageManager(options: {
-    readonly root: string
-    readonly source?: string
-    readonly keys: Readonly<Record<string, unknown>>
-    readonly platform?: string
-  }): GatewayPackageManager
-  createUpdater(options: {
-    readonly manager: GatewayPackageManager
-    readonly root: string
-    readonly prepare: (ctx: { readonly plan: GatewayPlanHandle; readonly slots: readonly { readonly id: string; readonly directory: string }[] }) => Promise<{ readonly drained?: boolean; readonly paused?: boolean }>
-    readonly probe: (ctx: { readonly plan: GatewayPlanHandle; readonly slots: readonly { readonly id: string; readonly directory: string }[] }) => Promise<{ readonly ready?: boolean; readonly capabilities?: boolean }>
-    readonly switch: (ctx: { readonly plan: GatewayPlanHandle; readonly slots: readonly { readonly id: string; readonly directory: string }[] }) => Promise<void> | void
-    readonly rollback: (ctx: { readonly error: unknown; readonly recovery: { readonly restored: boolean; readonly retained?: string } }) => Promise<void> | void
-    readonly stopCandidate?: (ctx: unknown) => Promise<void> | void
-    readonly reserveBytes?: number
-  }): GatewayUpdater
-  recoverLocal(directory: string, ownerPlan?: string): { readonly restored: boolean; readonly retained?: string }
 }
 
 export interface SignedDynamicOfflineBundle {
@@ -272,9 +205,7 @@ export interface DynamicViewHostManagerOptions {
   readonly kernel?: SingleHostKernel
   readonly hostApiVersion?: string
   readonly onConsent?: DynamicViewConsentHandler
-  readonly gatewayPackagesDir?: string
   readonly repoRoot?: string
-  readonly gatewayPackages?: GatewayPackagesRuntime
 }
 
 export class DynamicViewHostError extends Error {
@@ -303,7 +234,8 @@ interface ResolvedCatalogPackage {
   readonly publisher: string
   readonly manifest: DynamicSubpluginManifest
   readonly files: readonly DynamicAssetDescriptor[]
-  readonly rawManifestJson: string
+  readonly catalog: SignedCatalogEnvelope
+  readonly key: string | {bytes:string}
   readonly assetBytes: Map<string, Uint8Array>
 }
 
@@ -410,49 +342,6 @@ function decodeStrictBase64(raw: unknown): Uint8Array {
   return new Uint8Array(buf)
 }
 
-async function loadGatewayPackagesRuntime(options: {
-  readonly gatewayPackagesDir?: string
-  readonly repoRoot?: string
-}): Promise<GatewayPackagesRuntime> {
-  if (options.gatewayPackagesDir) {
-    const pkgDir = path.resolve(options.gatewayPackagesDir)
-    const indexPath = path.join(pkgDir, 'src', 'index.mjs')
-    const updatePath = path.join(pkgDir, 'src', 'update.mjs')
-    if (!fs.existsSync(indexPath) || !fs.existsSync(updatePath)) {
-      throw new DynamicViewHostError(
-        'MISSING_GATEWAY_PACKAGES',
-        `Could not locate @uni/gateway-packages at ${pkgDir}`,
-      )
-    }
-    const indexMod = (await import(pathToFileURL(indexPath).href)) as {
-      createPackageManager: GatewayPackagesRuntime['createPackageManager']
-    }
-    const updateMod = (await import(pathToFileURL(updatePath).href)) as {
-      createUpdater: GatewayPackagesRuntime['createUpdater']
-      recoverLocal: GatewayPackagesRuntime['recoverLocal']
-    }
-    return {
-      createPackageManager: indexMod.createPackageManager,
-      createUpdater: updateMod.createUpdater,
-      recoverLocal: updateMod.recoverLocal,
-    }
-  }
-
-  // Probe the external builtin before entering bundled ESM initializers.
-  // esbuild can mark those as initialized even if their first require throws.
-  // A retry must still fail before we create or open any registry.
-  await import('node:sqlite')
-  // @ts-expect-error -- ESM source bundled by esbuild on demand
-  const { createPackageManager: bundledCreatePackageManager } = await import('../../../packages/gateway-packages/src/index.mjs')
-  // @ts-expect-error -- ESM source bundled by esbuild on demand
-  const { createUpdater: bundledCreateUpdater, recoverLocal: bundledRecoverLocal } = await import('../../../packages/gateway-packages/src/update.mjs')
-  return {
-    createPackageManager: bundledCreatePackageManager as GatewayPackagesRuntime['createPackageManager'],
-    createUpdater: bundledCreateUpdater as GatewayPackagesRuntime['createUpdater'],
-    recoverLocal: bundledRecoverLocal as GatewayPackagesRuntime['recoverLocal'],
-  }
-}
-
 function readJsonObject(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new DynamicViewHostError('INVALID_RELEASE', 'Expected plain JSON object')
@@ -494,17 +383,14 @@ function writePrivateJsonAtomic(filePath: string, payload: unknown): void {
 export class DynamicViewHostManager {
   readonly #gatewayRoot: string
   readonly #hostApiVersion: string
-  readonly #runtime: GatewayPackagesRuntime
+  #entries: readonly GatewayPackageEntry[] = []
   readonly #bridge = new RestrictedViewBridge()
-  readonly #ephemeralIssuer = 'union.host-local-staging'
-  readonly #ephemeralKeys = generateKeyPairSync('ed25519')
   readonly #activeHandles = new Map<string, MountedDynamicViewHandle>()
   readonly #registeredOnKernels = new WeakMap<SingleHostKernel, Map<string, { version: string; sha256: string }>>()
   readonly #hookedKernels = new WeakSet<SingleHostKernel>()
   readonly #uninstalledInKernel = new Set<string>()
   readonly #onConsent?: DynamicViewConsentHandler
 
-  #gatewayManager: GatewayPackageManager
   #kernel?: SingleHostKernel
   #approvals = new Map<string, StoredApprovalRecord>()
   #disposed = false
@@ -512,15 +398,11 @@ export class DynamicViewHostManager {
   private constructor(options: {
     readonly gatewayRoot: string
     readonly hostApiVersion: string
-    readonly runtime: GatewayPackagesRuntime
-    readonly gatewayManager: GatewayPackageManager
     readonly kernel?: SingleHostKernel
     readonly onConsent?: DynamicViewConsentHandler
   }) {
     this.#gatewayRoot = options.gatewayRoot
     this.#hostApiVersion = options.hostApiVersion
-    this.#runtime = options.runtime
-    this.#gatewayManager = options.gatewayManager
     this.#kernel = options.kernel
     this.#onConsent = options.onConsent
     this.#loadApprovals()
@@ -531,62 +413,51 @@ export class DynamicViewHostManager {
       throw new DynamicViewHostError('UNSAFE_PATH', 'gatewayRoot must be an absolute directory path')
     }
     const gatewayRoot = path.resolve(options.gatewayRoot)
-    const runtime =
-      options.gatewayPackages ??
-      (await loadGatewayPackagesRuntime({
-        gatewayPackagesDir: options.gatewayPackagesDir,
-        repoRoot: options.repoRoot,
-      }).catch((err: unknown) => {
-        const failure = err as NodeJS.ErrnoException
-        if (failure?.code !== 'ERR_UNKNOWN_BUILTIN_MODULE' || !failure.message.includes('node:sqlite')) throw err
-        throw new DynamicViewHostError(
-          'DYNAMIC_RUNTIME_UNAVAILABLE',
-          '当前 VS Code 的扩展宿主缺少 node:sqlite，暂时无法管理动态插件。请升级到支持 node:sqlite 的 VS Code 后重试。内置模块仍可使用。',
-          undefined, err,
-        )
-      }))
-
-    fs.mkdirSync(gatewayRoot, { recursive: true, mode: 0o700 })
-    const hostApiVersion = options.hostApiVersion ?? DEFAULT_HOST_API_VERSION
-    const ephemeralKeys = generateKeyPairSync('ed25519')
-    const ephemeralPem = ephemeralKeys.publicKey.export({ type: 'spki', format: 'pem' }).toString()
-
-    // Ensure SQLite registry exists, then immediately recover any interrupted update from prior run.
-    const gatewayManager = runtime.createPackageManager({
-      root: gatewayRoot,
-      keys: { 'union.host-local-staging': ephemeralPem },
-    })
-
     const instance = new DynamicViewHostManager({
       gatewayRoot,
-      hostApiVersion,
-      runtime,
-      gatewayManager,
+      hostApiVersion: options.hostApiVersion ?? DEFAULT_HOST_API_VERSION,
       kernel: options.kernel,
       onConsent: options.onConsent,
     })
-
-    // Replace manager keys with this instance's own ephemeral keypair for local slot staging.
-    instance.#reopenGatewayManager()
-    instance.#runtime.recoverLocal(gatewayRoot)
-
-    if (options.kernel) {
-      instance.attachKernel(options.kernel)
-    }
+    await instance.#gateway({op:'recover'})
+    if (options.kernel) instance.attachKernel(options.kernel)
     return instance
   }
 
-  #reopenGatewayManager(): void {
+  async #gateway(request: Record<string, unknown>, signal?: AbortSignal) {
+    this.#assertOpen()
     try {
-      this.#gatewayManager.close()
-    } catch {
-      // ignore close error
+      const reply = await callDynamicGateway(this.#gatewayRoot, request, signal)
+      this.#acceptSnapshot(reply.entries)
+      return reply
+    } catch (error) {
+      // A failed switch may already have restored the old slot and retired its predecessor.
+      if (!this.#disposed && request.op !== 'list' && request.op !== 'recover') {
+        await this.#gateway({op:'recover'}).catch(() => {})
+      }
+      throw error
     }
-    const pem = this.#ephemeralKeys.publicKey.export({ type: 'spki', format: 'pem' }).toString()
-    this.#gatewayManager = this.#runtime.createPackageManager({
-      root: this.#gatewayRoot,
-      keys: { [this.#ephemeralIssuer]: pem },
-    })
+  }
+
+  #acceptSnapshot(entries: readonly GatewayPackageEntry[]): void {
+    this.#assertOpen()
+    for (const previous of this.#entries) {
+      const id = previous.manifest.id
+      const next = entries.find(entry => entry.manifest.id === id)
+      if (next?.directory === previous.directory) continue
+      this.unmountView(id)
+      if (!next) {
+        this.#uninstalledInKernel.add(id)
+        this.#kernel?.getManagerService().removeDynamicSource(id)
+      }
+    }
+    this.#entries = entries
+    this.#loadApprovals()
+  }
+
+  async refresh(): Promise<void> {
+    await this.#gateway({op:'list'})
+    if (this.#kernel) this.#syncAllInstalledToKernel(this.#kernel)
   }
 
   #approvalsPath(): string {
@@ -689,7 +560,7 @@ export class DynamicViewHostManager {
   }
 
   #syncAllInstalledToKernel(kernel: SingleHostKernel): void {
-    for (const entry of this.#gatewayManager.list()) {
+    for (const entry of this.#entries) {
       if (entry.manifest.kind !== 'frontend' || entry.manifest.host !== 'unigateway') continue
       try {
         const loaded = this.#readVerifiedSlot(entry.manifest.id)
@@ -781,12 +652,12 @@ export class DynamicViewHostManager {
     readonly entrySource: string
     readonly assets: Map<string, Uint8Array>
   } {
-    this.#gatewayManager.verifyInstalled(packageId)
-    const entry = this.#gatewayManager.list().find((item) => item.manifest.id === packageId)
+    const entry = this.#entries.find((item) => item.manifest.id === packageId)
     if (!entry) {
       throw new DynamicViewHostError('NOT_INSTALLED', `Dynamic view "${packageId}" is not installed`, packageId)
     }
 
+    verifySlot(entry.directory, entry.files)
     const manifestPath = resolveConfinedPackagePath(entry.directory, 'manifest.json', packageId)
     if (!fs.existsSync(manifestPath)) {
       throw new DynamicViewHostError('INVALID_PACKAGE_MANIFEST', `Missing manifest.json in slot for "${packageId}"`, packageId)
@@ -925,61 +796,26 @@ export class DynamicViewHostManager {
     }
 
     await verifyDynamicPackageAssets(selected.manifest, assetBytes, selected.files)
-    const rawManifestJson = `${JSON.stringify(selected.manifest, null, 2)}\n`
+    const trust = source.trustedIssuers
+    const publicKey = 'get' in trust && typeof trust.get === 'function'
+      ? trust.get(selected.publisher)
+      : (trust as Readonly<Record<string, TrustedKeyInput>>)[selected.publisher]
+    if (!publicKey) throw new DynamicViewHostError('UNKNOWN_ISSUER', 'Missing trusted issuer')
+    const key = typeof publicKey === 'string' ? publicKey : publicKey instanceof Uint8Array
+      ? {bytes: Buffer.from(publicKey).toString('base64')}
+      : KeyObject.from(publicKey).export({type:'spki', format:'pem'}).toString()
 
-    return {
-      publisher: selected.publisher,
-      manifest: selected.manifest,
-      files: selected.files,
-      rawManifestJson,
-      assetBytes,
-    }
+    return { publisher:selected.publisher, manifest:selected.manifest, files:selected.files,
+      catalog:rawEnvelope as SignedCatalogEnvelope, key, assetBytes }
   }
 
-  async #buildStagedGatewayBundle(pkg: ResolvedCatalogPackage): Promise<Uint8Array> {
-    const manifestBytes = Buffer.from(pkg.rawManifestJson, 'utf8')
-    const manifestSha = createHash('sha256').update(manifestBytes).digest('hex')
-
-    const files: GatewayPackageFileDescriptor[] = [
-      { path: 'manifest.json', size: manifestBytes.byteLength, sha256: manifestSha },
-    ]
-    const fileMap: Record<string, string> = {
-      [manifestSha]: manifestBytes.toString('base64'),
-    }
-
-    for (const desc of pkg.files) {
-      if (desc.path === 'manifest.json') continue
-      const bytes = pkg.assetBytes.get(desc.path)
-      if (!bytes) {
-        throw new DynamicViewHostError('DIGEST_MISMATCH', `Missing asset bytes for ${desc.path}`, pkg.manifest.id)
-      }
-      files.push({ path: desc.path, size: desc.size, sha256: desc.sha256 })
-      fileMap[desc.sha256] = Buffer.from(bytes).toString('base64')
-    }
-
-    const gwManifest = {
-      schemaVersion: 1 as const,
-      id: pkg.manifest.id,
-      version: pkg.manifest.version,
-      kind: 'frontend' as const,
-      host: 'unigateway' as const,
-      platforms: ['*'],
-      dependencies: {},
-      conflicts: [],
-      operations: [],
-    }
-    const payload = JSON.stringify({
-      version: 1,
-      packages: [{ manifest: gwManifest, files }],
-    })
-    const signature = sign(null, Buffer.from(payload, 'utf8'), this.#ephemeralKeys.privateKey).toString('base64')
-    return Buffer.from(
-      JSON.stringify({
-        catalog: { publisher: this.#ephemeralIssuer, payload, signature },
-        files: fileMap,
-      }),
-      'utf8',
-    )
+  #commitPackage(op: 'install' | 'update', pkg: ResolvedCatalogPackage, approval: DynamicApproval,
+    existing?: GatewayPackageEntry, signal?: AbortSignal, simulateInterruptAt?: UpdateDynamicViewOptions['simulateInterruptAt']) {
+    const assets: Record<string,string> = {}
+    for (const file of pkg.files) assets[file.sha256] = Buffer.from(pkg.assetBytes.get(file.path)!).toString('base64')
+    return this.#gateway({op, id:pkg.manifest.id, version:pkg.manifest.version,
+      expectedDirectory:existing?.directory ?? null, hostApiVersion:this.#hostApiVersion,
+      catalog:pkg.catalog, key:pkg.key, assets, approval, simulateInterruptAt}, signal)
   }
 
   async #resolveConsent(options: {
@@ -1114,7 +950,8 @@ export class DynamicViewHostManager {
       )
     }
 
-    const existing = this.#gatewayManager.list().find((e) => e.manifest.id === packageId)
+    await this.#gateway({op:'list'}, options.signal)
+    const existing = this.#entries.find((e) => e.manifest.id === packageId)
     if (existing && !options.allowOverwrite) {
       throw new DynamicPackageError(
         'DUPLICATE_VIEW_ID',
@@ -1135,11 +972,12 @@ export class DynamicViewHostManager {
       onConsent: options.onConsent,
     })
 
-    const bundleBytes = await this.#buildStagedGatewayBundle(pkg)
-    const catalog = await this.#gatewayManager.catalog(bundleBytes, { signal: options.signal })
-    const plan = this.#gatewayManager.plan(catalog, [{ id: pkg.manifest.id, version: pkg.manifest.version }])
-    await this.#gatewayManager.apply(plan, { confirm: plan.id, signal: options.signal })
-
+    const replacing = existing && existing.manifest.version !== pkg.manifest.version
+    if (replacing) {
+      this.unmountView(packageId)
+      if (this.#kernel?.isModuleActive(packageId)) await this.#kernel.deactivateModule(packageId)
+    }
+    await this.#commitPackage(replacing ? 'update' : 'install', pkg, approval, existing, options.signal)
     this.#setApproval(pkg.manifest, approval)
     if (this.#kernel) {
       this.#syncEntryToKernel(this.#kernel, pkg.manifest)
@@ -1155,13 +993,17 @@ export class DynamicViewHostManager {
   ): Promise<DynamicViewUpdateResult> {
     this.#assertOpen()
     const { packageId } = options
-    const current = this.#gatewayManager.list().find((e) => e.manifest.id === packageId)
+    await this.#gateway({op:'list'})
+    const current = this.#entries.find((e) => e.manifest.id === packageId)
     if (!current) {
       throw new DynamicViewHostError('NOT_INSTALLED', `Dynamic view "${packageId}" is not installed`, packageId)
     }
 
     const currentSlot = this.#readVerifiedSlot(packageId)
-    const previousApproval = this.#approvals.get(packageId)
+    const grant = this.#approvals.get(packageId)
+    const previousApproval = grant?.id === packageId && grant.version === currentSlot.manifest.version &&
+      grant.sha256 === currentSlot.manifest.sha256 && grant.issuer === currentSlot.manifest.issuer
+      ? grant : undefined
 
     const pkg = await this.#fetchAndVerifyCatalog(source, packageId, options.version, options.signal)
 
@@ -1190,8 +1032,8 @@ export class DynamicViewHostManager {
     const entryBytes = pkg.assetBytes.get(pkg.manifest.entry)!
     const entrySource = Buffer.from(entryBytes).toString('utf8')
 
-    const prevPerms = previousApproval?.allow ?? currentSlot.manifest.requiredPermissions
-    const prevOutputs = previousApproval?.allowOutputTypes ?? currentSlot.manifest.outputTypes
+    const prevPerms = previousApproval?.allow ?? []
+    const prevOutputs = previousApproval?.allowOutputTypes ?? []
     const hasEscalation =
       pkg.manifest.requiredPermissions.some((p) => !prevPerms.includes(p)) ||
       pkg.manifest.outputTypes.some((o) => !prevOutputs.includes(o))
@@ -1200,61 +1042,16 @@ export class DynamicViewHostManager {
       reason: hasEscalation ? 'permission-escalation' : 'same-scope-update',
       manifest: pkg.manifest,
       entrySource,
-      previous: previousApproval ?? {
-        id: currentSlot.manifest.id,
-        issuer: currentSlot.manifest.issuer,
-        version: currentSlot.manifest.version,
-        sha256: currentSlot.manifest.sha256,
-        allow: currentSlot.manifest.requiredPermissions,
-        allowOutputTypes: currentSlot.manifest.outputTypes,
-      },
+      previous: previousApproval,
       explicitApproval: options.approval,
       onConsent: options.onConsent,
       requireConsentOnSameScope: options.requireConsentOnSameScope,
     })
 
-    const bundleBytes = await this.#buildStagedGatewayBundle(pkg)
-    const catalog = await this.#gatewayManager.catalog(bundleBytes, { signal: options.signal })
-    const plan = this.#gatewayManager.plan(catalog, [{ id: pkg.manifest.id, version: pkg.manifest.version }])
-
-    const updater = this.#runtime.createUpdater({
-      manager: this.#gatewayManager,
-      root: this.#gatewayRoot,
-      prepare: async () => {
-        if (options.simulateInterruptAt === 'prepare') {
-          throw new DynamicViewHostError('INTERRUPTED_UPDATE', 'Simulated interruption during prepare phase', packageId)
-        }
-        // Only tear down the active restricted session after download/verify/consent have succeeded.
-        this.unmountView(packageId)
-        if (this.#kernel && this.#kernel.isModuleActive(packageId)) {
-          await this.#kernel.deactivateModule(packageId).catch(() => {})
-        }
-        return { drained: true }
-      },
-      probe: async () => {
-        if (options.simulateInterruptAt === 'probe') {
-          throw new DynamicViewHostError('INTERRUPTED_UPDATE', 'Simulated interruption during probe phase', packageId)
-        }
-        return { ready: true, capabilities: true }
-      },
-      switch: async () => {
-        if (options.simulateInterruptAt === 'switch' || options.simulateInterruptAt === 'after-activate-before-complete') {
-          throw new DynamicViewHostError('INTERRUPTED_UPDATE', 'Simulated interruption during switch phase', packageId)
-        }
-      },
-      rollback: async () => {
-        // Reopen manager so SQLite reads post-recovery state cleanly, and keep old session unmounted for re-mount.
-        this.#reopenGatewayManager()
-      },
-    })
-
-    try {
-      await updater.update(plan, { confirm: plan.id, signal: options.signal })
-    } catch (err) {
-      this.#reopenGatewayManager()
-      throw err
-    }
-
+    if (options.signal?.aborted) throw new DynamicViewHostError('CANCELLED', 'Update cancelled', packageId)
+    this.unmountView(packageId)
+    if (this.#kernel?.isModuleActive(packageId)) await this.#kernel.deactivateModule(packageId)
+    await this.#commitPackage('update', pkg, approval, current, options.signal, options.simulateInterruptAt)
     this.#setApproval(pkg.manifest, approval)
     if (this.#kernel) {
       this.#syncEntryToKernel(this.#kernel, pkg.manifest)
@@ -1271,7 +1068,8 @@ export class DynamicViewHostManager {
 
   async rollbackView(packageId: string): Promise<DynamicViewRollbackResult> {
     this.#assertOpen()
-    const current = this.#gatewayManager.list().find((e) => e.manifest.id === packageId)
+    await this.#gateway({op:'list'})
+    const current = this.#entries.find((e) => e.manifest.id === packageId)
     if (!current) {
       throw new DynamicViewHostError('NOT_INSTALLED', `Dynamic view "${packageId}" is not installed`, packageId)
     }
@@ -1280,6 +1078,7 @@ export class DynamicViewHostManager {
     }
 
     const rolledBackFrom = current.manifest.version
+    verifySlot(current.previous.directory, current.previous.files)
     const prevManifestPath = resolveConfinedPackagePath(current.previous.directory, 'manifest.json', packageId)
     const prevManifest = validateDynamicPackageManifest(
       JSON.parse(fs.readFileSync(prevManifestPath, 'utf8')),
@@ -1295,37 +1094,21 @@ export class DynamicViewHostManager {
       })
     }
 
-    // Immediately terminate active restricted view session before switching slot.
-    this.unmountView(packageId)
-    if (this.#kernel && this.#kernel.isModuleActive(packageId)) {
-      await this.#kernel.deactivateModule(packageId).catch(() => {})
-    }
-
-    const rollbackPlan = this.#gatewayManager.planRollback(packageId)
-    const result = await this.#gatewayManager.apply(rollbackPlan, { confirm: rollbackPlan.id })
-
-    // Strictly downgrade approval scope to what the prior version declared/consented (never retain escalated grants).
     const stored = this.#approvals.get(packageId)
-    const priorSlotApproval = stored?.history?.[approvalSlotKey(prevManifest.version, prevManifest.sha256)]
-    const downgradedApproval: DynamicApproval = priorSlotApproval
-      ? {
-          id: prevManifest.id,
-          issuer: prevManifest.issuer,
-          version: prevManifest.version,
-          sha256: prevManifest.sha256,
-          allow: priorSlotApproval.allow.filter((p) => prevManifest.requiredPermissions.includes(p)),
-          allowOutputTypes: (priorSlotApproval.allowOutputTypes ?? prevManifest.outputTypes).filter((o) =>
-            prevManifest.outputTypes.includes(o),
-          ),
-        }
-      : {
-          id: prevManifest.id,
-          issuer: prevManifest.issuer,
-          version: prevManifest.version,
-          sha256: prevManifest.sha256,
-          allow: [...prevManifest.requiredPermissions],
-          allowOutputTypes: [...prevManifest.outputTypes],
-        }
+    const prior = stored?.history?.[approvalSlotKey(prevManifest.version, prevManifest.sha256)]
+    if (!prior || prior.id !== packageId || prior.issuer !== prevManifest.issuer ||
+        prior.sha256 !== prevManifest.sha256 || prior.version !== prevManifest.version ||
+        !prevManifest.requiredPermissions.every(p => prior.allow.includes(p)) ||
+        !prevManifest.outputTypes.every(o => prior.allowOutputTypes?.includes(o))) {
+      throw new DynamicViewHostError('UNAPPROVED_VIEW', 'Missing verified approval for the rollback target', packageId)
+    }
+    const downgradedApproval: DynamicApproval = {
+      ...prior, allow: [...prevManifest.requiredPermissions], allowOutputTypes: [...prevManifest.outputTypes],
+    }
+    this.unmountView(packageId)
+    if (this.#kernel?.isModuleActive(packageId)) await this.#kernel.deactivateModule(packageId)
+    const result = await this.#gateway({op:'rollback', id:packageId, expectedDirectory:current.directory})
+
     this.#setApproval(prevManifest, downgradedApproval)
 
     if (this.#kernel) {
@@ -1353,6 +1136,7 @@ export class DynamicViewHostManager {
       })
     }
 
+    await this.#gateway({op:'list'})
     const { manifest, entrySource, assets } = this.#readVerifiedSlot(packageId)
     const storedApproval = this.#approvals.get(packageId)
     const approval: DynamicApproval | undefined =
@@ -1452,7 +1236,8 @@ export class DynamicViewHostManager {
 
   async uninstallView(packageId: string): Promise<DynamicViewUninstallResult> {
     this.#assertOpen()
-    const current = this.#gatewayManager.list().find((e) => e.manifest.id === packageId)
+    await this.#gateway({op:'list'})
+    const current = this.#entries.find((e) => e.manifest.id === packageId)
     if (!current) {
       throw new DynamicViewHostError('NOT_INSTALLED', `Dynamic view "${packageId}" is not installed`, packageId)
     }
@@ -1464,8 +1249,7 @@ export class DynamicViewHostManager {
       }
     }
 
-    const removePlan = this.#gatewayManager.planRemove([packageId])
-    const result = await this.#gatewayManager.apply(removePlan, { confirm: removePlan.id })
+    const result = await this.#gateway({op:'uninstall', id:packageId, expectedDirectory:current.directory})
 
     this.#uninstalledInKernel.add(packageId)
     this.#kernel?.getManagerService().removeDynamicSource(packageId)
@@ -1486,10 +1270,8 @@ export class DynamicViewHostManager {
     return true
   }
 
-  recover(): { readonly restored: boolean; readonly retained?: string } {
-    this.#assertOpen()
-    const result = this.#runtime.recoverLocal(this.#gatewayRoot)
-    this.#reopenGatewayManager()
+  async recover(): Promise<{readonly restored: boolean; readonly retained?: string}> {
+    const {recovery:result} = await this.#gateway({op:'recover'})
     if (this.#kernel) {
       this.#syncAllInstalledToKernel(this.#kernel)
     }
@@ -1506,7 +1288,7 @@ export class DynamicViewHostManager {
 
   listViews(): readonly InstalledDynamicViewRecord[] {
     const out: InstalledDynamicViewRecord[] = []
-    for (const entry of this.#gatewayManager.list()) {
+    for (const entry of this.#entries) {
       if (entry.manifest.kind !== 'frontend' || entry.manifest.host !== 'unigateway') continue
       const manifestPath = path.join(entry.directory, 'manifest.json')
       if (!fs.existsSync(manifestPath)) continue
@@ -1577,11 +1359,6 @@ export class DynamicViewHostManager {
     this.#bridge.disposeAll()
     if (this.#kernel && ACTIVE_MANAGER_BY_KERNEL.get(this.#kernel) === this) {
       ACTIVE_MANAGER_BY_KERNEL.delete(this.#kernel)
-    }
-    try {
-      this.#gatewayManager.close()
-    } catch {
-      // ignore close errors
     }
   }
 }
