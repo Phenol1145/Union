@@ -3,9 +3,13 @@
   Union
 </h1>
 
+<p align="center"><em>Think and work in a simplest way</em></p>
+
 Union 把资料检索、表格、思维导图、文献批注、间隔复习和计算笔记本带到同一个工作区。日常编辑可以使用 VS Code 扩展，UniMap 也能作为独立 Web 应用运行。
 
-[下载 2.0.0](https://github.com/Phenol1145/Union/releases/tag/v2.0.0) · [使用指南 Wiki](https://github.com/Phenol1145/Union/wiki) · [反馈问题或建议](https://github.com/Phenol1145/Union/issues/new/choose) · [协作守则](COLLABORATION.md)
+**项目哲学**　让思考和工作尽可能简单。一条公式在表格里写一次，就能从导图引用。交给别人时，把内容一起放进文件里，收件人无需连接你的资料库。
+
+[下载 2.0.0](https://github.com/Phenol1145/Union/releases/tag/v2.0.0) · [架构与功能](https://github.com/Phenol1145/Union/wiki/Architecture-and-Features) · [使用指南 Wiki](https://github.com/Phenol1145/Union/wiki) · [反馈问题或建议](https://github.com/Phenol1145/Union/issues/new/choose) · [协作守则](COLLABORATION.md)
 
 **写在前面**　我是个大学生，Union 是我和 AI 一起做的。平时靠课余时间慢慢改，写代码也还在摸索，所以请别期待频繁的更新或特别精巧的代码。[聊聊我和 AI 是怎么开发 Union 的](https://github.com/Phenol1145/Union/wiki/How-Union-Is-Built)。
 
