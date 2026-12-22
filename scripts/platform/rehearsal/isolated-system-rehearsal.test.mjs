@@ -35,11 +35,12 @@ test('1. candidate VSIX archive hygiene, SHA-256 checksums, and 18-module single
   assert.equal(info.inspection.commands, 352)
   assert.equal(info.inspection.customEditors, 8)
   assert.equal(info.inspection.views, 33)
-  assert.equal(info.inspection.noticesCount, 9)
+  assert.equal(info.inspection.noticesCount, 10)
   assert.equal(info.packageManifest.unionHost.kind, 'single-host')
   assert.equal(info.packageManifest.extensionPack, undefined)
   assert.equal(existsSync(join(root, 'unpacked', 'dist', 'extension.js')), true)
   assert.equal(existsSync(join(root, 'unpacked', 'dist', 'builtins', 'unimap.js')), true)
+  assert.equal(existsSync(join(root, 'unpacked', 'notices', 'highlightjs-LICENSE.txt')), true)
 
   // Negative: inspecting a non-existent or tampered VSIX must fail closed
   const badVsix = join(root, 'missing.vsix')

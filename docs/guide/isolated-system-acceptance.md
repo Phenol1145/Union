@@ -20,7 +20,7 @@ All rehearsals run in isolated temporary directories (`0o700`, isolated `HOME`, 
 
 ### `union.union-2.1.0.vsix` vs `v2.0.0` (`19`-VSIX Baseline)
 
-- **Single-Host (`2.1.0`)**: `1` offline VSIX (`union.union@2.1.0`), `18` real bundled builtin modules (`dist/builtins/*.js`), `352` commands, `340` menu items (+ `328` synthesized `commandPalette` gates), `86` keybindings, `33` views, `23` viewContainers, `8` customEditors, `61` configuration properties, `14` languages, `11` grammars (`10` unique `scopeName`s), `1` submenu, `9` third-party license notices, `0` `_skeleton` markers, lazy activation (`0/18` loaded on empty window, `0` startup SecretStorage probes).
+- **Single-Host (`2.1.0`)**: `1` offline VSIX (`union.union@2.1.0`), `18` real bundled builtin modules (`dist/builtins/*.js`), `352` commands, `340` menu items (+ `328` synthesized `commandPalette` gates), `86` keybindings, `33` views, `23` viewContainers, `8` customEditors, `61` configuration properties, `14` languages, `11` grammars (`10` unique `scopeName`s), `1` submenu, `10` third-party license notices (including `highlightjs-LICENSE.txt`), `0` `_skeleton` markers, lazy activation (`0/18` loaded on empty window, `0` startup SecretStorage probes).
 - **Legacy (`v2.0.0` via `scripts/platform/vsix/pack.py`)**: `19` VSIX archives (`13` pack members + `5` standalone extensions + `1` `extensionPack` aggregator `union.union@2.0.0`), eager `onStartupFinished` across legacy extensions.
 
 ---

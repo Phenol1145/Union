@@ -166,6 +166,19 @@ function findPython() {
   throw new Error('Python 3 is required to unpack and verify VSIX archives')
 }
 
+const REQUIRED_VSIX_NOTICES = Object.freeze([
+  'notices/cordis-LICENSE.txt',
+  'notices/cosmokit-LICENSE.txt',
+  'notices/highlightjs-LICENSE.txt',
+  'notices/katex-LICENSE.txt',
+  'notices/kityminder-LICENSE.txt',
+  'notices/onelook-union-root-LICENSE.txt',
+  'notices/unidit-LICENSE.txt',
+  'notices/unidoc-LICENSE.txt',
+  'notices/unimcp-LICENSE.txt',
+  'notices/unipapers-LICENSE.txt',
+])
+
 /**
  * Verify candidate `union.union-2.1.0.vsix` archive hygiene, checksums, and unpack
  * `extension/` cleanly into an isolated target directory.
@@ -194,7 +207,7 @@ export function verifyAndUnpackCandidateVsix(vsixPath = DEFAULT_CANDIDATE_VSIX_P
   const inspection = inspectSingleHostVsix(absVsix, TARGET_SINGLE_HOST_VERSION)
   assert.equal(inspection.moduleCount, 18)
   assert.equal(inspection.commands, 352)
-  assert.equal(inspection.noticesCount, 9)
+  assert.equal(inspection.noticesCount, 10)
 
   mkdirSync(unpackDir, { recursive: true, mode: 0o700 })
   const py = findPython()
@@ -224,6 +237,14 @@ with zipfile.ZipFile(vsix_path) as z:
     ],
     { stdio: ['ignore', 'pipe', 'pipe'] },
   )
+
+  for (const noticeRel of REQUIRED_VSIX_NOTICES) {
+    assert.equal(
+      existsSync(join(unpackDir, noticeRel)),
+      true,
+      `Missing bundled notice in unpacked VSIX: ${noticeRel}`,
+    )
+  }
 
   const packageManifest = JSON.parse(readFileSync(join(unpackDir, 'package.json'), 'utf8'))
   const manifestReport = JSON.parse(readFileSync(join(unpackDir, 'dist', 'manifest-report.json'), 'utf8'))
@@ -833,10 +854,17 @@ async function verifySingleHostKernelOnProfile({
       assert.equal(kernel.isModuleEnabled(modId), false)
       const cmdPair = ALL_18_TRIGGER_COMMANDS.find(([id]) => id === modId)
       if (cmdPair) {
-        const blocked = await adapter.executeCommand(cmdPair[1])
-        assert.equal(blocked.ok, false)
-        assert.equal(blocked.reason, 'MODULE_DISABLED')
+        const reply = await adapter.executeCommand(cmdPair[1])
         assert.equal(kernel.getLoadStats(modId).loadCount, 0)
+        assert.equal(kernel.isModuleActive(modId), false)
+        if (modId === 'unidata' && kernel.isModuleEnabled('unistorage')) {
+          // Shared `unidataset.*` commands fall back to `unistorage` when `unidata` is disabled (#86 / Gate 2 Track A).
+          assert.equal(reply.ok, true)
+          assert.equal(reply.moduleId, 'unistorage')
+        } else {
+          assert.equal(reply.ok, false)
+          assert.equal(reply.reason, 'MODULE_DISABLED')
+        }
       }
     }
 
