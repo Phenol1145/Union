@@ -24,7 +24,7 @@ import {
   materialAnnotationToViewItem,
   viewItemToWebviewDto,
 } from '../src/annotationSync.js';
-import type { ZoteroClient } from '../src/zoteroClient.js';
+import { ZoteroClient } from '../src/zoteroClient.js';
 
 function createMockGateway() {
   const materialsRoot = '/vault/materials';
@@ -461,5 +461,33 @@ describe('AnnotationSyncService & helpers', () => {
     expect(view.page).toBe(5);
     expect(view.pageIndex).toBe(4);
     expect(view.rects).toEqual([[1, 2, 3, 4]]);
+  });
+});
+
+describe('Zotero read-only gateway boundary', () => {
+  it('sends only the validated attachment key through the gateway and preserves annotation ordering', async () => {
+    const call = vi.fn().mockResolvedValue([
+      {key:'B',data:{annotationSortIndex:'2'}},
+      {key:'A',data:{annotationSortIndex:'1'}},
+    ]);
+    const client = new ZoteroClient({
+      baseUrl:'disabled://no-direct-endpoint',
+      getGateway:()=>({call}),
+    });
+    const items = await client.getAttachmentAnnotationsReadOnly('Z1234567');
+    expect(items.map(row=>row.key)).toEqual(['A','B']);
+    expect(call).toHaveBeenCalledExactlyOnceWith('dataset','zoteroAnnotations',{attachmentKey:'Z1234567'});
+    await expect(client.getAttachmentAnnotationsReadOnly('../path')).rejects.toThrow();
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it('a missing gateway action does not call a configured URL or prevent local key detection', async () => {
+    const call = vi.fn().mockRejectedValue(new Error('METHOD_NOT_FOUND'));
+    const client = new ZoteroClient({
+      baseUrl:'disabled://no-direct-endpoint',zoteroDataDir:'/example',getGateway:()=>({call}),
+    });
+    expect(client.detectAttachmentKeyFromPath('/example/storage/Z1234567/test.pdf')).toBe('Z1234567');
+    await expect(client.getAttachmentAnnotationsReadOnly('Z1234567')).rejects.toThrow(/不可用/);
+    expect(call).toHaveBeenCalledTimes(1);
   });
 });

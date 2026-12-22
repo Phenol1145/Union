@@ -95,7 +95,10 @@ export function activate(context: vscode.ExtensionContext): void {
   };
 
   const zoteroReadOnly = new ZoteroClient({
-    baseUrl: getUnipapersConfig<string>('apiBaseUrl', 'http://localhost:23119'),
+    getGateway: gatewayClient,
+    onUnavailable: () => {
+      vscode.window.setStatusBarMessage('$(warning) Zotero 批注读取不可用，仍可阅读本地 PDF', 5000);
+    },
     zoteroDataDir: getUnipapersConfig<string>('zoteroDataDir', '~/Zotero'),
   });
 
@@ -240,7 +243,6 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('unipapers') || e.affectsConfiguration('unimap')) {
         zoteroReadOnly.updateConfig({
-          baseUrl: getUnipapersConfig<string>('apiBaseUrl', 'http://localhost:23119'),
           zoteroDataDir: getUnipapersConfig<string>('zoteroDataDir', '~/Zotero'),
         });
         resetGatewayClient();

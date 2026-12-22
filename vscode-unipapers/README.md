@@ -11,7 +11,7 @@ UniPapers 是 Union 统一生产力系统中的**专业 PDF 阅读器与批注�
   - 支持多色高亮、批注评论、快捷键删除与右侧可拖拽批注抽屉。
 - **UniEngine `materials.*` 双向持久化与 Quote 摘录桥接**：
   - 所有新建、编辑与删除的批注经 `GatewayRemoteClient` 持久化为 `material.annotation`，并自动桥接至 `QuoteSubengine` (`quote.excerpt`)；
-  - 若当前 PDF 位于本地 Zotero `storage/` 且 Zotero 正在运行，自动进行只读批注合并（Zotero 离线时静默忽略）。
+  - 若 PDF 位于本地 Zotero `storage/`，只把附件键交给 UniGateway 的 `dataset.zoteroAnnotations`。宿主须配置经 UniFlowEngine 授权的 GET 路径 `http://127.0.0.1:23119/api/users/0/items/`。旧 `apiBaseUrl` 设置保留但不再用于直连。未配置或离线时提示批注读取不可用，本地 PDF 仍可打开。
 - **批注产物编译至 Product 区 (`unipapers.exportAnnotationsProduct`)**：
   - 一键将当前 PDF 的全部批注编译为 `.annotations.md` 与 `.annotations.json` 成品写入 `productRoot`，支持直接打开预览产物。
 - **批注视图与编辑器摘录回插 (`unipapers.annotationsView`)**：

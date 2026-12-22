@@ -1625,6 +1625,32 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
     /** Zotero 双通道健康探活（Local API / sqlite 可用性报告） */
     zoteroHealth: async () => new ZoteroLocalAdapter({web:kernelsFor().web}).checkHealth(),
 
+    /** Only the attachment key crosses the VS Code boundary. Outbound transport is installed by the host. */
+    zoteroAnnotations: async (p) => {
+      const { attachmentKey } = p;
+      if (Object.keys(p).length !== 1 || typeof attachmentKey !== 'string' || !/^[A-Z0-9]{8}$/.test(attachmentKey)) {
+        throw GatewayError.invalidParams('需要有效的 Zotero 附件标识');
+      }
+      const url = 'http://127.0.0.1:23119/api/users/0/items/' + attachmentKey + '/children?itemType=annotation&limit=500';
+      try {
+        const rows = await kernelsFor().web.getJson<unknown>(url, {timeoutMs:1500, retries:0, cacheTtlMs:false});
+        if (!Array.isArray(rows)) throw new Error('invalid annotations');
+        const fields = ['annotationText', 'annotationComment', 'annotationColor', 'annotationPageLabel',
+          'annotationSortIndex', 'annotationPosition', 'annotationType'];
+        return rows.slice(0, 500).flatMap(row => {
+          if (row?.data?.itemType !== 'annotation' || row.data.parentItem !== attachmentKey ||
+              typeof row.key !== 'string' || !/^[A-Z0-9]{8}$/.test(row.key)) return [];
+          const key = row.key;
+          const version = Number.isSafeInteger(row.version) ? row.version : 0;
+          const data: Record<string, unknown> = {key, version, itemType:'annotation'};
+          for (const field of fields) if (typeof row.data[field] === 'string') data[field] = row.data[field];
+          return [{key, version, data}];
+        });
+      } catch {
+        throw GatewayError.internal('Zotero 批注读取不可用，请检查 UniFlowEngine 服务和授权。');
+      }
+    },
+
     // ---------- 虚拟文件夹（.sort 系统索引 + 用户自建分组，DB + Pointer Kernel 权威存储） ----------
 
     /** 虚拟文件夹清单（自动确保当前 Vault 拥有 .sort 与同名 TableDB + GraphDB） */

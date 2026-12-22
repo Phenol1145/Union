@@ -2052,56 +2052,15 @@ async function handleWebviewMessage(
     case 'dshProbeProvider': {
       const provider = typeof msg.provider === 'string' ? msg.provider.trim() : '';
       const modelId = typeof msg.modelId === 'string' ? msg.modelId.trim() : '';
-      const baseUrl = typeof msg.baseUrl === 'string' ? msg.baseUrl.trim() : '';
       if (!provider) break;
-      try {
-        const res = await gatewayClient().call<{
-          ok?: boolean;
-          status?: number;
-          latencyMs?: number;
-          detail?: string;
-          message?: string;
-          error?: string;
-        }>('agents.dsh', 'probeProvider', {
-          provider,
-          ...(modelId ? { modelId, model: modelId } : {}),
-        });
-        const ok = res?.ok !== false;
-        dashboardPanel?.webview.postMessage({
-          type: 'dshProbeResult',
-          provider,
-          modelId,
-          ok,
-          latencyMs: typeof res?.latencyMs === 'number' ? res.latencyMs : undefined,
-          detail: res?.detail || res?.message || (ok ? '连通性测试通过' : ''),
-          error: ok ? undefined : (res?.error || res?.message || '连通性测试失败'),
-        });
-      } catch (err) {
-        const msgText = err instanceof Error ? err.message : String(err);
-        const code = err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code ?? '') : '';
-        if (code === 'METHOD_NOT_FOUND' || code === 'NOT_IMPLEMENTED' || /METHOD_NOT_FOUND|unknown method/i.test(msgText)) {
-          const localKey = await resolveLocalProviderApiKey(context, provider);
-          const preset = PROVIDER_PRESETS[provider];
-          const envKey = preset?.apiKeyEnvVar ? process.env[preset.apiKeyEnvVar]?.trim() || null : null;
-          const step = await probeProviderEndpoint(baseUrl || preset?.baseUrl || '', provider, localKey || envKey);
-          dashboardPanel?.webview.postMessage({
-            type: 'dshProbeResult',
-            provider,
-            modelId,
-            ok: step.status === 'PASS',
-            detail: step.detail,
-            error: step.status === 'PASS' ? undefined : step.detail,
-          });
-        } else {
-          dashboardPanel?.webview.postMessage({
-            type: 'dshProbeResult',
-            provider,
-            modelId,
-            ok: false,
-            error: describeDshError(err),
-          });
-        }
-      }
+      const probe = await probeProviderEndpoint(provider, modelId);
+      dashboardPanel?.webview.postMessage({
+        type: 'dshProbeResult',
+        provider,
+        modelId,
+        ...probe,
+        detail: probe.detail || (probe.ok ? '连通性测试通过' : ''),
+      });
       break;
     }
 

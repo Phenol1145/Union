@@ -586,72 +586,35 @@ function errText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** Provider 端点可达性探测：GET `${baseUrl}/models`，5s 超时，错误信息不含任何密钥 */
+interface ProviderProbe {
+  ok: boolean;
+  latencyMs?: number;
+  detail?: string;
+  error?: string;
+}
+
+/** 探测只接受提供者和模型标识，端点与凭证由获授权的执行服务解析。 */
 export async function probeProviderEndpoint(
-  baseUrlRaw: string,
-  providerId: string,
-  apiKey: string | null
-): Promise<SettingsCheckStep> {
-  const title = 'Provider Endpoint';
-  const baseUrl = (baseUrlRaw || '').trim().replace(/\/+$/, '');
-  if (!baseUrl || !/^https?:\/\//i.test(baseUrl)) {
-    return {
-      id: 'provider',
-      title,
-      status: 'FAIL',
-      detail: 'Base URL 未配置或不是 http(s) 地址',
-      hint: '选择内置 DSH Provider 自动加载官方 Base URL',
-    };
-  }
-  const fetchFn = (globalThis as { fetch?: typeof fetch }).fetch;
-  if (!fetchFn) {
-    return { id: 'provider', title, status: 'WARN', detail: '当前扩展宿主无 fetch 实现，跳过端点探测' };
-  }
-  const preset = PROVIDER_PRESETS[providerId];
-  const useAnthropicHeader = providerId === 'anthropic' || preset?.keyHeader === 'x-api-key';
-  const headers: Record<string, string> = { Accept: 'application/json' };
-  if (apiKey) {
-    if (useAnthropicHeader) {
-      headers['x-api-key'] = apiKey;
-      headers['anthropic-version'] = '2023-06-01';
-    } else {
-      headers['Authorization'] = `Bearer ${apiKey}`;
-    }
-  }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
+  provider: string,
+  modelId?: string,
+  connected = true
+): Promise<ProviderProbe> {
+  const unavailable = { ok: false, error: '联网探测不可用，请检查 UniGateway、UniFlowEngine 和提供者授权。' };
+  if (!connected) return unavailable;
   try {
-    const res = await fetchFn(`${baseUrl}/models`, { method: 'GET', headers, signal: controller.signal });
-    if (res.ok) {
-      return { id: 'provider', title, status: 'PASS', detail: `GET ${baseUrl}/models → HTTP ${res.status}，端点可达` };
-    }
-    if (res.status === 401 || res.status === 403) {
-      return {
-        id: 'provider',
-        title,
-        status: 'FAIL',
-        detail: `GET ${baseUrl}/models → HTTP ${res.status}（鉴权失败：API Key 缺失或无效）`,
-        hint: '在 DSH Providers & Models 面板中设置有效的 API Key',
-      };
-    }
+    const result = await gatewayClient().call<ProviderProbe & { message?: string }>('agents.dsh', 'probeProvider', {
+      provider,
+      ...(modelId ? { modelId, model: modelId } : {}),
+    });
+    if (typeof result?.ok !== 'boolean') return unavailable;
     return {
-      id: 'provider',
-      title,
-      status: 'WARN',
-      detail: `GET ${baseUrl}/models → HTTP ${res.status}（部分网关不实现 /models，仅作参考）`,
+      ok: result.ok,
+      latencyMs: typeof result.latencyMs === 'number' ? result.latencyMs : undefined,
+      detail: result.detail || result.message,
+      error: result.ok ? undefined : result.error || result.message || result.detail || '连通性测试失败',
     };
-  } catch (err) {
-    const raw = errText(err);
-    const reason = /abort/i.test(raw) ? '请求超时（>5s）' : raw;
-    return {
-      id: 'provider',
-      title,
-      status: 'FAIL',
-      detail: `无法访问 ${baseUrl}/models：${reason}`,
-      hint: '检查网络 / 代理 / Base URL 是否可达',
-    };
-  } finally {
-    clearTimeout(timer);
+  } catch {
+    return unavailable;
   }
 }
 
@@ -660,7 +623,7 @@ export async function probeProviderEndpoint(
  * 1. UniGateway /health
  * 2. DSH Provider 凭证就绪（agents.dsh.listProviders）
  * 3. 目标 Provider API Key / 凭证状态
- * 4. Provider 端点连通性（优先 agents.dsh.probeProvider，回退本地 /models 探测）
+ * 4. Provider 端点连通性（仅通过 agents.dsh.probeProvider）
  */
 export async function runReadinessCheck(
   context: vscode.ExtensionContext,
@@ -752,41 +715,17 @@ export async function runReadinessCheck(
     });
   }
 
-  // 4. Provider 端点连通性（优先 agents.dsh.probeProvider）
-  let probedViaDsh = false;
-  if (serverOk) {
-    try {
-      const res = await client.call<{
-        ok?: boolean;
-        status?: number;
-        latencyMs?: number;
-        detail?: string;
-        message?: string;
-        error?: string;
-      }>('agents.dsh', 'probeProvider', {
-        provider: target.provider,
-        ...(target.modelId ? { modelId: target.modelId, model: target.modelId } : {}),
-      });
-      if (res && typeof res === 'object' && typeof res.ok === 'boolean') {
-        probedViaDsh = true;
-        const latency = typeof res.latencyMs === 'number' ? ` (${res.latencyMs}ms)` : '';
-        steps.push({
-          id: 'provider',
-          title: 'Provider Endpoint',
-          status: res.ok ? 'PASS' : 'FAIL',
-          detail: res.ok
-            ? `${target.provider}${target.modelId ? '/' + target.modelId : ''} 连通正常${latency}${res.detail ? ' · ' + res.detail : ''}`
-            : res.error || res.message || res.detail || `${target.provider} 连通性测试失败`,
-        });
-      }
-    } catch {
-      // 回落到本地 HTTP /models 探测
-    }
-  }
-  if (!probedViaDsh) {
-    const baseUrl = target.baseUrl || matched?.defaultBaseURL || PROVIDER_PRESETS[target.provider]?.baseUrl || '';
-    steps.push(await probeProviderEndpoint(baseUrl, target.provider, localKey || envKey));
-  }
+  // 4. 本机凭证仅用于上方的就绪提示。
+  const probe = await probeProviderEndpoint(target.provider, target.modelId, serverOk);
+  const latency = typeof probe.latencyMs === 'number' ? ` (${probe.latencyMs}ms)` : '';
+  steps.push({
+    id: 'provider',
+    title: 'Provider Endpoint',
+    status: probe.ok ? 'PASS' : 'FAIL',
+    detail: probe.ok
+      ? `${target.provider}${target.modelId ? '/' + target.modelId : ''} 连通正常${latency}${probe.detail ? ' · ' + probe.detail : ''}`
+      : probe.error,
+  });
 
   return {
     ranAtMs: Date.now(),
