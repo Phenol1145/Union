@@ -23,7 +23,7 @@
 
 ---
 
-## 2. 预期矩阵 vs 实跑状态六分法（防假绿）
+## 2. 预期矩阵与实跑状态
 
 `summarize.mjs` 与 `candidate-gate.mjs` 将预期矩阵（`4` 分组 × `3` 平台 = `12` 个单元，加外部运行态 Tier 与必需证据域）逐格比对，并显式区分以下状态计数（`statusCounts`）：
 
@@ -31,6 +31,7 @@
 | --- | --- | --- |
 | `passed` | 已实跑且全部检查项、子用例、摘要与证据校验通过 | **是** |
 | `failed` | 执行失败、部分子检查失败、摘要篡改、SHA/平台/架构不符或重复报告 | **否** |
+| `unjudged` | 缺少可比性能基线，仅记录趋势 | **否** |
 | `not_run` | 本地宿主机无对应原生运行器（如本地 macOS 缺 `linux-x64` / `windows-x64` 原生 Runner）或报告缺失 | **否** |
 | `cancelled` | 作业或子检查被取消（`jobStatus === 'cancelled'` 或 `testsCancelled > 0`） | **否** |
 | `missing_env` | 缺少外部服务、浏览器、可执行文件或必需许可文件（如未提供 `UNION_NODE_LICENSE`、缺少 `Activepieces CE` 运行标志） | **否** |
@@ -73,35 +74,50 @@
 ## 4. 本地复现与完整候选验证命令
 
 ```sh
-# 1. 并行执行 basic/core 与 basic/plugins（写入隔离临时目录）
-node scripts/ci/run-group.mjs --group basic/core --out /tmp/ci-cand-122/reports-basic &
-node scripts/ci/run-group.mjs --group basic/plugins --out /tmp/ci-cand-122/reports-basic &
-wait
+# 1. 在构建好的候选检出中运行，使用 Node 24、pnpm 11.23.0、Python 3.12
+# 和已安装的 Playwright 1.63.0 Chromium。每次使用新的临时目录。
+set -e
+out=$(mktemp -d)
+export UNION_PERF_BASELINE_SHA=53c641341259bf9667e75bc7ac3297b9bbf53066
+export UNION_PERF_BASELINE_ROOT="$out/baseline"
+export UNION_PERF_REQUIRE_BROWSER=1
+git clone --local --no-checkout . "$UNION_PERF_BASELINE_ROOT"
+git -C "$UNION_PERF_BASELINE_ROOT" checkout --detach "$UNION_PERF_BASELINE_SHA"
+(
+  cd "$UNION_PERF_BASELINE_ROOT"
+  pnpm install --frozen-lockfile --ignore-scripts
+  pnpm --filter './packages/*' --filter '!@uni/operation-entries' -r run build
+  pnpm --filter @uni/unimap-desktop build
+  git diff --quiet HEAD --
+)
+node scripts/ci/run-group.mjs --group basic/core --out "$out/canonical"
+node scripts/ci/run-group.mjs --group basic/plugins --out "$out/canonical"
 
-# 2. 执行 performance 两轮与 security 两轮（验证显式复跑）
-node scripts/ci/run-group.mjs --group performance --out /tmp/ci-cand-122/perf-run-1
-node scripts/ci/run-group.mjs --group performance --out /tmp/ci-cand-122/perf-run-2
-node scripts/ci/run-group.mjs --group security --out /tmp/ci-cand-122/sec-run-1
-node scripts/ci/run-group.mjs --group security --out /tmp/ci-cand-122/sec-run-2
+# 2. 将首轮报告写入同一目录，各次复跑单独保存。
+node scripts/ci/run-group.mjs --group performance --out "$out/canonical"
+node scripts/ci/run-group.mjs --group performance --out "$out/perf-run-2"
+node scripts/ci/run-group.mjs --group security --out "$out/canonical"
+node scripts/ci/run-group.mjs --group security --out "$out/sec-run-2"
 
 # 3. 汇总 macOS arm64 全四组主报告并校验
-node scripts/ci/select-groups.mjs --event workflow_dispatch --mode manual --group all --platform macos-arm64 --out /tmp/ci-cand-122/plan-macos.json
-node scripts/ci/select-groups.mjs --event workflow_dispatch --mode candidate --group all --platform all --out /tmp/ci-cand-122/plan-full.json
-node scripts/ci/summarize.mjs --plan /tmp/ci-cand-122/plan-macos.json --reports-dir /tmp/ci-cand-122/canonical --manifest scripts/ci/groups.json --strict-candidate --out /tmp/ci-cand-122/summary-macos.json --markdown-out /tmp/ci-cand-122/summary-macos.md
+node scripts/ci/select-groups.mjs --event workflow_dispatch --mode manual --group all --platform macos-arm64 --out "$out/plan-macos.json"
+node scripts/ci/select-groups.mjs --event workflow_dispatch --mode candidate --group all --platform all --out "$out/plan-full.json"
+node scripts/ci/summarize.mjs --plan "$out/plan-macos.json" --reports-dir "$out/canonical" --manifest scripts/ci/groups.json --strict-candidate --out "$out/summary-macos.json" --markdown-out "$out/summary-macos.md"
 
 # 4. 运行候选门禁汇总（含复跑聚合、全矩阵对比与真实证据采集）
 node scripts/ci/candidate-gate.mjs \
-  --plan /tmp/ci-cand-122/plan-macos.json \
-  --full-plan /tmp/ci-cand-122/plan-full.json \
-  --reports-dir /tmp/ci-cand-122/canonical \
-  --rerun-dir /tmp/ci-cand-122/perf-run-2 \
-  --rerun-dir /tmp/ci-cand-122/sec-run-2 \
+  --plan "$out/plan-macos.json" \
+  --full-plan "$out/plan-full.json" \
+  --reports-dir "$out/canonical" \
+  --rerun-dir "$out/perf-run-2" \
+  --rerun-dir "$out/sec-run-2" \
   --collect-live-evidence \
   --local-report-only \
-  --out /tmp/ci-cand-122/candidate-summary.json \
-  --markdown-out /tmp/ci-cand-122/candidate-summary.md
+  --out "$out/candidate-summary.json" \
+  --markdown-out "$out/candidate-summary.md"
 
-# 5. 运行 CI 编排与错误注入单测及打包下载检查
+# 5. --local-report-only 允许已执行范围通过时返回零。仍须核对 fullMatrixReady，
+# 缺少另外两个平台时为 false。正式验收须去掉该参数并使用完整矩阵与所有平台的报告。
 node --test scripts/ci/select-groups.test.mjs scripts/ci/candidate-gate.test.mjs
 node --test scripts/platform/package-release.test.mjs
 python3 -B -m py_compile scripts/platform/check-download.py

@@ -9,9 +9,9 @@
 | `basic/core` | 叶子组 | `implemented` | [#123](https://github.com/Phenol1145/Union/issues/123) | 核心引擎、网关、契约、数据/流内核与包生命周期确定性单测 |
 | `basic/plugins` | 叶子组 | `implemented` | [#124](https://github.com/Phenol1145/Union/issues/124) | 插件清单、DSH 协议矩阵、View SDK、操作入口、智能体操作与客户端 SDK 单测 |
 | `basic` | 组合别名 | `implemented` | [#118](https://github.com/Phenol1145/Union/issues/118) | 展开为 `basic/core` + `basic/plugins` |
-| `performance` | 叶子组 | `pending` | [#119](https://github.com/Phenol1145/Union/issues/119) | 性能基线与候选对比测试（尚未实现，**永不记为通过**） |
-| `security` | 叶子组 | `pending` | [#120](https://github.com/Phenol1145/Union/issues/120) | 权限边界、凭据保护、包校验与故障恢复测试（尚未实现，**永不记为通过**） |
-| `all` | 组合别名 | `partial` | [#114](https://github.com/Phenol1145/Union/issues/114) | 展开为全部四个叶子组（已实现组执行核验，待实现组显式标为 `pending`） |
+| `performance` | 叶子组 | `implemented` | [#119](https://github.com/Phenol1145/Union/issues/119) | 在同一台运行器上比较固定提交和候选 |
+| `security` | 叶子组 | `implemented` | [#120](https://github.com/Phenol1145/Union/issues/120) | 权限边界、凭据保护、包校验与故障恢复测试 |
+| `all` | 组合别名 | `implemented` | [#114](https://github.com/Phenol1145/Union/issues/114) | 展开为全部四个叶子组 |
 
 ### 已纳入的确定性检查清单
 
@@ -61,39 +61,48 @@
 | `diff` | `push` / `pull_request`（目标 `release/union-2`） | `linux-x64` | 是 |
 | `manual` | `workflow_dispatch`（`mode=manual`） | 可选单平台或 `all` | 是（按 `ref + event + group + platform + mode` 隔离） |
 | `schedule` | 每周一 UTC 03:00 定时任务 | 全部 3 平台 | **否** |
-| `candidate` | `workflow_dispatch`（`mode=candidate`） | 全部 3 平台（或指定平台） | **否** |
+| `candidate` | `workflow_dispatch`（`mode=candidate`）或集成分支提交信息中单独一行 `Union-Candidate: 2.1` | 全部 4 组 × 3 平台，忽略手动范围 | **否** |
 
 ## 按变更选组规则（`scripts/ci/select-groups.mjs`）
 
 在 `diff` 模式下，按以下有序规则对变更路径分类并输出可审计的 `reasons`：
 
-1. **共享契约与编排路径扩展**（`shared-contract-or-orchestration-change` → `basic/core` + `basic/plugins`）：
-   - `packages/platform-contracts/**`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`package.json`、`tsconfig*.json`、`vitest.config.ts`、`vite.config.ts`、`.github/workflows/**`、`scripts/ci/**`、`scripts/platform/**`、`scripts/workflow/**`。
-2. **核心引擎与网关路径**（`core-engine-or-gateway-change` → `basic/core`）：
+1. `scripts/ci/perf/**` 和 `scripts/ci/security/**` 分别只选性能和安全组。其他 `scripts/ci/**` 与 `.github/workflows/**` 选两个基本组和安全组。
+2. **共享契约与编排路径扩展**（`shared-contract-or-orchestration-change` → `basic/core` + `basic/plugins`）：
+   - `packages/platform-contracts/**`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`package.json`、`tsconfig*.json`、`vitest.config.ts`、`vite.config.ts`、`scripts/platform/**`、`scripts/workflow/**`。
+3. **核心引擎与网关路径**（`core-engine-or-gateway-change` → `basic/core`）：
    - `packages/{unigateway,gateway-console,gateway-packages,gateway-supervisor,engine-host,uniengine,uniengine-compat,uniflowengine,unidataset,type-kernel,uni-cli,uni-mcp,unicards,unimap-engine}/**`。
-3. **插件、视图与 SDK 路径**（`plugin-or-sdk-change` → `basic/plugins`）：
+4. **插件、视图与 SDK 路径**（`plugin-or-sdk-change` → `basic/plugins`）：
    - `vscode-*/**`、`packages/dsh-plugin-*/**`、`packages/{view-sdk,presentation,operation-entries,agent-operations,gateway-client,uniagents,pi-agent,subplugin-sdk}/**`、`apps/**`、`src/**`、`tests/**`、`examples/**`、`scripts/dsh-plugin-matrix.test.mjs`。
-4. **文档与元数据变更**（`docs/**`、`*.md`、`.github/ISSUE_TEMPLATE/**`、`LICENSE`、`THIRD_PARTY_NOTICES/**`）：
+5. **文档与元数据变更**（`docs/**`、`*.md`、`.github/ISSUE_TEMPLATE/**`、`LICENSE`、`THIRD_PARTY_NOTICES/**`）：
    - 与代码变更同时出现时不额外拉入无关组；若全部变更仅为文档/元数据，则回落到最小门禁 `basic/core`（`docs-only-minimal-core-gate`），避免“零任务执行却标绿”。
-5. **未知路径与缺失差异保守扩展**：
+6. **未知路径与缺失差异保守扩展**：
    - 任何未命中已知规则的新路径触发 `unknown-path-conservative`，空差异或基准 SHA 缺失触发 `missing-diff-conservative`，均保守扩展至 `basic/core` + `basic/plugins`。
 
 ## 默认分支与 `release/union-2` 触发说明
 
-- `.github/workflows/ci-groups.yml` 仅监听 `release/union-2` 分支上的 `push` 和 `pull_request`，**不会修改或触发仓库默认分支 `main`**。
-- **GitHub Actions 平台限制**：`workflow_dispatch`（手动触发）与 `schedule`（定时任务）仅在工作流文件存在于仓库**默认分支**后才会出现在 Actions 页面或由 GitHub 自动调度。在合入默认分支之前：
-  - 推送或向 `release/union-2` 提交 PR 会直接触发 `push` / `pull_request` 工作流执行；
-  - 任意分支的本地复现、单组单平台重跑和候选全矩阵校验均可通过下方本地 CLI 1:1 复现。
+集成分支 `release/union-2` 上的直接提交和以它为目标的内部 PR 分别使用推送前提交和 PR 基准提交计算差异。PR 报告绑定实际检出的合并 SHA。集成分支推送带有候选标记时执行完整矩阵。工作流不会写入 `main`。在默认分支收录工作流之前，`workflow_dispatch` 和 `schedule` 暂不可用。
+
+### 单组单平台远端重跑
+
+有推送权限的维护者可以将已集成的提交推送到专用分支 `gpt/ci-check/<组名>/<平台>`。组名可选 `basic-core`、`basic-plugins`、`performance` 或 `security`。例如在确认本地远程跟踪分支已更新后，为集成分支当前提交单独复跑 macOS arm64 安全组，可执行以下命令。
+
+```sh
+git push origin refs/remotes/origin/release/union-2:refs/heads/gpt/ci-check/security/macos-arm64
+```
+
+工作流用 Git 校验该 SHA 已在集成分支历史中，拒绝未知组、未知平台和未集成提交。计划记录 `event=push`、`mode=manual` 与一个必测单元。相同 SHA 已存在于这个分支时，可在 Actions 中重跑原作业。专用分支不改变集成分支 push 或 PR 的必测范围。验收时分别保留单项重跑与全量候选的运行链接。
 
 ## 安全与结果核验约束
 
-- **最小权限**：工作流顶层固定 `permissions: { contents: read }`，无任何写权限、发布密钥或 Release 步骤。
+- **最小权限**：工作流顶层固定 `permissions: { contents: read }`，所有检出都关闭凭据持久化，无任何写权限、发布密钥或 Release 步骤。
 - **依赖冻结与缓存隔离**：统一使用 `pnpm install --frozen-lockfile --ignore-scripts`，缓存键按 `runner.os + runner.arch + group + hashFiles('pnpm-lock.yaml')` 隔离，禁止跨组污染。
 - **并行与失败保留**：矩阵固定 `fail-fast: false` 与 `max-parallel: 3`，单组或单平台失败不会取消兄弟组证据采集。
 - **防假绿校验（`scripts/ci/summarize.mjs`）**：
   - 每个报告自动脱敏用户家目录路径与类密钥文本，并写入规范化 JSON 的 `reportSha256` 摘要和 `commitSha`；
   - 汇总阶段逐一核对全部预期已实现任务：任一必需任务若为失败、跳过、取消、缺报告、摘要篡改、提交 SHA 不符，或待实现组被篡改标记为通过，汇总脚本均以非零码退出；
-  - `performance`（#119）与 `security`（#120）以及 Windows 上的 POSIX 专属检查均单独列明原因，永不计入通过数。
+  - 性能作业在同一运行器的两个并列目录中构建基线和候选，复用 Node、Python 和 Chromium，并核对基线 SHA 与两份原始记录的摘要。缺少可比基线时保留 `unjudged` 趋势，不能满足必测项。Windows 上的 POSIX 专属检查仍逐项列出排除原因。
+  - 失败时作业摘要仍保留错误码、分组与平台。完整候选固定为 12 个单元，手动计划或截短的 `--full-plan` 无法缩小验收范围。
 
 ## 本地复现命令
 
@@ -116,11 +125,7 @@ node scripts/ci/select-groups.mjs --event workflow_dispatch --mode manual --grou
 node scripts/ci/summarize.mjs --plan /tmp/ci-trial/plan.json --reports-dir /tmp/ci-trial --markdown-out /tmp/ci-trial/summary.md
 ```
 
-## 后续路线图（Pending 组与汇总演进）
-
-- [#119](https://github.com/Phenol1145/Union/issues/119)（`performance`）：接入可比环境下的基线/候选性能基准测试，完成后将 `groups.json` 中 `performance.status` 切换为 `implemented` 并在工作流中挂载对应任务。
-- [#120](https://github.com/Phenol1145/Union/issues/120)（`security`）：接入权限边界、凭据脱敏、包完整性与故障恢复测试套件。
-- [#122](https://github.com/Phenol1145/Union/issues/122)：统一结构化验收报告与证据归档格式，可直接消费 `scripts/ci/run-group.mjs` 与 `scripts/ci/summarize.mjs` 输出的 JSON 与 SHA-256 摘要。
+[完整候选验证指南](./ci-candidate-acceptance.md) 包含本地配对性能检查、复跑与证据汇总命令。单独验证编排与错误注入时可执行 `node --test --test-skip-pattern="live local execution" scripts/ci/select-groups.test.mjs scripts/ci/candidate-gate.test.mjs`，这会跳过实际运行四组的较慢用例。
 
 ## 已知限制与回退方式
 
@@ -131,3 +136,5 @@ node scripts/ci/summarize.mjs --plan /tmp/ci-trial/plan.json --reports-dir /tmp/
 - **回退方式**：
   - 本次改动完全隔离于 `.github/workflows/ci-groups.yml`、`scripts/ci/` 和 `docs/guide/ci-groups.md`，未修改 `package.json`、`pnpm-lock.yaml` 或任何运行时包。
   - 如需停用或回退，直接执行 `git revert <commit-sha>` 或删除上述文件即可，不影响任何引擎、网关或插件构建与运行。
+
+三平台的 `basic/plugins` 包含 `dynamic-gateway`，运行单宿主动态视图的 #256 回归测试。完整 VSIX 的真实宿主安装和重启另见[单宿主动态视图](./single-host-dynamic-views.md)。

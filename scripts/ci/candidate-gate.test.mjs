@@ -42,6 +42,11 @@ function makeRichGroupReport(manifest, groupId, platform, overrides = {}) {
       testsSkipped: 0,
       testsCancelled: 0,
       outputExcerpt: '',
+      ...(c.kind === 'perf-runner' ? {
+        verdict: 'passed', baselineStatus: 'established',
+        baselineSha: '53c641341259bf9667e75bc7ac3297b9bbf53066',
+        baselineReportSha256: 'a'.repeat(64), perfReportSha256: 'b'.repeat(64),
+      } : {}),
     }));
 
   const checks = overrides.checks ?? applicableChecks;
@@ -238,6 +243,54 @@ test('positive control: full 3-platform candidate reports + reruns + all 3 evide
   assert.equal(perfMac.runCount, 2);
   assert.equal(perfMac.runDigests.length, 2);
   assert.match(renderCandidateSummaryMarkdown(res), /canPublishRelease=false/);
+});
+
+test('strict verification rejects unjudged, stale or missing paired performance evidence even if rehashed as passed', (t) => {
+  const manifest = loadManifest();
+  const dir = makeTempDir(t);
+  const plan = selectGroups({ mode: 'manual', group: 'performance', platform: 'macos-arm64', sha: TEST_SHA });
+  for (const mutation of [
+    { verdict: 'unjudged' }, { baselineStatus: 'unjudged' }, { verdict: 'failed' },
+    { baselineSha: ALT_SHA }, { baselineReportSha256: null }, { perfReportSha256: 'short' },
+  ]) {
+    const report = makeRichGroupReport(manifest, 'performance', 'macos-arm64');
+    Object.assign(report.checks.find(c => c.id === 'performance-runner'), mutation);
+    report.reportSha256 = computeReportDigest(report);
+    writeFileSync(join(dir, 'report-performance-macos-arm64.json'), JSON.stringify(report));
+    const result = verifyReports({ plan, reportsDir: dir, manifest, strictCandidate: true });
+    assert.equal(result.ok, false, JSON.stringify(mutation));
+    assert.ok(result.violations.some(v => v.code === 'PERFORMANCE_BASELINE_INVALID'));
+  }
+});
+
+test('wrong plan SHA and truncated candidate matrix fail even when every remaining report passes', (t) => {
+  const manifest = loadManifest();
+  const dir = makeTempDir(t);
+  const plan = selectGroups({ mode: 'candidate', group: 'all', platform: 'all', sha: TEST_SHA });
+  for (const platform of plan.platforms) writeFullReportsForPlatform(dir, manifest, platform);
+  for (const [change, code] of [
+    [{ sha: ALT_SHA }, 'PLAN_SHA_MISMATCH'],
+    [{ expectedJobs: plan.expectedJobs.slice(0, -1) }, 'INCOMPLETE_CANDIDATE_PLAN'],
+  ]) {
+    const result = verifyReports({ plan: { ...plan, ...change }, reportsDir: dir, expectedSha: TEST_SHA, manifest });
+    assert.equal(result.ok, false, code);
+    assert.ok(result.violations.some(v => v.code === code));
+  }
+});
+
+test('a one-platform plan cannot replace the full matrix in the candidate gate', (t) => {
+  const manifest = loadManifest();
+  const dir = makeTempDir(t);
+  writeFullReportsForPlatform(dir, manifest, 'macos-arm64');
+  const plan = selectGroups({ mode: 'manual', group: 'all', platform: 'macos-arm64', sha: TEST_SHA });
+  for (const fullMatrixPlan of [undefined, plan]) {
+    const result = verifyCandidateGate({ plan, fullMatrixPlan, reportsDir: dir, manifest, evidence: makeValidEvidence() });
+    assert.equal(result.ok, false);
+    assert.equal(result.executedPlanPassed, true);
+    assert.equal(result.fullMatrixReady, false);
+    assert.equal(result.statusCounts.not_run, 8);
+    if (fullMatrixPlan) assert.ok(result.violations.some(v => v.code === 'INCOMPLETE_CANDIDATE_PLAN'));
+  }
 });
 
 test('fault injection 1: empty report ({} and zero checks/tests) must fail with EMPTY_REPORT', (t) => {

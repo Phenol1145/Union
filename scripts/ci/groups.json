@@ -359,6 +359,13 @@
           ]
         },
         {
+          "id": "dynamic-gateway",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "testNamePattern": "#256",
+          "files": ["vscode-union/test/dynamicViews.test.mjs"]
+        },
+        {
           "id": "plugin-integration",
           "kind": "node-test",
           "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
@@ -384,6 +391,7 @@
       "kind": "leaf",
       "status": "implemented",
       "trackingIssue": 119,
+      "baselineSha": "53c641341259bf9667e75bc7ac3297b9bbf53066",
       "dependsOn": ["basic/core"],
       "description": "Comparable baseline vs candidate performance benchmarks, quantiles, memory & regression gate (#119)",
       "buildFilters": ["./packages/*", "!@uni/operation-entries"],
@@ -401,7 +409,7 @@
           "id": "performance-runner",
           "kind": "perf-runner",
           "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
-          "timeoutMs": 180000,
+          "timeoutMs": 300000,
           "files": [
             "scripts/ci/perf/run-perf.mjs"
           ]

@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - release/union-2
+      - 'gpt/ci-check/*/*'
   pull_request:
     branches:
       - release/union-2
@@ -32,7 +33,7 @@ on:
           - macos-arm64
           - windows-x64
       mode:
-        description: 'Execution mode (candidate disables auto-cancellation)'
+        description: 'Candidate runs all groups and platforms without auto-cancellation'
         required: true
         default: 'manual'
         type: choice
@@ -78,6 +79,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v4
@@ -108,7 +110,11 @@ jobs:
           if [ "$EVENT_NAME" = "pull_request" ]; then
             ARGS+=(--mode diff --base "$PR_BASE_SHA" --head "$HEAD_SHA")
           elif [ "$EVENT_NAME" = "push" ]; then
-            if git log -1 --format=%B | grep -Fxq 'Union-Candidate: 2.1'; then
+            if [[ "$GITHUB_REF" == refs/heads/gpt/ci-check/* ]]; then
+              # Only a separate ref at an integrated commit can select one job.
+              git merge-base --is-ancestor "$HEAD_SHA" refs/remotes/origin/release/union-2
+              ARGS+=(--rerun-ref "$GITHUB_REF")
+            elif git log -1 --format=%B | grep -Fxq 'Union-Candidate: 2.1'; then
               ARGS+=(--mode candidate --group all --platform all)
             else
               ARGS+=(--mode diff --base "$PUSH_BEFORE_SHA" --head "$HEAD_SHA")
@@ -142,6 +148,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v4
@@ -217,6 +225,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v4
@@ -293,15 +303,31 @@ jobs:
       - basic-core
     if: always() && needs.plan.outputs.run_performance == 'true' && needs.plan.result == 'success' && needs.basic-core.result != 'cancelled'
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 30
+    env:
+      UNION_PERF_BASELINE_SHA: '53c641341259bf9667e75bc7ac3297b9bbf53066'
+    defaults:
+      run:
+        shell: bash
+        working-directory: candidate
     strategy:
       fail-fast: false
       max-parallel: 3
       matrix:
         include: ${{ fromJson(needs.plan.outputs.performance_matrix) }}
     steps:
-      - name: Checkout repository
+      - name: Checkout candidate
         uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+
+      - name: Checkout pinned performance baseline
+        uses: actions/checkout@v4
+        with:
+          path: baseline
+          ref: ${{ env.UNION_PERF_BASELINE_SHA }}
+          persist-credentials: false
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v4
@@ -312,6 +338,7 @@ jobs:
         uses: pnpm/action-setup@v4
         with:
           version: 11.23.0
+          package_json_file: candidate/package.json
 
       - name: Resolve pnpm store path
         id: pnpm-store
@@ -321,20 +348,36 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
-          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-performance-${{ hashFiles('pnpm-lock.yaml') }}
+          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-performance-${{ hashFiles('candidate/pnpm-lock.yaml', 'baseline/pnpm-lock.yaml') }}
           restore-keys: |
             pnpm-store-${{ runner.os }}-${{ runner.arch }}-performance-
 
-      - name: Install workspace dependencies (frozen, no lifecycle scripts)
-        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Setup Python for both browser measurements
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
-      - name: Build workspace packages & workbench dist
+      - name: Install Chromium for both measurements
         run: |
-          pnpm --filter './packages/*' --filter '!@uni/operation-entries' -r run build
-          pnpm --filter @uni/unimap-desktop build
+          python -m pip install playwright==1.63.0
+          python -m playwright install chromium
+
+      - name: Build pinned baseline and candidate in separate checkouts
+        run: |
+          for checkout in ../baseline .; do
+            (
+              cd "$checkout"
+              pnpm install --frozen-lockfile --ignore-scripts
+              pnpm --filter './packages/*' --filter '!@uni/operation-entries' -r run build
+              pnpm --filter @uni/unimap-desktop build
+              git diff --quiet HEAD --
+            )
+          done
 
       - name: Run performance checks
         env:
+          UNION_PERF_BASELINE_ROOT: ${{ github.workspace }}/baseline
+          UNION_PERF_REQUIRE_BROWSER: '1'
           TARGET_PLATFORM: ${{ matrix.platform }}
           COMMIT_SHA: ${{ needs.plan.outputs.sha }}
           CI_LOG_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -347,9 +390,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ci-report-performance-${{ matrix.platform }}
-          path: ci-reports/report-*.json
+          path: candidate/ci-reports/report-*.json
           retention-days: 14
-          if-no-files-found: warn
+          if-no-files-found: error
 
       - name: Upload performance benchmark evidence
         if: always()
@@ -357,10 +400,10 @@ jobs:
         with:
           name: ci-perf-evidence-${{ matrix.platform }}
           path: |
-            ci-reports/perf-benchmark-*.json
-            ci-reports/perf-summary-*.md
+            candidate/ci-reports/perf-benchmark-*.json
+            candidate/ci-reports/perf-summary-*.md
           retention-days: 14
-          if-no-files-found: ignore
+          if-no-files-found: error
 
   security:
     name: security (${{ matrix.platform }})
@@ -379,6 +422,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v4
@@ -446,6 +491,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v4
@@ -503,6 +550,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v4
@@ -524,7 +573,7 @@ jobs:
 
       - name: Verify required reports, SHA-256 digests and commit SHA
         env:
-          EXPECTED_SHA: ${{ needs.plan.outputs.sha || github.sha }}
+          EXPECTED_SHA: ${{ github.sha }}
           PLAN_RESULT: ${{ needs.plan.result }}
           CORE_RESULT: ${{ needs.basic-core.result }}
           PLUGINS_RESULT: ${{ needs.basic-plugins.result }}
@@ -547,6 +596,7 @@ jobs:
           if [ "$RUN_PENDING" = "true" ]; then
             EXTRA_ARGS+=(--require-pending-reports)
           fi
+          status=0
           node scripts/ci/summarize.mjs \
             --plan ci-plan/plan.json \
             --reports-dir ci-reports \
@@ -556,8 +606,9 @@ jobs:
             --job-statuses "$JOB_STATUSES" \
             --out ci-summary/summary.json \
             --markdown-out ci-summary/summary.md \
-            "${EXTRA_ARGS[@]}"
+            "${EXTRA_ARGS[@]}" || status=$?
           cat ci-summary/summary.md >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
       - name: Upload verified summary
         if: always()

@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statS
 import { basename, dirname, join, resolve } from 'node:path';
 
 import { computeReportDigest } from './run-group.mjs';
-import { DEFAULT_MANIFEST_PATH, loadManifest } from './select-groups.mjs';
+import { DEFAULT_MANIFEST_PATH, loadManifest, selectGroups } from './select-groups.mjs';
 
 const DEFAULT_CI_WORKFLOW_URL = 'https://github.com/Phenol1145/Union/actions/workflows/ci-groups.yml';
 
@@ -102,6 +102,7 @@ export function validateReportChecksAndSummary(
   let actualChecksTotal = 0;
   let actualChecksPassed = 0;
   let actualChecksFailed = 0;
+  let actualChecksUnjudged = 0;
   let actualChecksSkipped = 0;
   let actualTestsTotal = 0;
   let actualTestsPassed = 0;
@@ -140,6 +141,7 @@ export function validateReportChecksAndSummary(
 
       actualChecksTotal += 1;
       if (chk.status === 'passed') actualChecksPassed += 1;
+      else if (chk.status === 'unjudged') actualChecksUnjudged += 1;
       else actualChecksFailed += 1;
       if (chk.status === 'skipped') actualChecksSkipped += 1;
       actualTestsTotal += Number.isFinite(chkTestsTotal) ? chkTestsTotal : 0;
@@ -149,6 +151,15 @@ export function validateReportChecksAndSummary(
       actualTestsCancelled += Number.isFinite(chkTestsCancelled) ? chkTestsCancelled : 0;
 
       const diag = chk.outputExcerpt || chk.reason || `${chk.id} status=${chk.status}`;
+      const benchmark = job.group === 'performance' && chk.id === 'performance-runner';
+      if (benchmark && chk.status === 'passed' && (chk.verdict !== 'passed' || chk.baselineStatus !== 'established' ||
+        (requireManifestChecks && (chk.baselineSha !== manifest.groups.performance.baselineSha ||
+          !/^[0-9a-f]{64}$/.test(chk.baselineReportSha256) || !/^[0-9a-f]{64}$/.test(chk.perfReportSha256))))) {
+        jobViolations.push({
+          code: 'PERFORMANCE_BASELINE_INVALID', group: job.group, platform: job.platform, checkId: chk.id,
+          detail: 'A passing benchmark requires a valid comparison and verified paired digests for the pinned baseline.',
+        });
+      }
       if (chk.status === 'cancelled' || chkTestsCancelled > 0) {
         jobViolations.push({
           code: 'CHECK_CANCELLED',
@@ -158,6 +169,11 @@ export function validateReportChecksAndSummary(
           detail: `Subcheck "${chk.id}" was cancelled`,
         });
         failingChecks.push({ checkId: chk.id, step: chk.kind || 'check', status: 'cancelled', diagnostic: diag });
+      } else if (benchmark && chk.status === 'unjudged') {
+        jobViolations.push({
+          code: 'PERFORMANCE_UNJUDGED', group: job.group, platform: job.platform, checkId: chk.id,
+          detail: `Trend recorded without a comparable baseline: ${diag}`,
+        });
       } else if (chk.status === 'missing_env') {
         jobViolations.push({
           code: 'MISSING_ENV',
@@ -252,6 +268,7 @@ export function validateReportChecksAndSummary(
     if (s.checksTotal !== actualChecksTotal) mismatches.push(`summary.checksTotal=${s.checksTotal} != checks=${actualChecksTotal}`);
     if (s.checksPassed !== actualChecksPassed) mismatches.push(`summary.checksPassed=${s.checksPassed} != checks=${actualChecksPassed}`);
     if (s.checksFailed !== actualChecksFailed) mismatches.push(`summary.checksFailed=${s.checksFailed} != checks=${actualChecksFailed}`);
+    if ((s.checksUnjudged ?? 0) !== actualChecksUnjudged) mismatches.push(`summary.checksUnjudged=${s.checksUnjudged} != checks=${actualChecksUnjudged}`);
     if (s.testsTotal !== actualTestsTotal) mismatches.push(`summary.testsTotal=${s.testsTotal} != checks=${actualTestsTotal}`);
     if (s.testsPassed !== actualTestsPassed) mismatches.push(`summary.testsPassed=${s.testsPassed} != checks=${actualTestsPassed}`);
     if (s.testsFailed !== actualTestsFailed) mismatches.push(`summary.testsFailed=${s.testsFailed} != checks=${actualTestsFailed}`);
@@ -316,6 +333,28 @@ export function validateReportChecksAndSummary(
   return { jobViolations, failingChecks, notApplicableEntries };
 }
 
+export function validatePlan(plan, sha, full = null) {
+  const violations = [];
+  if (plan.sha !== sha) {
+    violations.push({
+      code: 'PLAN_SHA_MISMATCH', group: 'plan', platform: '*',
+      detail: `Plan commit "${plan.sha}" does not match expected "${sha}"`,
+    });
+  }
+  if (full) {
+    const jobs = Array.isArray(plan.expectedJobs) ? plan.expectedJobs : [];
+    for (const { group, platform } of full.expectedJobs) {
+      if (!jobs.some(j => j?.group === group && j.platform === platform && j.status === 'implemented' && j.required === true)) {
+        violations.push({
+          code: 'INCOMPLETE_CANDIDATE_PLAN', group, platform,
+          detail: `Candidate plan omitted a required job for ${group} on ${platform}`,
+        });
+      }
+    }
+  }
+  return violations;
+}
+
 export function verifyReports({
   plan,
   reportsDir,
@@ -338,7 +377,8 @@ export function verifyReports({
   const manifest = explicitManifest || tryLoadDefaultManifest();
   const ciWorkflowUrl = manifest?.candidateGate?.ciWorkflowUrl || DEFAULT_CI_WORKFLOW_URL;
 
-  const violations = [];
+  const full = plan.mode === 'candidate' ? selectGroups({ mode: 'candidate', manifest, sha }) : null;
+  const violations = validatePlan(plan, sha, full);
   const implementedPassed = [];
   const implementedFailed = [];
   const pending = [];
@@ -663,6 +703,9 @@ export function verifyReports({
           platform: job.platform,
           detail: `Implemented job ${job.group} on ${job.platform} reported status "pending"`,
         });
+      } else if (report.status === 'unjudged' && job.group === 'performance' && report.passed === false &&
+        report.checks?.some(c => c.id === 'performance-runner' && c.status === 'unjudged')) {
+        // The subcheck supplies the reason. An unjudged result cannot satisfy a required job.
       } else if (report.status !== 'passed' || report.passed !== true || (typeof report.exitCode === 'number' && report.exitCode !== 0)) {
         jobViolations.push({
           code: 'JOB_FAILED',
@@ -683,7 +726,7 @@ export function verifyReports({
       const testsCancelled = s.testsCancelled ?? 0;
 
       if (!(checksTotal > 0) || !(testsTotal > 0) || !(checksPassed > 0) || !(testsPassed > 0)) {
-        if (!['cancelled', 'skipped', 'missing_env', 'not_applicable', 'not_run', 'pending', 'failed'].includes(report.status)) {
+        if (!['cancelled', 'skipped', 'missing_env', 'not_applicable', 'not_run', 'pending', 'failed', 'unjudged'].includes(report.status)) {
           jobViolations.push({
             code: 'EMPTY_REPORT',
             group: job.group,
@@ -768,6 +811,8 @@ export function verifyReports({
           cellStatus = 'not_applicable';
         } else if (report.status === 'not_run') {
           cellStatus = 'not_run';
+        } else if (!isDuplicate && report.status === 'unjudged' && jobViolations.every(v => v.code === 'PERFORMANCE_UNJUDGED')) {
+          cellStatus = 'unjudged';
         } else {
           cellStatus = 'failed';
         }
@@ -917,6 +962,7 @@ export function verifyReports({
 
   const statusCounts = {
     passed: matrixCells.filter(c => c.status === 'passed').length,
+    unjudged: matrixCells.filter(c => c.status === 'unjudged').length,
     failed: matrixCells.filter(c => c.status === 'failed').length,
     not_run: matrixCells.filter(c => c.status === 'not_run').length,
     cancelled: matrixCells.filter(c => c.status === 'cancelled').length,
@@ -998,7 +1044,7 @@ export function renderSummaryMarkdown(result) {
     `- **Event / Mode**: \`${result.event}\` / \`${result.mode}\``,
     `- **Release Coupling**: \`canPublishRelease=${result.canPublishRelease}\`, \`autoPublishBlocked=${result.autoPublishBlocked}\``,
     `- **Implemented Jobs Passed**: ${result.implementedPassed.length} / ${result.implementedExpected}`,
-    `- **Status Counts**: passed=${sc.passed ?? result.implementedPassed.length}, failed=${sc.failed ?? result.implementedFailed.length}, not_run=${sc.not_run ?? 0}, cancelled=${sc.cancelled ?? 0}, missing_env=${sc.missing_env ?? 0}, not_applicable=${sc.not_applicable ?? result.notApplicable.length}`,
+    `- **Status Counts**: passed=${sc.passed ?? result.implementedPassed.length}, failed=${sc.failed ?? result.implementedFailed.length}, unjudged=${sc.unjudged ?? 0}, not_run=${sc.not_run ?? 0}, cancelled=${sc.cancelled ?? 0}, missing_env=${sc.missing_env ?? 0}, not_applicable=${sc.not_applicable ?? result.notApplicable.length}`,
     `- **Aggregated Totals**: runs=${tot.runCount ?? result.implementedPassed.length}, checks=${tot.checksTotal ?? 0}, tests=${tot.testsTotal ?? 0}, failedTests=${tot.failedTests ?? 0}, skippedTests=${tot.skippedTests ?? 0}, durationMs=${tot.durationMs ?? 0}`,
     `- **Summary SHA-256**: \`${result.summarySha256 || 'n/a'}\``,
     `- **CI Workflow / Log URL**: ${result.logUrl || result.ciWorkflowUrl || DEFAULT_CI_WORKFLOW_URL}`,

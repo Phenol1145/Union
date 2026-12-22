@@ -139,7 +139,7 @@ export function selectGroups(options = {}) {
   }
 
   const sha = options.sha || resolveGitSha(options.cwd || process.cwd());
-  const requestedPlatform = options.platform || null;
+  const requestedPlatform = mode === 'candidate' ? 'all' : options.platform || null;
   const platforms = resolvePlatforms(manifest, mode, requestedPlatform);
 
   const selectedLeafSet = new Set();
@@ -155,7 +155,7 @@ export function selectGroups(options = {}) {
     }
   };
 
-  let requestedGroup = options.group || null;
+  let requestedGroup = mode === 'candidate' ? 'all' : options.group || null;
   let changedFiles = [];
 
   if (mode === 'diff') {
@@ -344,6 +344,9 @@ function parseArgs(argv) {
       case '--mode':
         opts.mode = next();
         break;
+      case '--rerun-ref':
+        opts.rerunRef = next();
+        break;
       case '--group':
         opts.group = next();
         break;
@@ -400,6 +403,17 @@ if (import.meta.main) {
   try {
     const opts = parseArgs(process.argv.slice(2));
     const cwd = opts.cwd || process.cwd();
+    if (opts.rerunRef !== undefined) {
+      const manifest = loadManifest(opts.manifestPath);
+      const match = /^refs\/heads\/gpt\/ci-check\/([^/]+)\/([^/]+)$/.exec(opts.rerunRef);
+      const leaf = Object.values(manifest.groups).find(g => g.kind === 'leaf' && g.slug === match?.[1]);
+      if (opts.event !== 'push' || !leaf || !Object.hasOwn(manifest.platforms, match[2])) {
+        throw new Error('A rerun requires a push to gpt/ci-check/<leaf slug>/<platform>');
+      }
+      opts.mode = 'manual';
+      opts.group = leaf.id;
+      opts.platform = match[2];
+    }
     let files = opts.files;
     let diffUnavailable = false;
 

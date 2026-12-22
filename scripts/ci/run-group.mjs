@@ -190,6 +190,10 @@ function runCheck(check, cwd, options = {}) {
   if (check.kind === 'node-test') {
     const childEnv = { ...process.env };
     delete childEnv.NODE_TEST_CONTEXT;
+    // Unit tests own their fixtures. Only perf-runner receives the CI pair.
+    delete childEnv.UNION_PERF_BASELINE_ROOT;
+    delete childEnv.UNION_PERF_BASELINE_SHA;
+    delete childEnv.UNION_PERF_REQUIRE_BROWSER;
     const isCoreInt = check.id === 'core-integration';
     const isPluginInt = check.id === 'plugin-integration';
     const evidenceTempDir = (isCoreInt || isPluginInt) && !outDir ? mkdtempSync(join(tmpdir(), 'union-ci-ev-')) : null;
@@ -215,7 +219,8 @@ function runCheck(check, cwd, options = {}) {
       const timeoutMs = Number.isSafeInteger(check.timeoutMs) && check.timeoutMs > 0 ? check.timeoutMs : 120000;
       const res = spawnSync(
         process.execPath,
-        ['--test', '--test-reporter=tap', ...check.files],
+        ['--test', '--test-reporter=tap',
+          ...(check.testNamePattern ? ['--test-name-pattern', check.testNamePattern] : []), ...check.files],
         { cwd, env: childEnv, encoding: 'utf8', timeout: timeoutMs },
       );
       const durationMs = Date.now() - startedAt;
@@ -359,37 +364,60 @@ function runCheck(check, cwd, options = {}) {
       : join(tempDir, 'perf-summary.md');
     try {
       if (outDir) mkdirSync(outDir, { recursive: true });
+      const baselineSha = childEnv.UNION_PERF_BASELINE_SHA;
+      const paired = Boolean(baselineSha || childEnv.UNION_PERF_BASELINE_ROOT);
       const res = spawnSync(
         process.execPath,
-        [check.files[0], '--sha', sha, '--out', perfOut, '--markdown-out', perfMd, '--json'],
-        { cwd, env: childEnv, encoding: 'utf8', timeout: timeoutMs },
+        [check.files[0], '--sha', sha, '--out', perfOut, '--markdown-out', perfMd, '--json', ...(paired ? ['--require-baseline'] : [])],
+        { cwd, env: childEnv, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 },
       );
       const durationMs = Date.now() - startedAt;
       let parsed = null;
       try {
-        if (res.stdout && res.stdout.trim()) parsed = JSON.parse(res.stdout.trim());
+        const file = JSON.parse(readFileSync(perfOut, 'utf8'));
+        const stdout = JSON.parse(res.stdout);
+        if (file.reportSha256 === computeReportDigest(file) && file.reportSha256 === computeReportDigest(stdout)) {
+          parsed = file;
+        }
       } catch {
         parsed = null;
       }
       const scenariosCount = parsed?.scenarios ? Object.keys(parsed.scenarios).length : 0;
-      const ok = res.status === 0 && parsed?.passed === true && scenariosCount > 0;
-      const combined = `${res.stdout || ''}\n${res.stderr || ''}`.trim();
+      const baseline = parsed?.baselineReport;
+      const valid = parsed?.commitSha === sha && parsed.platform === platform && scenariosCount > 0;
+      const validPair = !paired || (baselineSha && childEnv.UNION_PERF_BASELINE_ROOT &&
+        parsed?.baselineSha === baselineSha && baseline?.commitSha === baselineSha &&
+        baseline.platform === platform && baseline.reportSha256 === computeReportDigest(baseline));
+      const rendered = childEnv.UNION_PERF_REQUIRE_BROWSER !== '1' || [baseline, parsed].every(
+        sample => sample?.scenarios?.['workbench-startup']?.browserRender?.status === 'passed',
+      );
+      const unjudged = valid && validPair && parsed.verdict === 'unjudged' && parsed.baselineStatus === 'unjudged' &&
+        (paired ? res.status === 1 && parsed.passed === false : res.status === 0 && parsed.passed === null);
+      const ok = res.status === 0 && valid && validPair && rendered && parsed.passed === true &&
+        parsed.verdict === 'passed' && parsed.baselineStatus === 'established';
+      const diagnostic = !valid ? res.error?.message || res.stderr || 'Missing or invalid benchmark evidence'
+        : !validPair ? 'Missing or invalid paired baseline evidence'
+        : unjudged ? parsed.baselineReason || 'No comparable baseline'
+        : !rendered ? 'Missing Chromium render for baseline or candidate'
+        : res.stderr || JSON.stringify(parsed.comparison?.regressions || 'Invalid performance verdict');
       return {
         id: check.id,
         kind: check.kind,
         files: check.files,
-        status: ok ? 'passed' : 'failed',
+        status: ok ? 'passed' : unjudged ? 'unjudged' : 'failed',
         exitCode: res.status ?? 1,
         durationMs,
         testsTotal: scenariosCount || 1,
         testsPassed: ok ? (scenariosCount || 1) : 0,
-        testsFailed: ok ? 0 : 1,
+        testsFailed: ok || unjudged ? 0 : 1,
         testsSkipped: 0,
         testsCancelled: 0,
         baselineStatus: parsed?.baselineStatus || 'unknown',
+        baselineSha: parsed?.baselineSha || null,
+        baselineReportSha256: baseline?.reportSha256 || null,
         verdict: parsed?.verdict || (ok ? 'passed' : 'failed'),
         perfReportSha256: parsed?.reportSha256 || null,
-        outputExcerpt: ok ? '' : sanitizeText(combined, [cwd]).slice(-2500),
+        outputExcerpt: ok ? '' : sanitizeText(diagnostic, [cwd, childEnv.UNION_PERF_BASELINE_ROOT]).slice(-2500),
       };
     } finally {
       if (tempDir) rmSync(tempDir, { recursive: true, force: true });
@@ -535,7 +563,8 @@ function runLeafGroup({ manifest, groupId, platform, sha, outDir, build, cwd, lo
     }
 
     const checksPassed = checks.filter(c => c.status === 'passed').length;
-    const checksFailed = checks.filter(c => c.status !== 'passed').length;
+    const checksUnjudged = checks.filter(c => c.status === 'unjudged').length;
+    const checksFailed = checks.length - checksPassed - checksUnjudged;
     const testsTotal = checks.reduce((sum, c) => sum + (c.testsTotal || 0), 0);
     const testsPassed = checks.reduce((sum, c) => sum + (c.testsPassed || 0), 0);
     const testsFailed = checks.reduce((sum, c) => sum + (c.testsFailed || 0), 0);
@@ -553,7 +582,8 @@ function runLeafGroup({ manifest, groupId, platform, sha, outDir, build, cwd, lo
         diagnostic: c.outputExcerpt || `${c.id} finished with status "${c.status}" (exit=${c.exitCode ?? 1})`,
       }));
 
-    const passed = checksFailed === 0 && checksPassed > 0 && testsFailed === 0 && testsSkipped === 0;
+    const clean = checksFailed === 0 && testsFailed === 0 && testsSkipped === 0;
+    const passed = clean && checksPassed > 0 && checksUnjudged === 0;
     const durationMs = Date.now() - t0;
 
     reportBase = {
@@ -566,7 +596,7 @@ function runLeafGroup({ manifest, groupId, platform, sha, outDir, build, cwd, lo
       runner,
       hostPlatform,
       commitSha: sha,
-      status: passed ? 'passed' : 'failed',
+      status: passed ? 'passed' : clean && checksUnjudged ? 'unjudged' : 'failed',
       passed,
       runCount: 1,
       checksTotal: checks.length,
@@ -588,6 +618,7 @@ function runLeafGroup({ manifest, groupId, platform, sha, outDir, build, cwd, lo
         checksTotal: checks.length,
         checksPassed,
         checksFailed,
+        checksUnjudged,
         checksNotApplicable: notApplicable.length,
         testsTotal,
         testsPassed,
@@ -653,9 +684,10 @@ export function runGroup(options) {
 
   const hasFailed = reports.some(r => r.status === 'failed');
   const hasPending = reports.some(r => r.status === 'pending');
-  const ok = !hasFailed && (!options.failOnPending || !hasPending);
+  const hasUnjudged = reports.some(r => r.status === 'unjudged');
+  const ok = !hasFailed && !hasUnjudged && (!options.failOnPending || !hasPending);
 
-  return { ok, hasFailed, hasPending, reports, reportPaths };
+  return { ok, hasFailed, hasPending, hasUnjudged, reports, reportPaths };
 }
 
 function parseArgs(argv) {
@@ -720,11 +752,15 @@ if (import.meta.main) {
           `[${r.status.toUpperCase()}] ${r.group} (${r.platform}) checks=${s.checksPassed}/${s.checksTotal} (na=${s.checksNotApplicable}) tests=${s.testsPassed}/${s.testsTotal} failed=${s.testsFailed} skipped=${s.testsSkipped} duration=${r.durationMs}ms sha256=${r.reportSha256.slice(0, 12)}\n`,
         );
         for (const c of r.checks.filter(x => x.status !== 'passed')) {
+          if (c.status === 'unjudged') {
+            process.stdout.write(`  UNJUDGED ${c.id}: ${c.outputExcerpt}\n`);
+            continue;
+          }
           process.stderr.write(`  FAILED check ${c.id} (exit=${c.exitCode}):\n${c.outputExcerpt}\n`);
         }
       }
     }
-    if (result.hasFailed) process.exitCode = 1;
+    if (result.hasFailed || (result.hasUnjudged && process.env.UNION_PERF_BASELINE_SHA)) process.exitCode = 1;
     else if (opts.failOnPending && result.hasPending) process.exitCode = 2;
   } catch (error) {
     process.stderr.write(`run-group error: ${error.message}\n`);

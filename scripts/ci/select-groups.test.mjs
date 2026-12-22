@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse } from 'yaml';
 
 import { getChangedFilesFromGit, loadManifest, selectGroups, writeGitHubOutputs } from './select-groups.mjs';
 import { computeReportDigest, detectCurrentPlatform, runGroup, sanitizeText } from './run-group.mjs';
@@ -50,6 +51,9 @@ test('manifest defines required groups, platforms, modes and pending metadata', 
   assert.ok(manifest.groups.security.checks.some(c => c.id === 'security-tests'));
   assert.ok(manifest.groups.security.checks.some(c => c.id === 'security-runner'));
   assert.ok(manifest.groups.security.checks.some(c => c.id === 'candidate-gate-tests'));
+  const dynamic = manifest.groups['basic/plugins'].checks.find(check => check.id === 'dynamic-gateway');
+  assert.equal(dynamic.testNamePattern, '#256');
+  assert.deepEqual(dynamic.platforms, Object.keys(manifest.platforms));
   assert.equal(manifest.groups.all.status, 'implemented');
   assert.equal(manifest.candidateGate.trackingIssue, 122);
   assert.equal(manifest.candidateGate.canPublishRelease, false);
@@ -495,7 +499,177 @@ test('workflow .github/workflows/ci-groups.yml satisfies security, matrix, concu
   }
 });
 
-test('live local execution: synthetic self-check + actual all 4 CI groups pass and verify via summarize.mjs', { timeout: 600000 }, (t) => {
+function runWorkflowStep(cwd, job, id, env) {
+  const workflow = parse(readFileSync(workflowPath, 'utf8'));
+  const script = workflow.jobs[job].steps.find(s => s.id === id || s.name.startsWith(id)).run;
+  return spawnSync('bash', ['-eo', 'pipefail', '-c', script], {
+    cwd,
+    env: { ...process.env, GITHUB_OUTPUT: join(cwd, 'outputs'), GITHUB_STEP_SUMMARY: join(cwd, 'summary.md'), ...env },
+    encoding: 'utf8',
+  });
+}
+
+test('actions isolate checkout credentials and pin a sibling performance baseline for every platform', () => {
+  const { jobs, on } = parse(readFileSync(workflowPath, 'utf8'));
+  assert.ok(on.push.branches.includes('gpt/ci-check/*/*'));
+  assert.deepEqual(on.pull_request.branches, ['release/union-2']);
+  for (const job of Object.values(jobs)) {
+    for (const checkout of job.steps.filter(s => s.uses?.startsWith('actions/checkout@'))) {
+      assert.equal(checkout.with?.['persist-credentials'], false);
+    }
+  }
+  const perf = jobs.performance;
+  const dirs = perf.steps.filter(s => s.uses?.startsWith('actions/checkout@')).map(s => s.with);
+  assert.deepEqual(dirs.map(d => d.path), ['candidate', 'baseline']);
+  assert.equal(dirs[1].ref, '${{ env.UNION_PERF_BASELINE_SHA }}');
+  assert.equal(perf.env.UNION_PERF_BASELINE_SHA, loadManifest().groups.performance.baselineSha);
+  assert.equal(perf.defaults.run['working-directory'], 'candidate');
+  const check = perf.steps.find(s => s.name === 'Run performance checks');
+  assert.equal(check.env.UNION_PERF_BASELINE_ROOT, '${{ github.workspace }}/baseline');
+  assert.equal(check.env.UNION_PERF_REQUIRE_BROWSER, '1');
+  for (const artifact of perf.steps.filter(s => s.uses?.startsWith('actions/upload-artifact@'))) {
+    assert.ok(artifact.with.path.trim().split('\n').every(line => line.startsWith('candidate/ci-reports/')));
+    assert.equal(artifact.with['if-no-files-found'], 'error');
+  }
+});
+
+test('dispatch candidate always covers all groups/platforms regardless of manual defaults', (t) => {
+  const cwd = makeTempDir(t);
+  mkdirSync(join(cwd, 'scripts/ci'), { recursive: true });
+  for (const file of ['select-groups.mjs', 'groups.json']) cpSync(join(ciDir, file), join(cwd, 'scripts/ci', file));
+  const result = runWorkflowStep(cwd, 'plan', 'select', {
+    EVENT_NAME: 'workflow_dispatch', HEAD_SHA: TEST_SHA, INPUT_MODE: 'candidate',
+    INPUT_GROUP: 'basic', INPUT_PLATFORM: 'linux-x64',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const plan = JSON.parse(readFileSync(join(cwd, 'ci-plan/plan.json'), 'utf8'));
+  assert.equal(plan.mode, 'candidate');
+  assert.equal(plan.expectedJobs.length, 12);
+});
+
+test('workflow reruns a single integrated group/platform without narrowing integration pushes or PRs', (t) => {
+  const cwd = makeTempDir(t);
+  const git = (...args) => {
+    const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  git('clone', '--shared', '--no-checkout', repoRoot, '.');
+  const head = git('rev-parse', 'HEAD');
+  const integration = 'refs/remotes/origin/release/union-2';
+  git('update-ref', integration, head);
+  mkdirSync(join(cwd, 'scripts/ci'), { recursive: true });
+  for (const file of ['select-groups.mjs', 'groups.json']) cpSync(join(ciDir, file), join(cwd, 'scripts/ci', file));
+  const run = (ref, event = 'push') => runWorkflowStep(cwd, 'plan', 'select', {
+    EVENT_NAME: event, GITHUB_REF: ref, HEAD_SHA: head, PR_BASE_SHA: head, PUSH_BEFORE_SHA: head,
+  });
+  const plan = () => JSON.parse(readFileSync(join(cwd, 'ci-plan/plan.json'), 'utf8'));
+  const prefix = 'refs/heads/gpt/ci-check/';
+  for (const [slug, group] of [['security', 'security'], ['performance', 'performance'], ['basic-plugins', 'basic/plugins'], ['basic-core', 'basic/core']]) {
+    const result = run(prefix + slug + '/macos-arm64');
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(plan().mode, 'manual');
+    assert.equal(plan().sha, head);
+    assert.deepEqual(plan().expectedJobs.map(j => [j.group, j.platform]), [[group, 'macos-arm64']]);
+  }
+  for (const path of ['all/linux-x64', 'security/all', 'security/bogus', 'unknown/macos-arm64', 'security/linux-x64/extra']) {
+    assert.notEqual(run(prefix + path).status, 0, path);
+  }
+  assert.equal(run('refs/heads/release/union-2').status, 0);
+  assert.ok(plan().selectedGroups.includes('basic/core') && plan().selectedGroups.includes('basic/plugins'));
+  assert.equal(run(prefix + 'security/macos-arm64', 'pull_request').status, 0);
+  assert.equal(plan().mode, 'diff');
+  assert.deepEqual(plan().selectedGroups, ['basic/core', 'basic/plugins']);
+  git('update-ref', '-d', integration);
+  assert.notEqual(run(prefix + 'security/macos-arm64').status, 0);
+});
+
+test('workflow preserves the failed summary in GitHub when a required platform report is missing', (t) => {
+  const cwd = makeTempDir(t);
+  mkdirSync(join(cwd, 'scripts/ci'), { recursive: true });
+  for (const file of ['select-groups.mjs', 'summarize.mjs', 'run-group.mjs', 'groups.json']) cpSync(join(ciDir, file), join(cwd, 'scripts/ci', file));
+  mkdirSync(join(cwd, 'ci-plan'));
+  const plan = selectGroups({ event: 'workflow_dispatch', group: 'security', platform: 'macos-arm64', sha: TEST_SHA });
+  writeFileSync(join(cwd, 'ci-plan/plan.json'), JSON.stringify(plan));
+  const step = runWorkflowStep(cwd, 'summary', 'Verify required reports', {
+    EXPECTED_SHA: TEST_SHA, PLAN_RESULT: 'success', SEC_RESULT: 'failure', CI_LOG_URL: 'local://test',
+  });
+  assert.equal(step.status, 1, step.stderr);
+  assert.match(step.stderr, /MISSING_REPORT/);
+  assert.match(readFileSync(join(cwd, 'summary.md'), 'utf8'), /MISSING_REPORT.*security.*macos-arm64/);
+});
+
+function runPerfFixture(dir, benchmark, extraEnv = {}) {
+  const path = join(dir, 'benchmark.mjs');
+  const data = JSON.stringify({ ...benchmark, reportSha256: computeReportDigest(benchmark) });
+  writeFileSync(path, `import { writeFileSync } from 'node:fs';
+    const report = ${JSON.stringify(data)};
+    writeFileSync(process.argv[process.argv.indexOf('--out') + 1], report);
+    console.log(report);
+    if (JSON.parse(report).passed === false) process.exitCode = 1;`);
+  const manifest = loadManifest();
+  manifest.groups.performance.checks = [{ id: 'performance-runner', kind: 'perf-runner', files: [path] }];
+  const manifestPath = join(dir, 'groups.json');
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  const env = { ...process.env };
+  delete env.UNION_PERF_BASELINE_ROOT;
+  delete env.UNION_PERF_BASELINE_SHA;
+  delete env.UNION_PERF_REQUIRE_BROWSER;
+  return spawnSync(process.execPath, [runCli, '--group', 'performance', '--manifest', manifestPath,
+    '--sha', TEST_SHA, '--out', dir], { env: { ...env, ...extraEnv }, encoding: 'utf8' });
+}
+
+test('paired performance rejects substituted baseline, digest and skipped browser samples', (t) => {
+  const dir = makeTempDir(t);
+  const platform = detectCurrentPlatform();
+  const baselineSha = '53c641341259bf9667e75bc7ac3297b9bbf53066';
+  const scenarios = { 'workbench-startup': { browserRender: { status: 'passed' } } };
+  const baselineReport = { platform, commitSha: baselineSha, scenarios };
+  baselineReport.reportSha256 = computeReportDigest(baselineReport);
+  const benchmark = {
+    platform, commitSha: TEST_SHA, verdict: 'passed', baselineStatus: 'established', passed: true,
+    baselineSha, baselineReport, scenarios,
+  };
+  const env = { UNION_PERF_BASELINE_ROOT: dir, UNION_PERF_BASELINE_SHA: baselineSha, UNION_PERF_REQUIRE_BROWSER: '1' };
+  const positive = runPerfFixture(dir, benchmark, env);
+  assert.equal(positive.status, 0, positive.stderr);
+  const report = JSON.parse(readFileSync(join(dir, `report-performance-${platform}.json`), 'utf8'));
+  assert.equal(report.checks[0].baselineSha, baselineSha);
+  assert.equal(report.checks[0].baselineReportSha256, baselineReport.reportSha256);
+  for (const change of [
+    { baselineSha: TEST_SHA }, { baselineReport: { ...baselineReport, reportSha256: 'a'.repeat(64) } },
+    { baselineReport: null }, { scenarios: { 'workbench-startup': { browserRender: { status: 'skipped' } } } },
+  ]) assert.equal(runPerfFixture(dir, { ...benchmark, ...change }, env).status, 1, JSON.stringify(change));
+  const mismatch = runPerfFixture(dir, {
+    ...benchmark, verdict: 'unjudged', baselineStatus: 'unjudged', baselineReason: 'sample mismatch', passed: false,
+  }, env);
+  assert.equal(mismatch.status, 1);
+  assert.match(mismatch.stdout, /UNJUDGED.*sample mismatch/s);
+});
+
+test('unjudged performance is collected as a trend but never counted as a pass', (t) => {
+  const dir = makeTempDir(t);
+  const platform = detectCurrentPlatform();
+  const result = runPerfFixture(dir, {
+    platform, commitSha: TEST_SHA, verdict: 'unjudged', baselineStatus: 'unjudged',
+    baselineReason: 'cpuCount mismatch', passed: null, scenarios: { startup: {} },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /UNJUDGED.*cpuCount mismatch/s);
+  const report = JSON.parse(readFileSync(join(dir, `report-performance-${platform}.json`), 'utf8'));
+  assert.equal(report.status, 'unjudged');
+  assert.equal(report.passed, false);
+  assert.equal(report.summary.testsPassed, 0);
+  assert.equal(report.summary.testsFailed, 0);
+  const plan = selectGroups({ mode: 'manual', group: 'performance', platform, sha: TEST_SHA });
+  const summary = verifyReports({ plan, reportsDir: dir });
+  assert.equal(summary.ok, false);
+  assert.equal(summary.implementedPassed.length, 0);
+  assert.equal(summary.matrixCells[0].status, 'unjudged');
+  assert.match(renderSummaryMarkdown(summary), /PERFORMANCE_UNJUDGED.*cpuCount mismatch/);
+});
+
+test('live local execution: synthetic self-check and all four groups verified with real performance status', { timeout: 600000 }, (t) => {
   const outDir = makeTempDir(t, 'union-live-ci-');
   const currentPlatform = detectCurrentPlatform();
 
@@ -528,12 +702,13 @@ test('live local execution: synthetic self-check + actual all 4 CI groups pass a
   assert.equal(synthRep.releasePolicy.autoPublishBlocked, true);
 
   // 2. Live actual basic/core, basic/plugins, performance, and security verified end-to-end
+  const sha = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).stdout.trim();
   const plan = selectGroups({
     event: 'workflow_dispatch',
     mode: 'manual',
     group: 'all',
     platform: currentPlatform,
-    sha: TEST_SHA,
+    sha,
   });
   const planPath = join(outDir, 'plan.json');
   writeFileSync(planPath, JSON.stringify(plan, null, 2));
@@ -541,8 +716,8 @@ test('live local execution: synthetic self-check + actual all 4 CI groups pass a
   for (const group of ['basic/core', 'basic/plugins', 'performance', 'security']) {
     const run = spawnSync(
       process.execPath,
-      [runCli, '--group', group, '--platform', currentPlatform, '--sha', TEST_SHA, '--out', outDir],
-      { encoding: 'utf8', cwd: repoRoot, timeout: 300000 },
+      [runCli, '--group', group, '--platform', currentPlatform, '--sha', sha, '--out', outDir],
+      { encoding: 'utf8', cwd: repoRoot, timeout: 500000 },
     );
     assert.equal(run.status, 0, `group ${group} failed:\n${run.stdout}\n${run.stderr}`);
   }
@@ -551,20 +726,22 @@ test('live local execution: synthetic self-check + actual all 4 CI groups pass a
   const sumOut = join(outDir, 'summary.json');
   const sumCli = spawnSync(
     process.execPath,
-    [summarizeCli, '--plan', planPath, '--reports-dir', outDir, '--sha', TEST_SHA, '--out', sumOut, '--markdown-out', mdOut],
+    [summarizeCli, '--plan', planPath, '--reports-dir', outDir, '--sha', sha, '--out', sumOut, '--markdown-out', mdOut],
     { encoding: 'utf8', cwd: repoRoot },
   );
-  assert.equal(sumCli.status, 0, sumCli.stdout + sumCli.stderr);
-
+  const benchmark = JSON.parse(readFileSync(join(outDir, `perf-benchmark-${currentPlatform}.json`), 'utf8'));
+  const trend = !process.env.UNION_PERF_BASELINE_SHA && benchmark.verdict === 'unjudged';
+  assert.equal(sumCli.status, trend ? 1 : 0, sumCli.stdout + sumCli.stderr);
   const summary = JSON.parse(readFileSync(sumOut, 'utf8'));
-  assert.equal(summary.ok, true);
-  assert.equal(summary.verdict, 'passed');
+  assert.equal(summary.ok, !trend);
+  assert.equal(summary.verdict, trend ? 'failed' : 'passed');
   assert.equal(summary.canPublishRelease, false);
   assert.equal(summary.autoPublishBlocked, true);
-  assert.equal(summary.implementedPassed.length, 4);
+  assert.equal(summary.implementedPassed.length, trend ? 3 : 4);
   assert.equal(summary.pending.length, 0);
-  assert.equal(summary.violations.length, 0);
-  assert.equal(summary.statusCounts.passed, 4);
+  assert.deepEqual(summary.violations.map(v => v.code), trend ? ['PERFORMANCE_UNJUDGED'] : []);
+  assert.equal(summary.statusCounts.passed, trend ? 3 : 4);
+  assert.equal(summary.statusCounts.unjudged, trend ? 1 : 0);
   assert.equal(summary.matrixCells.length, 4);
   assert.match(summary.summarySha256, /^[0-9a-f]{64}$/);
 

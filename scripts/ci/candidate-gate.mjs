@@ -13,7 +13,7 @@ import {
   sha256FileIfExists,
 } from './run-group.mjs';
 import { DEFAULT_MANIFEST_PATH, loadManifest, selectGroups } from './select-groups.mjs';
-import { renderSummaryMarkdown, validateReportChecksAndSummary, verifyReports } from './summarize.mjs';
+import { renderSummaryMarkdown, validatePlan, validateReportChecksAndSummary, verifyReports } from './summarize.mjs';
 import {
   LOCKED_COMMIT,
   computePayloadSha256,
@@ -723,8 +723,9 @@ export function verifyCandidateGate({
     }
   }
 
-  // Full expected-vs-executed matrix comparison (when fullMatrixPlan is provided, e.g. 4 groups x 3 platforms)
-  const expectedPlan = fullMatrixPlan || plan;
+  // Caller-supplied plans describe evidence. They cannot shrink the release matrix.
+  const expectedPlan = selectGroups({ manifest: resolvedManifest, mode: 'candidate', sha });
+  if (fullMatrixPlan) violations.push(...validatePlan(fullMatrixPlan, sha, expectedPlan));
   const fullMatrixCells = [];
   const ciWorkflowUrl = resolvedManifest.candidateGate?.ciWorkflowUrl || DEFAULT_CI_WORKFLOW_URL;
 
@@ -777,6 +778,7 @@ export function verifyCandidateGate({
   const statusCounts = {
     passed: fullMatrixCells.filter(c => c.status === 'passed').length,
     failed: fullMatrixCells.filter(c => c.status === 'failed').length,
+    unjudged: fullMatrixCells.filter(c => c.status === 'unjudged').length,
     not_run: fullMatrixNotRunCount,
     cancelled: fullMatrixCells.filter(c => c.status === 'cancelled').length,
     missing_env:
@@ -937,7 +939,7 @@ if (import.meta.main) {
       : selectGroups({ manifest, event: 'workflow_dispatch', mode: 'manual', group: 'all', platform: detectCurrentPlatform(), sha, cwd });
     const fullMatrixPlan = opts.fullPlanPath
       ? JSON.parse(readFileSync(opts.fullPlanPath, 'utf8'))
-      : selectGroups({ manifest, event: 'workflow_dispatch', mode: 'candidate', group: 'all', platform: 'all', sha, cwd });
+      : null;
 
     let evidence = null;
     if (opts.evidencePath) {
