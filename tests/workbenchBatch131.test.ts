@@ -167,15 +167,29 @@ describe('Wave 3 Issue #131 — Standalone Workbench Compute Batch (UniLab, UniT
       })
 
       const table = store.tensors.read('book')
-      const jsRef = { ...table.ref(table.at(0, 0).id, 'pinned'), projectId: 'p' }
-      const pyRef = { ...table.ref(table.at(1, 0).id, 'pinned'), projectId: 'p' }
+      expect(table).toBeDefined()
+      const jsCell = table!.at(0, 0)
+      const pyCell = table!.at(1, 0)
+      expect(jsCell).toBeDefined()
+      expect(pyCell).toBeDefined()
+      const jsRefRaw = table!.ref(jsCell!.id, 'pinned')
+      const pyRefRaw = table!.ref(pyCell!.id, 'pinned')
+      const jsRef = { ...jsRefRaw, revision: Number(jsRefRaw.revision), projectId: 'p' }
+      const pyRef = { ...pyRefRaw, revision: Number(pyRefRaw.revision), projectId: 'p' }
 
       const actor = { userId: 'researcher', workspaceId: 'ws-lab-1', taskId: 'lab' }
       const approved = [flowManifest, tensorManifest, labResultsManifest]
       const audit: Array<{ operationId: string }> = []
-      const gateway = createGateway({
+      const createTypedGateway = createGateway as unknown as (options: {
+        approved: typeof approved
+        audit: (record: { operationId: string }) => void
+        delegations: Record<string, string[]>
+      }) => ReturnType<typeof createGateway>
+      const gateway = createTypedGateway({
         approved,
-        audit: record => audit.push(record),
+        audit: record => {
+          audit.push(record)
+        },
         delegations: {
           'flow.runCell.v1': ['tensor.resolve.v1', 'lab.saveResult.v1'],
           'flow.reconcile.v1': ['lab.findResult.v1'],
@@ -185,7 +199,7 @@ describe('Wave 3 Issue #131 — Standalone Workbench Compute Batch (UniLab, UniT
       const flowEngine = createEngineHost({ gateway, approved, id: 'uniflowengine' })
 
       try {
-        const allow = ({ tensorId, userId, taskId }: { tensorId: string; userId: string; taskId: string }) =>
+        const allow = ({ tensorId, userId, taskId }: { tensorId: string; userId: string; taskId?: string }) =>
           tensorId === 'book' && userId === actor.userId && taskId === actor.taskId
         await dataEngine.start([
           createTensorPlugin({ store, workspace: actor.workspaceId, authorize: allow }),
