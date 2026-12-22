@@ -17,6 +17,10 @@ function localSpec(input, settings) {
       || !Array.isArray(approved) || !capabilityMap || typeof capabilityMap !== 'object') {
     throw failure('INVALID_PARAMS', 'instance')
   }
+  const optionalCapabilities = input.optionalCapabilities ?? []
+  if (!Array.isArray(optionalCapabilities) || optionalCapabilities.some(name => name !== 'lean' || id !== 'unidataengine')) {
+    throw failure('INVALID_PARAMS', 'optionalCapabilities')
+  }
   const policy = approved.map(validateManifest)
   for (const [key, names] of Object.entries(capabilityMap)) {
     if (!policy.some(pkg => pkg.operations.some(op => op.id === key)) || !Array.isArray(names)
@@ -24,6 +28,7 @@ function localSpec(input, settings) {
   }
   const spec = {
     id, entry: path, approved: policy, version, autoStart: input.autoStart === true,
+    optionalCapabilities: [...optionalCapabilities],
     options: structuredClone(input.options ?? {}), capabilityMap: structuredClone(capabilityMap),
   }
   for (const [key, fallback] of Object.entries(defaults)) {

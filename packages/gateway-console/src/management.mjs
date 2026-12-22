@@ -1,0 +1,289 @@
+import { mkdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import { randomUUID } from 'node:crypto'
+import { createGateway } from '@uni/unigateway'
+import { createPackageManager } from '@uni/gateway-packages'
+import { recoverLocal, createUpdater } from '@uni/gateway-packages/update'
+import { createSupervisor } from '@uni/gateway-supervisor'
+import { resolveActiveServer } from '@uni/gateway-client'
+import { validateManifest } from '@uni/platform-contracts'
+import { attachRemote } from './remote.mjs'
+
+export function check(condition, code) {
+  if (!condition) throw Object.assign(Error(code), { code })
+}
+
+const errorCode = error => /^[A-Z_]{2,40}$/.test(error?.code) ? error.code : 'INTERNAL'
+const defaultProfiles = {
+  knowledge: ['unidataengine'], research: ['unidataengine', 'uniflowengine'], automation: ['uniflowengine'],
+}
+
+function policy(components) {
+  const manifests = new Map()
+  for (const item of components) for (const definition of item.approved ?? []) {
+    const manifest = validateManifest(definition)
+    if (manifests.has(manifest.id)) check(isDeepStrictEqual(manifest, manifests.get(manifest.id)), 'CONFLICT')
+    manifests.set(manifest.id, manifest)
+  }
+  return [...manifests.values()]
+}
+
+export async function createManagement({ stateDir, config }) {
+  const root = join(stateDir, 'packages')
+  const { engines = [], remote = [], profiles = defaultProfiles } = config
+  const approved = policy([...engines, ...remote])
+  const operations = approved.flatMap(pkg => pkg.operations)
+  const gateway = createGateway({ approved, delegations: config.delegations, delegatedOnly: config.delegatedOnly })
+  const manager = createPackageManager({ root, keys: config.keys ?? {}, source: config.source })
+  recoverLocal(root)
+  const grants = new Map()
+  const attached = new Map()
+  const faults = new Map()
+  const history = []
+  const byId = new Map(engines.map(engine => [engine.id, engine]))
+  let catalog, catalogError, pending, busy = false
+
+  function record(action, code, id) {
+    history.push({ at: Date.now(), event: action, code, id: byId.has(id) ? id : undefined })
+    if (history.length > 200) history.shift()
+  }
+
+  function installed(id) {
+    return manager.list().find(row => row.manifest.id === id)
+  }
+
+  function spec(engine, directory, version) {
+    const dataRoot = join(stateDir, 'data', engine.id)
+    return {
+      ...engine, version, autoStart: false,
+      entry: join(directory ?? root, 'bin/entry.mjs'),
+      options: { ...engine.options, dataRoot },
+    }
+  }
+
+  const supervisor = createSupervisor({
+    gateway, remote, resolveServer: resolveActiveServer,
+    instances: engines.map(engine => {
+      const current = installed(engine.id)
+      return spec(engine, current?.directory, current?.manifest.version)
+    }),
+  })
+
+  function makeDataRoot(id) {
+    mkdirSync(join(stateDir, 'data', id), { recursive: true, mode: 0o700 })
+  }
+
+  const hooks = supervisor.updates({
+    resolveSlots: ({ plan, slots }) => slots.filter(slot => byId.has(slot.id)).map(({ id, directory }) => {
+      makeDataRoot(id)
+      const { to } = plan.changes.find(change => change.id === id)
+      return spec(byId.get(id), directory, to)
+    }),
+  })
+  const updater = createUpdater({ manager, root, ...hooks })
+
+  function grant(raw) {
+    const item = { ...raw, id: raw?.id ?? randomUUID() }
+    const operation = operations.find(op => op.id === item.operationId)
+    check(operation && Array.isArray(item.permissions) &&
+      item.permissions.every(p => p !== 'local-admin' && operation.permissions.includes(p)), 'FORBIDDEN')
+    gateway.grant(item)
+    grants.set(item.id, structuredClone(item))
+    return { id: item.id }
+  }
+
+  async function start(id, restart = false) {
+    check(byId.has(id), 'NOT_FOUND')
+    check(installed(id), 'NOT_INSTALLED')
+    try {
+      manager.verifyInstalled(id)
+      makeDataRoot(id)
+      faults.delete(id)
+      return await (restart ? supervisor.restart(id) : supervisor.start(id))
+    } catch (error) {
+      if (!supervisor.inspect(id).ready) faults.set(id, supervisor.inspect(id).lastError ?? errorCode(error))
+      throw error
+    }
+  }
+
+  function view() {
+    const installed = manager.list().map(({ manifest, pinned, previous }) => ({
+      id: manifest.id, kind: manifest.kind, version: manifest.version, previous: previous?.manifest.version, pinned,
+    }))
+    return {
+      profiles, installed, catalogError,
+      catalog: catalog?.packages.map(({ manifest, files, publisher }) => ({
+        id: manifest.id, version: manifest.version, kind: manifest.kind, publisher,
+        permissions: [...new Set(manifest.operations.flatMap(o => o.permissions))],
+        dependencies: manifest.dependencies, bytes: files.reduce((sum, file) => sum + file.size, 0),
+      })) ?? [],
+      engines: engines.map(({ id, autoStart }) => {
+        const current = installed.find(item => item.id === id)
+        const row = supervisor.inspect(id)
+        return {
+          ...row, autoStart: autoStart === true, version: current?.version,
+          status: !current ? 'not-installed' : faults.has(id) ? 'failed' : row.status,
+          lastError: faults.get(id) ?? row.lastError,
+        }
+      }),
+      routes: gateway.operations().map(({ id, provider, ns, method, permissions, contractVersion, entries }) =>
+        ({ id, provider, ns, method, permissions, contractVersion, entries })),
+      grants: [...grants.values()],
+      remote: remote.map(({ id }) => ({ ...supervisor.inspect(id), attached: attached.has(id) })),
+      history: logs(),
+    }
+  }
+
+  function logs() {
+    return [...history, ...engines.flatMap(({ id }) => supervisor.logs(id).map(event => ({ ...event, id })))]
+      .sort((a, b) => b.at - a.at).slice(0, 200)
+  }
+
+  async function plan([mode, ...items]) {
+    check(items.length && items.every(item => typeof item === 'string'), 'INVALID_REQUEST')
+    let value
+    if (mode === 'remove') value = manager.planRemove(items)
+    else if (mode === 'rollback') {
+      check(items.length === 1, 'INVALID_REQUEST')
+      value = manager.planRollback(items[0])
+    } else {
+      check(['install', 'repair', 'update'].includes(mode), 'INVALID_REQUEST')
+      check(!catalogError, catalogError)
+      catalog ??= await manager.catalog()
+      const requests = items.map(item => {
+        const [id, version] = item.split('@')
+        if (mode !== 'install') check(installed(id), 'NOT_INSTALLED')
+        return { id, version, repair: mode === 'repair' }
+      })
+      value = manager.plan(catalog, requests)
+    }
+    check(value.changes.length, 'NO_CHANGES')
+    const changes = value.changes.map(change => {
+      const engine = byId.get(change.id)
+      if (!engine) return change
+      check(change.kind === 'runtime' && change.host === change.id, 'INVALID_RUNTIME')
+      const extra = engine.approved.flatMap(pkg => pkg.operations.flatMap(op => op.permissions))
+      return { ...change, permissions: [...new Set([...change.permissions, ...extra])] }
+    })
+    pending = value
+    return { ...value, mode, changes, permissions: [...new Set(changes.flatMap(row => row.permissions))] }
+  }
+
+  async function apply(confirm) {
+    check(pending && confirm === pending.id, 'CONFIRMATION_REQUIRED')
+    const plan = pending
+    pending = undefined
+    const targets = plan.changes.filter(change => byId.has(change.id))
+    if (targets[0]?.to === null) {
+      const stopped = []
+      try {
+        for (const { id } of targets) {
+          const row = supervisor.inspect(id)
+          check(!row.pending, 'BUSY')
+          if (row.alive) { await supervisor.stop(id); stopped.push(id) }
+        }
+        await manager.apply(plan, { confirm })
+        const removed = new Set(targets.flatMap(({ id }) =>
+          byId.get(id).approved.flatMap(pkg => pkg.operations.map(op => op.id))))
+        for (const [key, grant] of grants) {
+          if (removed.has(grant.operationId)) {
+            gateway.revoke(key)
+            grants.delete(key)
+          }
+        }
+      } catch (error) {
+        await Promise.allSettled(stopped.map(id => start(id)))
+        throw error
+      }
+    } else if (targets.length) {
+      await updater.update(plan, { confirm })
+    } else {
+      await manager.apply(plan, { confirm })
+    }
+    for (const { id } of targets) faults.delete(id)
+    return view()
+  }
+
+  async function command(action, args, bytes) {
+    const [id] = args
+    switch (action) {
+      case 'import':
+        check(bytes instanceof Uint8Array, 'INVALID_REQUEST')
+        // fall through: both operations replace the current source after verification
+      case 'refresh':
+        pending = undefined
+        catalog = await manager.catalog(action === 'import' ? bytes : undefined)
+        catalogError = undefined
+        return view()
+      case 'plan': return plan(args)
+      case 'apply': return apply(id)
+      case 'start': return start(id)
+      case 'restart': return start(id, true)
+      case 'stop': return supervisor.stop(id)
+      case 'probe': return supervisor.probe(id)
+      case 'grant': return grant(id)
+      case 'revoke':
+        check(gateway.revoke(id), 'NOT_FOUND')
+        grants.delete(id)
+        return { revoked: true }
+      case 'connect': {
+        const config = remote.find(item => item.id === id)
+        check(config && !attached.has(id), 'INVALID_REQUEST')
+        check((await supervisor.probe(id)).connected, 'UNREACHABLE')
+        attached.set(id, attachRemote(gateway, config))
+        return { connected: true }
+      }
+      case 'disconnect':
+        check(attached.has(id), 'NOT_FOUND')
+        attached.get(id).detach()
+        attached.delete(id)
+        return { connected: false }
+      default: check(false, 'UNKNOWN_COMMAND')
+    }
+  }
+
+  async function execute(action, args = [], bytes) {
+    if (action === 'status') return view()
+    if (action === 'logs') return logs()
+    check(['import','refresh','plan','apply','start','restart','stop','probe','grant','revoke','connect','disconnect']
+      .includes(action) && Array.isArray(args), 'UNKNOWN_COMMAND')
+    check(!busy, 'BUSY')
+    busy = true
+    try {
+      const result = await command(action, args, bytes)
+      record(action, 'OK', args[0])
+      return result
+    } catch (error) {
+      record(action, errorCode(error), args[0])
+      throw error
+    } finally { busy = false }
+  }
+
+  async function close() {
+    for (const item of attached.values()) item.detach()
+    await supervisor.close()
+    gateway.close()
+    manager.close()
+  }
+
+  try {
+    if (config.offline) {
+      try { catalog = await manager.catalog(readFileSync(config.offline)) }
+      catch (error) {
+        catalogError = errorCode(error)
+        record('catalog', catalogError)
+      }
+    }
+    for (const item of config.grants ?? []) grant(item)
+    for (const { id, autoStart } of engines) {
+      if (autoStart && installed(id)) {
+        try { await start(id) } catch (error) { record('start', errorCode(error), id) }
+      }
+    }
+    return { gateway, manager, execute, close }
+  } catch (error) {
+    await close()
+    throw error
+  }
+}

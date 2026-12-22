@@ -185,6 +185,24 @@ importers:
         specifier: ^5.7.0
         version: 5.9.3
 
+  packages/gateway-console:
+    dependencies:
+      '@uni/gateway-client':
+        specifier: workspace:*
+        version: link:../gateway-client
+      '@uni/gateway-packages':
+        specifier: workspace:*
+        version: link:../gateway-packages
+      '@uni/gateway-supervisor':
+        specifier: workspace:*
+        version: link:../gateway-supervisor
+      '@uni/platform-contracts':
+        specifier: workspace:*
+        version: link:../platform-contracts
+      '@uni/unigateway':
+        specifier: workspace:*
+        version: link:../unigateway
+
   packages/gateway-packages:
     dependencies:
       '@uni/platform-contracts':

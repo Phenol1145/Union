@@ -63,3 +63,14 @@ test('late rollback after route switch withdraws the candidate before restoring 
   await hooks.rollback({ ...context, error: Error('journal failed') })
   assert.equal(await gateway.call('local', 'test'), 'unidataengine/alice/lab/trace/test')
 })
+
+test('a missing optional Lean toolchain can degrade an installation without disabling local reads',async t=>{
+  const candidate={...instance(data,{checks:{library:true,lean:false}}), optionalCapabilities:['lean']}
+  const {supervisor,context,hooks,gateway}=await fixture(t,candidate)
+  await hooks.prepare(context)
+  assert.deepEqual(await hooks.probe(context),{ready:true,capabilities:true})
+  await hooks.switch(context)
+  assert.equal(supervisor.inspect(data).status,'degraded')
+  assert.equal(supervisor.inspect(data).capabilities.lean.available,false)
+  assert.equal(await gateway.call('local','test'),'unidataengine/alice/lab/trace/test')
+})

@@ -1,0 +1,22 @@
+{
+  "name": "@uni/gateway-console",
+  "version": "0.1.0",
+  "description": "Local UniGateway setup, management console and command-line client",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "exports": "./src/index.mjs",
+  "bin": { "unigateway-console": "bin/console.mjs" },
+  "files": ["bin", "src", "public"],
+  "scripts": {
+    "build": "node --check src/index.mjs && node --check bin/console.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@uni/unigateway": "workspace:*",
+    "@uni/gateway-packages": "workspace:*",
+    "@uni/gateway-supervisor": "workspace:*",
+    "@uni/platform-contracts": "workspace:*",
+    "@uni/gateway-client": "workspace:*"
+  },
+  "license": "MIT"
+}

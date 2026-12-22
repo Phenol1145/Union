@@ -48,7 +48,8 @@ export function updateHooks({ resolveSlots, select, gateway, start, stop, refres
       await candidate.boot()
     }
     const ready = tx.targets.every(t => t.candidate.ready)
-    const capabilities = tx.targets.every(t => Object.values(t.candidate.capabilities).every(c => c.available))
+    const capabilities = tx.targets.every(t => Object.entries(t.candidate.capabilities).every(
+      ([name, c]) => c.available || t.next.optionalCapabilities.includes(name)))
     if (ready && capabilities) tx.phase = 'healthy'
     return { ready, capabilities }
   }

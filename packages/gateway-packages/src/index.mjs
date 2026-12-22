@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { validatePackages } from '@uni/platform-contracts'
 import { resolve, removals, describe } from './plan.mjs'
 import { check, freeze, releaseSource, verifyBytes } from './release.mjs'
-import { openStore } from './store.mjs'
+import { openStore, verifySlot } from './store.mjs'
 
 // The local administrator owns this instance. No plugin-supplied URLs, commands or lifecycle hooks.
 export function createPackageManager({ root, source, keys, platform = process.platform + '-' + process.arch }) {
@@ -35,6 +38,32 @@ export function createPackageManager({ root, source, keys, platform = process.pl
     const { installed, generation } = store.read()
     const entries = removals(installed, ids, platform)
     return issue('plan', describe(installed, entries, true), { generation, entries, remove: true })
+  }
+
+  function verifyInstalled(id) {
+    const entry = store.read().installed.find(p => p.manifest.id === id)
+    check(entry, 'NOT_INSTALLED')
+    verifySlot(store.folder(entry.slot), entry.files)
+    return true
+  }
+
+  // A previous slot is already in the trusted registry. Verify it again and
+  // feed its bytes through the ordinary download, digest and activation checks.
+  function planRollback(id) {
+    const { installed, generation } = store.read()
+    const current = installed.find(p => p.manifest.id === id)
+    check(current?.previous, 'NO_PREVIOUS')
+    check(!current.pinned, 'PINNED')
+    const { manifest, publisher, slot, files: descriptors } = current.previous
+    validatePackages(installed.map(p => p === current ? manifest : p.manifest), { platform })
+    const directory = store.folder(slot)
+    verifySlot(directory, descriptors)
+    const entries = [{ manifest, publisher, files: descriptors }]
+    const view = describe(installed, entries, false)
+    const files = Object.fromEntries(descriptors.map(file => [
+      file.sha256, readFileSync(join(directory, file.path)).toString('base64'),
+    ]))
+    return issue('plan', view, { generation, entries, files, remove: false })
   }
 
   async function download(plan, { confirm, signal } = {}) {
@@ -105,5 +134,8 @@ export function createPackageManager({ root, source, keys, platform = process.pl
     })
   }
 
-  return { catalog, plan, planRemove, download, verify, stage, activate, discard, apply, list, pin, close: store.close }
+  return {
+    catalog, plan, planRemove, planRollback, verifyInstalled, download, verify,
+    stage, activate, discard, apply, list, pin, close: store.close,
+  }
 }
