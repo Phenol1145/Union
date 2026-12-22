@@ -67,13 +67,25 @@ exports.run = async () => {
     const dir = path.join(root, 'profile', 'User', 'globalStorage', 'union.union', 'dynamic-views')
     assert.equal(fs.existsSync(dir), false, 'Fresh activation created a dynamic registry')
     if (__EXPECT_UNAVAILABLE__) {
-      await assert.rejects(install, error => {
+      const unavailable = error => {
         report.message = String(error.message)
         return /DYNAMIC_RUNTIME_UNAVAILABLE/.test(report.message) && /node:sqlite/.test(report.message)
-      })
-      assert.equal(fs.existsSync(dir), false)
-      assert.deepEqual(await call('list'), [])
-      await check(null)
+      }
+      for (let attempt = 0; attempt < 4; attempt++) {
+        await assert.rejects(install, unavailable)
+        assert.equal(fs.existsSync(dir), false)
+        assert.deepEqual(await call('list'), [])
+        await check(null)
+      }
+      // An existing directory must never be mistaken for an empty registry.
+      fs.mkdirSync(dir, {recursive:true})
+      const sentinel = path.join(dir, 'installed.sqlite')
+      fs.writeFileSync(sentinel, 'keep', {flag:'wx'})
+      for (const action of [() => call('list'), install, () => call('list')]) {
+        await assert.rejects(action, unavailable)
+        assert.deepEqual(fs.readdirSync(dir), ['installed.sqlite'])
+        assert.equal(fs.readFileSync(sentinel, 'utf8'), 'keep')
+      }
     } else {
       await install()
       assert.ok(fs.existsSync(path.join(dir, 'installed.sqlite')))

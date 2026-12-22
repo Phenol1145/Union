@@ -438,7 +438,10 @@ async function loadGatewayPackagesRuntime(options: {
     }
   }
 
-  // The native SQLite dependency belongs to dynamic packages, not core activation.
+  // Probe the external builtin before entering bundled ESM initializers.
+  // esbuild can mark those as initialized even if their first require throws.
+  // A retry must still fail before we create or open any registry.
+  await import('node:sqlite')
   // @ts-expect-error -- ESM source bundled by esbuild on demand
   const { createPackageManager: bundledCreatePackageManager } = await import('../../../packages/gateway-packages/src/index.mjs')
   // @ts-expect-error -- ESM source bundled by esbuild on demand
