@@ -31,6 +31,16 @@ const FORBIDDEN_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const MODIFIER_ORDER = ['ctrl', 'cmd', 'alt', 'shift', 'meta', 'win'];
 const NLS_TOKEN_RX = /%([^%\s][^%]*)%/g;
 const CODICON_RX = /^\$\([^)]+\)$/;
+const VSCODE_BUILTIN_EDITOR_COMMANDS = new Set(['type']);
+
+function isReservedVscodeBuiltinCommand(commandId) {
+  if (typeof commandId !== 'string' || !commandId) return false;
+  return (
+    VSCODE_BUILTIN_EDITOR_COMMANDS.has(commandId) ||
+    commandId.startsWith('default:') ||
+    commandId.startsWith('vscode.')
+  );
+}
 
 export class ManifestSynthesisError extends Error {
   constructor(code, message, { moduleId = null, path: errPath = '$', details = undefined, errors = undefined } = {}) {
@@ -1636,6 +1646,7 @@ export function validateAndSynthesizeManifest(options = {}) {
   if (inventory?.contributionsSummary?.aliasesAndResiduals) {
     const ar = inventory.contributionsSummary.aliasesAndResiduals;
     for (const u of ar.undeclaredRuntimeCommands || []) {
+      if (isReservedVscodeBuiltinCommand(u.command)) continue;
       const mod = loadedModules.find((m) => m.dirName === u.directory);
       if (mod && !commandOwnership[u.command]) {
         commandOwnership[u.command] = {
@@ -1647,15 +1658,26 @@ export function validateAndSynthesizeManifest(options = {}) {
       }
     }
     for (const a of ar.runtimeCommandAliases || []) {
+      if (isReservedVscodeBuiltinCommand(a.aliasCommand)) continue;
       const mod = loadedModules.find((m) => m.dirName === a.directory);
       if (mod) {
-        commandOwnership[a.aliasCommand] = {
+        const aliasEntry = {
           conditional: a.conditional,
           guardExtensionId: a.guardExtensionId,
           kind: 'runtime-alias',
           moduleId: mod.moduleId,
           targetCommand: a.targetCommand,
         };
+        const existing = commandOwnership[a.aliasCommand];
+        if (existing) {
+          const fallbacks = Array.isArray(existing.fallbackOwners) ? [...existing.fallbackOwners] : [];
+          if (!fallbacks.some((f) => f.moduleId === aliasEntry.moduleId && f.targetCommand === aliasEntry.targetCommand)) {
+            fallbacks.push(aliasEntry);
+          }
+          existing.fallbackOwners = fallbacks;
+        } else {
+          commandOwnership[a.aliasCommand] = aliasEntry;
+        }
       }
     }
   }
@@ -1815,6 +1837,7 @@ export function validateAndSynthesizeManifest(options = {}) {
   const activationEventSet = new Set(['onStartupFinished']);
   for (const cmd of synthesizedCommands) activationEventSet.add(`onCommand:${cmd.command}`);
   for (const cmdId of Object.keys(commandOwnership)) {
+    if (isReservedVscodeBuiltinCommand(cmdId)) continue;
     if (commandOwnership[cmdId].kind === 'runtime-alias' || commandOwnership[cmdId].kind === 'runtime-undeclared') {
       activationEventSet.add(`onCommand:${cmdId}`);
     }

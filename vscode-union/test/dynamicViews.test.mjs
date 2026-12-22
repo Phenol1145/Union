@@ -408,6 +408,21 @@ test('1. offline build/install/consent/mount/reopen/uninstall preserves main VSI
   const inspectBefore = inspectSingleHostVsix(vsixPath, '2.1.0')
   assert.equal(inspectBefore.commands > 300, true)
 
+  // Verify bundled DynamicViewHostManager works cleanly even when cwd is outside repoRoot (no packages/ on disk)
+  const prevCwd = process.cwd()
+  const outsideCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'union-outside-cwd-'))
+  try {
+    process.chdir(outsideCwd)
+    const standaloneMgr = await DynamicViewHostManager.create({
+      gatewayRoot: path.join(outsideCwd, 'gw-root'),
+    })
+    assert.deepEqual(standaloneMgr.listViews(), [])
+    standaloneMgr.dispose()
+  } finally {
+    process.chdir(prevCwd)
+    fs.rmSync(outsideCwd, { recursive: true, force: true })
+  }
+
   // Independently build external dynamic-hello-view v1.0.0 AFTER main VSIX
   const builtV1 = buildExternalDynamicHelloView(workDir, { version: '1.0.0' })
   const { publicKey, privateKey } = generateKeyPairSync('ed25519')

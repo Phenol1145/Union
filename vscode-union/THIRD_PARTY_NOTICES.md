@@ -12,6 +12,7 @@ Exact dependency versions are pinned in the repository `pnpm-lock.yaml` (recorde
 | **Cordis** | `4.0.0-rc.16` ([cordiverse/cordis](https://github.com/cordiverse/cordis)) | MIT | `notices/cordis-LICENSE.txt` |
 | **Cosmokit** | `1.8.1` (transitive dependency of `cordis`) | MIT | `notices/cosmokit-LICENSE.txt` |
 | **KaTeX** | `0.16.27` ([KaTeX/KaTeX](https://github.com/KaTeX/KaTeX)) | MIT | `notices/katex-LICENSE.txt` |
+| **highlight.js** | `11.12.0` ([highlightjs/highlight.js](https://github.com/highlightjs/highlight.js)) | BSD-3-Clause | `notices/highlightjs-LICENSE.txt` |
 | **KityMinder Layout** | Adapted TypeScript layout algorithms in `@uni/unimap-engine` ([fex-team/kityminder](https://github.com/fex-team/kityminder)) | BSD-3-Clause | `notices/kityminder-LICENSE.txt` |
 
 ## Original Uni-Family Extension Attributions

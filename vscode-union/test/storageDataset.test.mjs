@@ -325,6 +325,10 @@ test('1. single-module vs co-enabled vs runtime toggle command ownership (10 sha
     const fwd = await api1.frontendServices.modules.forwardCommand('host', cmdId)
     assert.equal(fwd.ok, true, `expected reclaimed ${cmdId} to route to unistorage`)
     assert.equal(fwd.targetModuleId, 'union.unistorage')
+    // Also verify real host command dispatch (`adapter.executeCommand`) routes to unistorage when unidata is disabled
+    const directRes = await adapter1.executeCommand(cmdId)
+    assert.equal(directRes.ok, true, `expected executeCommand(${cmdId}) to succeed via unistorage fallback`)
+    assert.equal(directRes.moduleId, 'unistorage')
   }
 
   // Runtime toggle: re-enable & re-activate UniData -> UniStorage yields shared commands with zero CONFLICT

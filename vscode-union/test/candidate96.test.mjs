@@ -17,7 +17,7 @@ const ALL_18_TRIGGER_COMMANDS = Object.freeze([
   ['uniagents', 'uniagents.openDashboard'],
   ['unianki', 'unianki.refresh'],
   ['unichem', 'unichem.openWorkbench'],
-  ['unidata', 'unidataset.refresh'],
+  ['unidata', 'unidataset.rebuildVaultIndex'],
   ['unidesign', 'unidesign.openStudio'],
   ['unidit', 'unidit.refreshVaultIndex'],
   ['uniidentity', 'uniidentity.openStudio'],
@@ -187,7 +187,7 @@ test('1. reproducible single-host compile + offline VSIX build with notices, pro
   assert.equal(res.builtinModules.length, 18)
   assert.equal(res.builtinDetails.length, 18)
   assert.equal(res.inspection.moduleCount, 18)
-  assert.equal(res.inspection.noticesCount, 9)
+  assert.equal(res.inspection.noticesCount, 10)
 
   // Exact v2-inventory.json parity (0 deltas across all 11 dimensions)
   for (const [k, delta] of Object.entries(res.reconciliation.deltas)) {

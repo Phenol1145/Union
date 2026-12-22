@@ -95,6 +95,11 @@ exports.run = async function () {
     assert.equal(ext.packageJSON.main, './dist/extension.js')
     assert.equal(ext.packageJSON.extensionPack, undefined)
     assert.equal(ext.packageJSON.unionHost?.kind, 'single-host')
+    assert.equal(
+      (ext.packageJSON.activationEvents || []).includes('onCommand:type'),
+      false,
+      'Single-host extension must NOT declare onCommand:type',
+    )
 
     const api = await ext.activate()
     assert.equal(ext.isActive, true)
@@ -233,7 +238,35 @@ exports.run = async function () {
     await api.deactivateModule('unimap')
     assert.deepEqual(api.getDiagnostics().activatedModules, [])
 
+    // 6. Real VS Code editor typing test (Gate 2 Finding 1: `type` command must never be hijacked/swallowed)
+    const typingDoc = await vscode.workspace.openTextDocument({ language: 'plaintext', content: '' })
+    await vscode.window.showTextDocument(typingDoc)
+    assert.equal(api.isModuleActive('unikeys'), false, 'unikeys must remain inactive before typing')
+    await vscode.commands.executeCommand('type', { text: 'abc' })
+    assert.equal(typingDoc.getText(), 'abc', 'Normal typing must insert abc before unikeys activation')
+    assert.equal(api.isModuleActive('unikeys'), false, 'Typing must NOT force-activate unikeys')
+
+    // Enable/activate unikeys, then type again
+    const ukOpen = await vscode.commands.executeCommand('unikeys.openStudio')
+    assert.equal(ukOpen.ok, true)
+    await vscode.window.showTextDocument(typingDoc)
+    await vscode.commands.executeCommand('type', { text: 'def' })
+    assert.equal(typingDoc.getText(), 'abcdef', 'Normal typing must pass through when unikeys is active')
+
+    // Disable unikeys, then type again -> must NOT swallow or emit MODULE_DISABLED
+    await api.setModuleEnabled('unikeys', false)
+    await vscode.window.showTextDocument(typingDoc)
+    await vscode.commands.executeCommand('type', { text: 'ghi' })
+    assert.equal(typingDoc.getText(), 'abcdefghi', 'Normal typing must still work when unikeys is disabled')
+    await api.setModuleEnabled('unikeys', true)
+    await api.deactivateModule('unikeys').catch(() => {})
+
     await delay(50)
+    report.phases.editorTyping = {
+      ok: true,
+      finalText: typingDoc.getText(),
+      onCommandTypeDeclared: (ext.packageJSON.activationEvents || []).includes('onCommand:type'),
+    }
     report.phases.coActivateAll18 = {
       ok: true,
       activeCount: coDiag.activatedModules.length,
