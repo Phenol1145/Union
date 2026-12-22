@@ -797,7 +797,11 @@ export class SingleHostKernel {
       this.#dynamicViewsRoot &&
       (this.#hasExplicitDynamicViewsRoot || fs.existsSync(this.#dynamicViewsRoot))
     ) {
-      await this.ensureDynamicViewManager().catch(() => undefined)
+      await this.ensureDynamicViewManager().catch((error: unknown) => {
+        if ((error as { code?: string })?.code === 'DYNAMIC_RUNTIME_UNAVAILABLE' && error instanceof Error) {
+          void this.#adapter.showWarningMessage(error.message)
+        }
+      })
     }
 
     // Handle pre-opened matching files ONLY if a file-restore actually opened documents at launch

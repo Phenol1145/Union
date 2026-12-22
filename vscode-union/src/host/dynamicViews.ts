@@ -528,15 +528,22 @@ export class DynamicViewHostManager {
       throw new DynamicViewHostError('UNSAFE_PATH', 'gatewayRoot must be an absolute directory path')
     }
     const gatewayRoot = path.resolve(options.gatewayRoot)
-    fs.mkdirSync(gatewayRoot, { recursive: true, mode: 0o700 })
-
     const runtime =
       options.gatewayPackages ??
       (await loadGatewayPackagesRuntime({
         gatewayPackagesDir: options.gatewayPackagesDir,
         repoRoot: options.repoRoot,
+      }).catch((err: unknown) => {
+        const failure = err as NodeJS.ErrnoException
+        if (failure?.code !== 'ERR_UNKNOWN_BUILTIN_MODULE' || !failure.message.includes('node:sqlite')) throw err
+        throw new DynamicViewHostError(
+          'DYNAMIC_RUNTIME_UNAVAILABLE',
+          '当前 VS Code 的扩展宿主缺少 node:sqlite，暂时无法管理动态插件。请升级到支持 node:sqlite 的 VS Code 后重试。内置模块仍可使用。',
+          undefined, err,
+        )
       }))
 
+    fs.mkdirSync(gatewayRoot, { recursive: true, mode: 0o700 })
     const hostApiVersion = options.hostApiVersion ?? DEFAULT_HOST_API_VERSION
     const ephemeralKeys = generateKeyPairSync('ed25519')
     const ephemeralPem = ephemeralKeys.publicKey.export({ type: 'spki', format: 'pem' }).toString()

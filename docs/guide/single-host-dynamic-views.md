@@ -56,11 +56,23 @@ node vscode-union/scripts/build-vsix.mjs --json
 
 ---
 
-## 4. 已知限制与回退方法
+## 4. 宿主兼容性、验证与回退
 
-- **已知限制**：
-  1. 本阶段（`#93`）自动化验证在 Node 24 隔离临时目录、`node:vm` 合成浏览器 DOM 沙箱、Mock VS Code 适配器与本机回环 HTTP 发布服务器中完成；真实桌面 VS Code Extension Host 端到端集成将在 Wave 6 全量候选包回归（`#96` / `#97`）中统一联测。
-  2. 若在同一运行中的 `SingleHostKernel` 实例上热升级或热回退动态视图，由于 `@uni/subplugin-sdk` `FrontendHost` 不支持运行时反注册已有 `SubpluginManifest`，`DynamicViewHostManager` 会从 UniGateway 已验证槽位加载新版源码、清理旧会话并更新管理器来源标签，而管理器条目的静态 `version` 字段标记 `pendingHostReload: true` 并在重开宿主后完全同步。
-- **回退方法**：
-  - 代码层面执行 `git revert <commit-sha>` 即可移除 `vscode-union/src/host/dynamicViews.ts`、`vscode-union/test/dynamicViews.test.mjs` 与本文档，不影响主 VSIX 构建与既有内置模块。
-  - 运行状态层面可调用 `rollbackView(packageId)` 回退至 `previous` 槽位，或调用 `uninstallView(packageId)` / 删除独立的 `gatewayRoot` 临时目录清理受管动态视图状态。
+18 个随包模块可以在 VS Code 1.85.0 中使用。动态视图的安装、更新和回退还需要扩展宿主提供 `node:sqlite`。首次启动时没有动态视图目录，Union 会等到用户首次安装时再初始化。已有安装的配置仍会在启动时加载。
+
+遇到 `DYNAMIC_RUNTIME_UNAVAILABLE` 时，请保留原有动态视图目录和资料，升级到具备该模块的 VS Code 后重试。本次在 VS Code 1.151.1 中验证通过。单独更新终端里的 Node.js 无法更换 VS Code 的扩展宿主。
+
+### 真实宿主复测
+
+使用打包后的 VSIX 和独立配置。切换宿主时同时设置对应安装的 `VSCODE_CLI` 与 `VSCODE_EXECUTABLE`。下面两条命令分别用于具备和缺少原生 SQLite 的宿主。
+
+```sh
+python3 -I -B vscode-union/test/dynamic75-vscode-e2e.py
+python3 -I -B vscode-union/test/dynamic75-vscode-e2e.py --expect-unavailable
+```
+
+第一条命令用一次性签名构建两个示例版本，核对安装、升级、回退和卸载后的管理页版本与计数。第二条检查明确报错、未初始化包目录和完整的随包模块列表。两条命令都不会修改日常扩展目录。
+
+### 回退与卸载
+
+使用 `union.dynamicViews.rollback` 回到已校验的上一版。使用 `union.dynamicViews.uninstall` 卸载指定视图。这两个命令都接收包 ID。操作完成后，可用 `union.manager.getStatus` 检查版本和计数。不要直接删除包含安装记录和授权的状态目录。
