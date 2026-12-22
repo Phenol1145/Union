@@ -2,7 +2,7 @@
   "name": "unistorage",
   "displayName": "UniStorage",
   "description": "UniStorage 三域统一存储与结构化数据管理器薄客户端——统筹 Materials ($M_dir$)、Workspace ($W$)、Product ($P$) 与 TableDB/GraphDB 数据集及 SQL/Cypher 查询控制台",
-  "version": "0.6.8",
+  "version": "2.0.0",
   "publisher": "union",
   "repository": {
     "type": "git",

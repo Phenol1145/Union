@@ -2,7 +2,7 @@
   "name": "unioffice",
   "displayName": "UniOffice",
   "description": "UniDoc Office 办公全格式中枢薄客户端——文档解析、指针索引与数据集桥接统一经 UniGateway 远端委托",
-  "version": "0.4.0",
+  "version": "2.0.0",
   "publisher": "union",
   "icon": "media/unidoc-128.png",
   "license": "MIT",

@@ -419,7 +419,7 @@ describe('package.json manifest declarations', () => {
         const pkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'))
         assert.equal(pkg.name, 'unitime')
         assert.equal(pkg.publisher, 'union')
-        assert.equal(pkg.version, '0.2.1')
+        assert.equal(pkg.version, '2.0.0')
         assert.equal(pkg.main, './dist/extension.js')
 
         const langs = pkg.contributes.languages

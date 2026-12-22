@@ -2,7 +2,7 @@
   "name": "unikeys",
   "displayName": "UniKeys",
   "description": "UniKeys 原生命令与快捷键 Studio 薄客户端——纯按键捕获与全键盘状态机层",
-  "version": "0.4.2",
+  "version": "2.0.0",
   "publisher": "union",
   "license": "MIT",
   "private": true,

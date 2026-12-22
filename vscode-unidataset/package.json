@@ -2,7 +2,7 @@
   "name": "unidata",
   "displayName": "UniData (UniOffice 数据库伴侣)",
   "description": "UniData — UniOffice 结构化数据库伴侣：TableDB 多维表格、GraphDB 有向箭图与 SQL/openCypher 查询控制台（经 UniGateway 远端存取）",
-  "version": "0.3.2",
+  "version": "2.0.0",
   "publisher": "union",
   "repository": {
     "type": "git",

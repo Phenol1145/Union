@@ -2,7 +2,7 @@
   "name": "union",
   "displayName": "Union (Uni- Family Extension Pack)",
   "description": "Uni- 家族官方整合扩展包：UniMap 知识导图、UniKeys 模态快捷键、UniAgents 控制台、UniOffice 办公中枢、UniStorage（融合 UniMaterials 与 UniData 数据表/图谱/查询控制台）统一三空间存储工作台、UniPapers PDF 批注、UniDit 强化输入、UniMCP 智能体伴侣、UniAnki 间隔重复记忆卡与 Lectures / 自定义模板工作台、UniLab IPython Notebook 与工具调用可观测工作台、UniDesign 0.1.1 开放设计工作台与实时 SVG / W3C Design Tokens 引擎、UniManager 项目与冲刺管理中枢、UniSearch 编辑器内研究浏览器与 Agent 检索观察面板。全家桶已重构为薄客户端：业务计算全部下沉 UniGateway，插件只做 UI / Webview / 按键捕获层，跨机即装即用。",
-  "version": "0.2.8",
+  "version": "2.0.0",
   "publisher": "union",
   "icon": "media/union-128.png",
   "engines": {

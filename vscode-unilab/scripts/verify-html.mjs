@@ -180,8 +180,8 @@ try {
 
   console.log('\n[4] Package Manifest Consistency Check')
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
-  check('package name=unilab, publisher=union, version=0.2.4',
-    pkg.name === 'unilab' && pkg.publisher === 'union' && pkg.version === '0.2.4')
+  check('package name=unilab, publisher=union, version=2.0.0',
+    pkg.name === 'unilab' && pkg.publisher === 'union' && pkg.version === '2.0.0')
   const cmdIds = new Set((pkg.contributes?.commands || []).map((c) => c.command))
   check('required commands declared in package.json',
     cmdIds.has('unilab.openWorkbench') &&

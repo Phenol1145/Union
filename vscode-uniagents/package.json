@@ -2,7 +2,7 @@
   "name": "uniagents",
   "displayName": "UniAgents Dashboard",
   "description": "UniAgents 双域控制台——侧边栏专注对话，中央控制面板专注 @deepseek-ai/dsh 微内核、.um 监督树大纲、元操作、模型设置与遥测",
-  "version": "0.7.1",
+  "version": "2.0.0",
   "publisher": "union",
   "icon": "media/uniagents-128.png",
   "license": "MIT",

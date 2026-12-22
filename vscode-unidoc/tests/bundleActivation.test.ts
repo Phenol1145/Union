@@ -264,7 +264,7 @@ describe('UniDoc 打包激活冒烟测试（bundle activation）', () => {
         }
 
         // 侧边栏名称规范化（用户反馈）：displayName 与 activitybar 标题均为 UniOffice，无 "/ Unidoc" 后缀
-        assert.equal(pkg.version, '0.4.0', '版本应升至 0.4.0')
+        assert.equal(pkg.version, '2.0.0', '版本应升至 2.0.0')
         assert.equal(pkg.displayName, 'UniOffice', 'displayName 应为 UniOffice')
         const activityBar = pkg.contributes.viewsContainers.activitybar[0]
         assert.equal(activityBar.title, 'UniOffice')

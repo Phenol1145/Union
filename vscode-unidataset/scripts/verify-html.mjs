@@ -621,7 +621,7 @@ const viewTitleMenus = pkg.contributes.menus['view/title'] || []
 const editorTitleMenus = pkg.contributes.menus['editor/title'] || []
 check('命令已全部注册（20 条）', cmds.length === 20)
 check('全部命令 title 以 "UniData: " 开头', cmds.every(c => c.title.startsWith('UniData: ')))
-check('版本号已升至 0.3.2', pkg.version === '0.3.2')
+check('版本号已升至 2.0.0', pkg.version === '2.0.0')
 check('package 脚本使用 npx --yes @vscode/vsce', pkg.scripts.package.includes('npx --yes @vscode/vsce'))
 check('displayName 更名 UniData (UniOffice 数据库伴侣)', pkg.displayName === 'UniData (UniOffice 数据库伴侣)')
 check('activitybar 标题 UniData', pkg.contributes.viewsContainers.activitybar[0].title === 'UniData')

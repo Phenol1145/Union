@@ -843,7 +843,7 @@ describe('Wave 1: UniDit Union Type & Template Hub', () => {
                 }
             }
 
-            assert.strictEqual(pkg.version, '0.5.2')
+            assert.strictEqual(pkg.version, '2.0.0')
 
             const cmdById = new Map(pkg.contributes.commands.map(c => [c.command, c]))
             assert.strictEqual(cmdById.get('unidit.types.edit')?.title, 'UniDit: 编辑类型')

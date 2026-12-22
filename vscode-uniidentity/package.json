@@ -2,7 +2,7 @@
   "name": "uniidentity",
   "displayName": "UniIdentity",
   "description": "UniIdentity VSCode extension for managing SOUL.md, WORLD.md, SYSTEM.md, and custom identity prompt fragments backed by UniStorage Materials Vault",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "publisher": "union",
   "license": "MIT",
   "private": true,

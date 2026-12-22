@@ -35,7 +35,7 @@ test('live telemetry refresh is wired on tab switch, stream completion, and agen
   assert.equal(dashboardSrc.includes('暂无活跃会话'), true);
   assert.equal(extensionSrc.includes("case 'refreshTelemetry':"), true);
   assert.equal(extensionSrc.includes('if (ev.client === CLIENT_ID) return;'), false);
-  assert.equal(pkg.version, '0.7.1');
+  assert.equal(pkg.version, '2.0.0');
 });
 
 test('modified sources contain zero colored Unicode emojis', () => {

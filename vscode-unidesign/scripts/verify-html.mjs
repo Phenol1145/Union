@@ -186,11 +186,11 @@ try {
 
   console.log('\n[4] Package Manifest & Icon Consistency Check')
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
-  check('package name=unidesign, displayName=UniDesign, publisher=union, version=0.1.4',
+  check('package name=unidesign, displayName=UniDesign, publisher=union, version=2.0.0',
     pkg.name === 'unidesign' &&
     pkg.displayName === 'UniDesign' &&
     pkg.publisher === 'union' &&
-    pkg.version === '0.1.4' &&
+    pkg.version === '2.0.0' &&
     pkg.main === './dist/extension.js')
   const cmdIds = new Set((pkg.contributes?.commands || []).map((c) => c.command))
   const requiredCmds = [

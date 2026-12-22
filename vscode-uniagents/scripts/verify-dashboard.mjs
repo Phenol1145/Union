@@ -345,7 +345,7 @@ for (const dirName of ['src', 'tests', 'scripts']) {
 const pkgRaw = readFileSync(join(root, 'package.json'), 'utf8');
 const pkg = JSON.parse(pkgRaw);
 check('package.json 零彩色 Unicode Emoji', !EMOJI_RE.test(pkgRaw));
-check('package.json 版本号为 0.7.1', pkg.version === '0.7.1');
+check('package.json 版本号为 2.0.0', pkg.version === '2.0.0');
 {
   const dashNonceMatch = dashboardHtml.match(/script-src 'nonce-([^']+)'/);
   const dashScriptNonce = dashboardHtml.match(/<script nonce="([^"]+)">/);

@@ -2,7 +2,7 @@
   "name": "unidesign",
   "displayName": "UniDesign",
   "description": "UniDesign thin-client VSCode extension for SVG vector canvas editing, W3C Design Tokens, components, productRoot baking, and Penpot bridge via UniGateway",
-  "version": "0.1.4",
+  "version": "2.0.0",
   "publisher": "union",
   "repository": {
     "type": "git",

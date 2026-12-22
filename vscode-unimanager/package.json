@@ -2,7 +2,7 @@
   "name": "unimanager",
   "displayName": "UniManager",
   "description": "UniManager thin-client VSCode extension for Plane-compatible project management, Kanban boards, cycles, roadmaps, UniAgents dispatch, and UniGateway sync",
-  "version": "0.4.0",
+  "version": "2.0.0",
   "publisher": "union",
   "repository": {
     "type": "git",

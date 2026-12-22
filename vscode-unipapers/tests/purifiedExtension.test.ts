@@ -64,7 +64,7 @@ describe('Purified UniPapers extension contract', () => {
       };
     };
 
-    expect(pkg.version).toBe('1.3.3');
+    expect(pkg.version).toBe('2.0.0');
     expect(pkg.description).toContain('UniMaterials');
 
     const viewIds = pkg.contributes.views.unipapers.map((v) => v.id);

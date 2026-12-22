@@ -2,7 +2,7 @@
   "name": "uniskills",
   "displayName": "UniSkills",
   "description": "UniSkills VSCode extension for managing SKILL.md skill packages backed by UniStorage Materials Vault and zero-copy external skill mounts",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "publisher": "union",
   "license": "MIT",
   "private": true,

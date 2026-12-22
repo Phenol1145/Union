@@ -2,7 +2,7 @@
   "name": "unimcp",
   "displayName": "UniConsole",
   "description": "UniConsole - UniGateway 实时 RPC 监控、图形化 ue CLI 终端、VSCode IDE 伴侣与 MCP 桥接控制台",
-  "version": "0.6.0",
+  "version": "2.0.0",
   "publisher": "union",
   "license": "MIT",
   "repository": {

@@ -162,10 +162,10 @@ describe('renderViewerHtml security & syntax', () => {
 describe('package.json manifest & icon', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'))
 
-    it('declares union.unichem@0.1.0 identity and entrypoint', () => {
+    it('declares union.unichem@2.0.0 identity and entrypoint', () => {
         assert.equal(pkg.publisher, 'union')
         assert.equal(pkg.name, 'unichem')
-        assert.equal(pkg.version, '0.1.0')
+        assert.equal(pkg.version, '2.0.0')
         assert.equal(pkg.main, './dist/extension.js')
     })
 

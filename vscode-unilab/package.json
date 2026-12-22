@@ -2,7 +2,7 @@
   "name": "unilab",
   "displayName": "UniLab",
   "description": "UniLab thin-client VSCode extension for tool-call observability, analytics charts, and persistent IPython notebook & variable inspection via UniGateway",
-  "version": "0.2.4",
+  "version": "2.0.0",
   "publisher": "union",
   "repository": {
     "type": "git",

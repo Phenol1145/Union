@@ -1277,8 +1277,8 @@ const studioPanelSrc = readFileSync(path.join(root, 'src/templateStudioPanel.ts'
 check('TemplateStudioPanel: onDidReceiveMessage 先于 webview.html 赋值',
   studioPanelSrc.indexOf('onDidReceiveMessage') > 0
   && studioPanelSrc.indexOf('onDidReceiveMessage') < studioPanelSrc.indexOf('.webview.html ='))
-check('package.json 元信息（union.unianki@0.5.2 / displayName UniAnki）',
-  pkg.name === 'unianki' && pkg.displayName === 'UniAnki' && pkg.publisher === 'union' && pkg.version === '0.5.2')
+check('package.json 元信息（union.unianki@2.0.0 / displayName UniAnki）',
+  pkg.name === 'unianki' && pkg.displayName === 'UniAnki' && pkg.publisher === 'union' && pkg.version === '2.0.0')
 check('package.json 注册 .uat (unianki-template) 与 .uap (unianki-preset) 语言',
   (pkg.contributes.languages || []).some(l => l.id === 'unianki-template' && (l.extensions || []).includes('.uat'))
   && (pkg.contributes.languages || []).some(l => l.id === 'unianki-preset' && (l.extensions || []).includes('.uap')))

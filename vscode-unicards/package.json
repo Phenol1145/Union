@@ -2,7 +2,7 @@
   "name": "unianki",
   "displayName": "UniAnki",
   "description": "UniAnki 间隔重复记忆卡薄客户端（Lecture-First M:N 共享 + 自定义模板工坊 + FSRS-5）——全部经 UniGateway 远端存取（unianki.serverUrl 支持跨机）",
-  "version": "0.5.2",
+  "version": "2.0.0",
   "publisher": "union",
   "repository": {
     "type": "git",

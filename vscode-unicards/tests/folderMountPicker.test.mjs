@@ -114,7 +114,7 @@ test('extension.ts: external workingDir selection registers mount into UniStorag
 
 test('package.json: contributes unianki.workingDir and unianki.selectWorkingDir in unianki.templates view/title', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
-    assert.equal(pkg.version, '0.5.2')
+    assert.equal(pkg.version, '2.0.0')
 
     const workingDirProp = pkg.contributes.configuration.properties['unianki.workingDir']
     assert.ok(workingDirProp)

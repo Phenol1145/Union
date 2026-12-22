@@ -2,8 +2,9 @@
   "name": "unidit",
   "displayName": "UniDit (Augmented Input & Smart Completion)",
   "description": "UniDit 强化输入中枢与跨制品多态绑定薄客户端——经 UniGateway 远端协同",
-  "version": "0.5.2",
+  "version": "2.0.0",
   "publisher": "union",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/Phenol1145/Union.git",

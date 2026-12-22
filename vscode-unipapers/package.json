@@ -2,7 +2,7 @@
   "name": "unipapers",
   "displayName": "UniPapers",
   "description": "UniPapers PDF 阅读与批注产物生成器——专注 PDF 精细批注并将批注编译为 Product 区成品；文献库导入、分类、标签与引文导出由 UniMaterials 统一负责",
-  "version": "1.3.3",
+  "version": "2.0.0",
   "publisher": "union",
   "icon": "media/unipapers-128.png",
   "license": "MIT",
@@ -208,12 +208,12 @@
         "unipapers.zoteroDataDir": {
           "type": "string",
           "default": "~/Zotero",
-          "description": "可选：本地 Zotero 数据目录（仅当打开位于该目录下的旧 PDF 时尝试只读合并已有批注，Zotero 离线时静默忽略）。"
+          "description": "本地 Zotero 数据目录。打开该目录下的旧 PDF 时会尝试只读合并已有批注，无法读取时在状态栏提示。"
         },
         "unipapers.apiBaseUrl": {
           "type": "string",
           "default": "http://localhost:23119",
-          "description": "可选：Zotero Local API v3 只读回显地址（Zotero 离线时静默忽略）。"
+          "description": "兼容旧配置。批注由 UniGateway 经授权的 UniFlowEngine 传输读取，本机扩展不再直连。"
         }
       }
     }

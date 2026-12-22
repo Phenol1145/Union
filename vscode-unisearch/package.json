@@ -2,7 +2,7 @@
   "name": "unisearch",
   "displayName": "UniSearch",
   "description": "UniSearch thin-client VSCode extension for in-editor research browsing, safe reader view, Materials clipping, and live Agent web retrieval observation via UniGateway",
-  "version": "0.3.3",
+  "version": "2.0.0",
   "publisher": "union",
   "repository": {
     "type": "git",

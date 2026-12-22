@@ -2,7 +2,7 @@
   "name": "unimap",
   "displayName": "UniMap",
   "description": "UniMap 思维导图薄客户端——导图文件全部经 UniGateway 远端存取（unimap.serverUrl 支持跨机）",
-  "version": "0.6.8",
+  "version": "2.0.0",
   "publisher": "union",
   "icon": "media/unimap-128.png",
   "license": "MIT",
