@@ -658,7 +658,8 @@ def run_single_host_e2e(vsix_path: Path, cli: Path, code: Path, *, setup=None, l
                 )
             report = json.loads(result_path.read_text(encoding='utf-8'))
             if proc.returncode != 0 or 'error' in report:
-                raise RuntimeError(f'Single-host E2E failed (rc={proc.returncode}): {report.get("error")}')
+                raise RuntimeError(f'Single-host E2E failed on launch {launch + 1} (rc={proc.returncode}): {report.get("error")}\n'
+                                   f'STDERR:\n{proc.stderr[-1200:]}')
             reports.append(report)
         if launches > 1:
             report = {'sessions': reports, 'vscode': report['vscode']}

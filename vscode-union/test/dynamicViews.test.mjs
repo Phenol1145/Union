@@ -1290,6 +1290,51 @@ test('#256 the installed host has no SQLite registry code and UniGateway owns th
   assert.deepEqual(request({op:'list'}).entries, [])
 })
 
+test('#256 a modified linked worker stops before activation, including on a modern host', t => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gateway-pin-')))
+  t.after(() => fs.rmSync(home, {recursive:true, force:true}))
+  const dir = path.join(home,'.union-vscode-gateway')
+  const payload = path.join(home,'payload')
+  const root = path.join(home,'state')
+  fs.mkdirSync(dir,{mode:0o700})
+  for (const part of ['runtime','bin']) fs.mkdirSync(path.join(payload,part),{recursive:true})
+  const runtime = path.join(payload,'runtime','node')
+  const worker = path.join(payload,'bin','unigateway-dynamic.mjs')
+  fs.writeFileSync(runtime,'test runtime',{mode:0o600})
+  fs.writeFileSync(worker,'test worker',{mode:0o600})
+  const link = {protocol:1,payload,runtime:sha256File(runtime),worker:sha256File(worker)}
+  fs.writeFileSync(path.join(dir,'link.json'),JSON.stringify(link),{mode:0o600})
+  fs.appendFileSync(worker, ' changed')
+  const script = [
+    "require('node:child_process').execFile = () => { throw new Error('unexpected launch') }",
+    "const { DynamicViewHostManager } = require(process.argv[1])",
+    "DynamicViewHostManager.create({gatewayRoot:process.argv[2]}).catch(e => console.log(e.code))",
+  ].join('\n')
+  assert.equal(execFileSync(process.execPath, ['-e', script, dynamicViewsBundlePath, root], {
+    env:{...process.env,HOME:home,USERPROFILE:home}, encoding:'utf8',
+  }).trim(), 'DYNAMIC_RUNTIME_UNAVAILABLE')
+  assert.equal(fs.existsSync(root),false)
+})
+
+test('#256 UniGateway independently checks the catalog signature and exact permission grant', t => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(),'worker-validation-'))
+  t.after(() => fs.rmSync(work,{recursive:true,force:true}))
+  const built = buildExternalDynamicHelloView(work,{version:'1.0.0'})
+  const {id, issuer, version, sha256} = built.manifest
+  const {publicKey,privateKey} = generateKeyPairSync('ed25519')
+  const {catalog,files} = createSignedBundle(issuer,privateKey,[built])
+  const worker = path.join(compileDir,'dist/unigateway-dynamic.mjs')
+  const req = {protocol:1,root:path.join(work,'db'),op:'install',id,version,catalog,assets:files,
+    key:publicKey.export({type:'spki',format:'pem'}),expectedDirectory:null,hostApiVersion:'1.0.0',
+    approval:{id,issuer,version,sha256,allow:[]}}
+  const request = overrides => JSON.parse(execFileSync(process.execPath,[worker], {
+    encoding:'utf8',input:JSON.stringify({...req,...overrides}),
+  }))
+  assert.equal(request({catalog:{...catalog,payload:catalog.payload+' '}}).error, 'BAD_SIGNATURE')
+  assert.equal(request({}).error, 'PERMISSION_ESCALATION')
+  assert.deepEqual(request({op:'list'}).entries,[])
+})
+
 async function gatewayUpgradeFixture(t) {
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'union-256-gateway-'))
   const gatewayRoot = path.join(workDir, 'gateway')
