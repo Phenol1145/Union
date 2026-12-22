@@ -121,9 +121,10 @@ try {
     'btnCreateCycle', 'cyclesListPane', 'burndownSvg', 'blockingIssueSelect', 'btnLoadBlockingChain', 'blockingChainPane',
     'roadmapGanttSvg', 'btnBakeProduct', 'bakeKindSelect',
     'modulesGrid', 'milestonesList', 'btnCreateModule', 'btnCreateMilestone',
-    'planeBaseUrlInput', 'planeWorkspaceInput', 'planeTokenInput', 'btnPlaneConfigure', 'btnPlaneSync',
+    'planeBaseUrlInput', 'planeWorkspaceInput', 'btnPlaneConfigure', 'btnPlaneSync',
     'issueDetailDrawer', 'detailTypeSelect', 'detailParentSelect', 'btnDispatchAgent', 'btnAddLink', 'btnAddComment',
   ]
+  check('Plane credentials stay outside the Webview', !wbHtml.includes('planeTokenInput') && wbHtml.includes('UniFlowEngine'))
   const missingWb = wbIds.filter((id) => !wbHtml.includes(`id="${id}"`))
   check(`workbench contains all required controls (missing: ${missingWb.join(', ') || 'none'})`, missingWb.length === 0)
   check('workbench contains inline <svg> burndown & roadmap containers', (wbHtml.match(/<svg\b/g) || []).length >= 2)
