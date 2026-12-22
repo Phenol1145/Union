@@ -1,14 +1,16 @@
 # UniLab (`union.unilab`)
 
-Thin-client VSCode extension for UniEngine `lab.*` and `ptc.*` capabilities via `@uni/gateway-client`.
+UniLab uses UniGateway to display traces and analytics. UniFlowEngine runs approved JavaScript cell revisions in an isolated QuickJS worker.
 
 ## Features
 
-- **Sidebar Webview (`unilab.sidebar`)**: Live IPython/PTC kernel status (`ipythonVersion`, `nbformatVersion`, `backendMode`), active session list, recent `.ipynb` notebooks, quick tab launchers, and quick actions (`Refresh`, `Export Traces .ipynb`, `Reset Session`).
-- **Workbench Panel (`unilab.workbench`)**:
-  1. **Traces**: Filterable (`source`, `ok`, `agentName`, `search`), sortable tool-call trace stream with WS auto-refresh toggle, `.ipynb` trace export, trace clearing, and rich output inspector (`text/plain`, `image/png`, safe `text/html` preview).
-  2. **Analytics**: KPI cards (`totalCalls`, `successRate`, `avgDurationMs`, `p50DurationMs`, `p95DurationMs`), inline `<svg>` charts (time-series call volume & errors, top tools bars, agent & source breakdowns), slowest calls, and recent errors tables.
-  3. **Notebook + Variable Inspector**: `.ipynb` selector, `+ New Notebook`, `Save`, multi-cell code/markdown editor with `Run Cell` via `client.lab.executeCell`, rich cell output rendering, and persistent IPython Variable Inspector (`listSessions`, `inspectVars`, `resetSession`, `closeSession`).
+- The sidebar shows service status, recent notebooks and trace exports. The session controls describe legacy sessions when available.
+- The workbench provides three views.
+  1. **Traces** can be filtered, sorted and exported to a notebook.
+  2. **Analytics** summarizes call volumes, durations and failures.
+  3. **Notebook** lets you edit and save cells. Run Cell requires a saved cell linked to an approved tensor element and a fixed numeric revision. The extension checks the source and sends the reference to the task service. Use the operation ID to check or cancel the task. A committed result must match that element and revision. Other languages need a supported execution provider.
+
+The legacy IPython session controls do not enable local code execution.
 
 ## Commands
 
@@ -16,5 +18,5 @@ Thin-client VSCode extension for UniEngine `lab.*` and `ptc.*` capabilities via 
 - `unilab.refresh` - UniLab: Refresh
 - `unilab.exportTracesNotebook` - UniLab: Export Traces as Notebook
 - `unilab.resetSession` - UniLab: Reset IPython PTC Session
-- `unilab.setServerUrl` - UniLab: Configure UniEngine Server URL
-- `unilab.checkServer` - UniLab: Reconnect UniEngine Server
+- `unilab.setServerUrl` - UniLab: Configure UniGateway URL
+- `unilab.checkServer` - UniLab: Reconnect UniGateway
