@@ -34,7 +34,7 @@ test('a portable download runs in an empty environment, with real engines, no to
   await packageGateway({base,nodeLicense:process.env.UNION_NODE_LICENSE,rehearsal:true})
   const env={HOME:dir,PATH:join(dir,'absent'),TMPDIR:dir,UNI_CONSOLE_STATE_DIR:join(dir,'state')}
   const cli=join(base,'unigateway')
-  const child=spawn(cli,['serve'],{env,cwd:dir})
+  const child=spawn(cli,['serve','--with-ui'],{env,cwd:dir})
   const exit=once(child,'exit')
   shutdown=async()=>{if(child.exitCode===null)child.kill();await exit}
   let stderr=''
