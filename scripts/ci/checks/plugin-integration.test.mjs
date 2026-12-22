@@ -211,6 +211,22 @@ export const MODULE_MATRIX = Object.freeze([
   },
 ]);
 
+export function stripAnsi(text) {
+  return String(text ?? '')
+    .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, '')
+    .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '');
+}
+
+export function parseVitestSummary(stdout) {
+  const clean = stripAnsi(stdout);
+  const filesMatch = /Test Files\s+(\d+)\s+passed/.exec(clean);
+  const testsMatch = /Tests\s+(\d+)\s+passed/.exec(clean);
+  return {
+    testFilesPassed: filesMatch ? Number(filesMatch[1]) : 0,
+    testsPassed: testsMatch ? Number(testsMatch[1]) : 0,
+  };
+}
+
 export function sanitizeOutput(text, extraPaths = []) {
   let out = String(text ?? '');
   const home = homedir();
@@ -815,6 +831,28 @@ test('Tier 1 (Pure Logic): apps/unimap-desktop standalone workbench typecheck, b
   };
 });
 
+test('Tier 1 (Pure Logic): stripAnsi & parseVitestSummary handle ANSI-colored CI Vitest output', () => {
+  const coloredSummary = [
+    '\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m',
+    '\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m14 passed\u001b[39m\u001b[22m\u001b[90m (14)\u001b[39m',
+  ].join('\n');
+  assert.deepEqual(parseVitestSummary(coloredSummary), {
+    testFilesPassed: 1,
+    testsPassed: 14,
+  });
+
+  const plainSummary = ' Test Files  37 passed (37)\n      Tests  254 passed (254)\n';
+  assert.deepEqual(parseVitestSummary(plainSummary), {
+    testFilesPassed: 37,
+    testsPassed: 254,
+  });
+
+  assert.deepEqual(parseVitestSummary('no summary present'), {
+    testFilesPassed: 0,
+    testsPassed: 0,
+  });
+});
+
 test('Tier 1 (Pure Logic): root tests/ Vitest suite & scripts/platform/vsix/test_pack.py', { timeout: 90000 }, () => {
   const vitest = runCommandSync('pnpm', ['exec', 'vitest', 'run', '--maxWorkers=3'], {
     timeout: 90000,
@@ -825,10 +863,9 @@ test('Tier 1 (Pure Logic): root tests/ Vitest suite & scripts/platform/vsix/test
     true,
     `Root Vitest suite failed:\n${sanitizeOutput(vitest.stdout + '\n' + vitest.stderr).slice(-2500)}`,
   );
-  const filesMatch = /Test Files\s+(\d+)\s+passed/.exec(vitest.stdout);
-  const testsMatch = /Tests\s+(\d+)\s+passed/.exec(vitest.stdout);
-  assert.ok(filesMatch && Number(filesMatch[1]) > 0, 'Expected passing Vitest test files count');
-  assert.ok(testsMatch && Number(testsMatch[1]) > 0, 'Expected passing Vitest test count');
+  const { testFilesPassed, testsPassed } = parseVitestSummary(vitest.stdout);
+  assert.ok(testFilesPassed > 0, 'Expected passing Vitest test files count');
+  assert.ok(testsPassed > 0, 'Expected passing Vitest test count');
 
   const python = findPythonExecutable();
   assert.ok(python, 'Python 3 is required to run scripts/platform/vsix/test_pack.py');
@@ -850,8 +887,8 @@ test('Tier 1 (Pure Logic): root tests/ Vitest suite & scripts/platform/vsix/test
 
   evidenceState.tiers.pureLogic.checks.rootVitest = {
     status: 'passed',
-    testFiles: Number(filesMatch[1]),
-    tests: Number(testsMatch[1]),
+    testFiles: testFilesPassed,
+    tests: testsPassed,
     durationMs: vitest.durationMs,
   };
   evidenceState.tiers.pureLogic.checks.vsixTestPack = {
@@ -1027,7 +1064,7 @@ test('Tier 3 (Real VS Code Host): cellReferences.py + native-host/run.py + check
     });
     totalMs += nativeRun.durationMs;
     const passedCases = [];
-    for (const line of nativeRun.stdout.split(/\r?\n/)) {
+    for (const line of stripAnsi(nativeRun.stdout).split(/\r?\n/)) {
       const m = /^PASS\s+(\S+)\s+(\S+)/.exec(line.trim());
       if (m) passedCases.push({ caseId: m[1], vscodeVersion: m[2] });
     }
