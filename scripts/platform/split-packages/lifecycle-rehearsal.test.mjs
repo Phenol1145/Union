@@ -32,6 +32,7 @@ import {
   LIVE_CONSOLE_BIN,
   buildManagementUiUpgradeSource,
   buildWorkbenchUpgradeArtifact,
+  fetchNoKeepAlive,
   inspectWorkbenchInstallation,
   installWorkbench,
   planWorkbenchInstall,
@@ -95,7 +96,7 @@ test('live server.mjs + bin/console.mjs + uiInstall.mjs: independent Management 
 
   const callEdit = async tok =>
     (
-      await fetch(daemon.rpcUrl + '/rpc', {
+      await fetchNoKeepAlive(daemon.rpcUrl + '/rpc', {
         method: 'POST',
         headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json' },
         body: JSON.stringify({ ns: 'demo', method: 'edit', params: {}, auth: { token: tok } }),
@@ -114,7 +115,7 @@ test('live server.mjs + bin/console.mjs + uiInstall.mjs: independent Management 
   const link210 = await requestConsole(stateDir, 'link.issue', [])
   const unusedLink210 = await requestConsole(stateDir, 'link.issue', [])
   const { token: sess210 } = await (
-    await fetch(daemon.origin + '/session', {
+    await fetchNoKeepAlive(daemon.origin + '/session', {
       method: 'POST',
       headers: { authorization: 'Bearer ' + new URL(link210.url).hash.slice(1), origin: daemon.origin },
     })
@@ -127,7 +128,7 @@ test('live server.mjs + bin/console.mjs + uiInstall.mjs: independent Management 
   assert.equal(cliUpgradeV211.json.invalidatedSessions, 1)
 
   assert.equal(
-    (await fetch(daemon.origin + '/manage', {
+    (await fetchNoKeepAlive(daemon.origin + '/manage', {
       method: 'POST',
       headers: { authorization: 'Bearer ' + sess210, origin: daemon.origin, 'content-type': 'application/json' },
       body: JSON.stringify({ action: 'status', args: [] }),
@@ -135,7 +136,7 @@ test('live server.mjs + bin/console.mjs + uiInstall.mjs: independent Management 
     401,
   )
   assert.equal(
-    (await fetch(daemon.origin + '/session', {
+    (await fetchNoKeepAlive(daemon.origin + '/session', {
       method: 'POST',
       headers: { authorization: 'Bearer ' + new URL(unusedLink210.url).hash.slice(1), origin: daemon.origin },
     })).status,
@@ -145,7 +146,7 @@ test('live server.mjs + bin/console.mjs + uiInstall.mjs: independent Management 
   // Rollback from v2.1.1 -> v2.1.0 must invalidate v2.1.1 session and NEVER restore g-revoked
   const link211 = await requestConsole(stateDir, 'link.issue', [])
   const { token: sess211 } = await (
-    await fetch(daemon.origin + '/session', {
+    await fetchNoKeepAlive(daemon.origin + '/session', {
       method: 'POST',
       headers: { authorization: 'Bearer ' + new URL(link211.url).hash.slice(1), origin: daemon.origin },
     })
@@ -157,7 +158,7 @@ test('live server.mjs + bin/console.mjs + uiInstall.mjs: independent Management 
   assert.equal(cliRollback.json.invalidatedSessions, 1)
 
   assert.equal(
-    (await fetch(daemon.origin + '/manage', {
+    (await fetchNoKeepAlive(daemon.origin + '/manage', {
       method: 'POST',
       headers: { authorization: 'Bearer ' + sess211, origin: daemon.origin, 'content-type': 'application/json' },
       body: JSON.stringify({ action: 'status', args: [] }),
@@ -212,7 +213,7 @@ test('independent Union Workbench lifecycle: install, v2.1.0->v2.1.1 upgrade, fa
   t.after(() => wbServer.close())
 
   // 1. Before install -> 404 WORKBENCH_NOT_INSTALLED
-  assert.equal((await fetch(wbServer.origin + '/index.html')).status, 404)
+  assert.equal((await fetchNoKeepAlive(wbServer.origin + '/index.html')).status, 404)
 
   // 2. Install v2.1.0 + write user workspace data
   const plan210 = planWorkbenchInstall({ stateDir, artifactDir: wb210Extract, keys, hostCompat })
@@ -220,7 +221,7 @@ test('independent Union Workbench lifecycle: install, v2.1.0->v2.1.1 upgrade, fa
   assert.equal(inst210.version, '2.1.0')
   writeFileSync(join(workbenchStatePaths(stateDir).dataDir, 'doc-1.json'), '{"title":"v210"}', { mode: 0o600 })
 
-  const res210 = await fetch(wbServer.origin + '/index.html')
+  const res210 = await fetchNoKeepAlive(wbServer.origin + '/index.html')
   assert.equal(res210.status, 200)
   assert.doesNotMatch(await res210.text(), /name="workbench-version"/)
 
@@ -230,7 +231,7 @@ test('independent Union Workbench lifecycle: install, v2.1.0->v2.1.1 upgrade, fa
   assert.equal(inst211.previous.version, '2.1.0')
   writeFileSync(join(workbenchStatePaths(stateDir).dataDir, 'doc-2.json'), '{"title":"v211"}', { mode: 0o600 })
 
-  const res211 = await fetch(wbServer.origin + '/index.html')
+  const res211 = await fetchNoKeepAlive(wbServer.origin + '/index.html')
   assert.equal(res211.status, 200)
   assert.match(await res211.text(), /content="2\.1\.1"/)
 
@@ -290,19 +291,19 @@ test('independent Union Workbench lifecycle: install, v2.1.0->v2.1.1 upgrade, fa
 
   // 6. Active slot corruption returns 403 DIGEST_MISMATCH, then rollback recovers v2.1.0 cleanly
   writeFileSync(join(inspectWorkbenchInstallation(stateDir).slotDir, 'index.html'), 'corrupted')
-  const corruptHttp = await fetch(wbServer.origin + '/index.html')
+  const corruptHttp = await fetchNoKeepAlive(wbServer.origin + '/index.html')
   assert.equal(corruptHttp.status, 403)
   assert.equal((await corruptHttp.json()).error, 'DIGEST_MISMATCH')
 
   const rb = rollbackWorkbench({ stateDir, hostCompat })
   assert.equal(rb.version, '2.1.0')
-  assert.equal((await fetch(wbServer.origin + '/index.html')).status, 200)
+  assert.equal((await fetchNoKeepAlive(wbServer.origin + '/index.html')).status, 200)
 
   // 7. Remove & reinstall preserves both doc-1 and doc-2 and never touches ui/sentinel.txt
   const rm = removeWorkbench({ stateDir })
   assert.equal(rm.installed, false)
   assert.equal(rm.dataDirPreserved, true)
-  assert.equal((await fetch(wbServer.origin + '/index.html')).status, 404)
+  assert.equal((await fetchNoKeepAlive(wbServer.origin + '/index.html')).status, 404)
 
   installWorkbench({ stateDir, artifactDir: wb210Extract, keys, hostCompat })
   assert.equal(readFileSync(join(workbenchStatePaths(stateDir).dataDir, 'doc-1.json'), 'utf8'), '{"title":"v210"}')
