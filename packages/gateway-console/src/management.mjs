@@ -9,6 +9,7 @@ import { createSupervisor } from '@uni/gateway-supervisor'
 import { resolveActiveServer } from '@uni/gateway-client'
 import { validateManifest } from '@uni/platform-contracts'
 import { attachRemote } from './remote.mjs'
+import { openTrace } from './trace.mjs'
 
 export function check(condition, code) {
   if (!condition) throw Object.assign(Error(code), { code })
@@ -34,7 +35,9 @@ export async function createManagement({ stateDir, config }) {
   const { engines = [], remote = [], profiles = defaultProfiles } = config
   const approved = policy([...engines, ...remote])
   const operations = approved.flatMap(pkg => pkg.operations)
-  const gateway = createGateway({ approved, delegations: config.delegations, delegatedOnly: config.delegatedOnly })
+  const trace = openTrace(stateDir)
+  const gateway = createGateway({ approved, delegations: config.delegations, delegatedOnly: config.delegatedOnly,
+    onTrace: trace.record })
   const manager = createPackageManager({ root, keys: config.keys ?? {}, source: config.source })
   recoverLocal(root)
   const grants = new Map()
@@ -281,7 +284,7 @@ export async function createManagement({ stateDir, config }) {
         try { await start(id) } catch (error) { record('start', errorCode(error), id) }
       }
     }
-    return { gateway, manager, execute, close }
+    return { gateway, manager, execute, trace: trace.match, close }
   } catch (error) {
     await close()
     throw error

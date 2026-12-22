@@ -95,6 +95,11 @@ export async function startConsole({ stateDir, config = {}, port = 0, rpcPort = 
       if (req.url === '/import') return send(res, 200, await app.execute('import', [], await body(req, 388 * 1024 ** 2)))
       if (req.url !== '/manage') return send(res, 404, { error: 'NOT_FOUND' })
       const { action, args } = JSON.parse(await body(req, 65536))
+      if (action === 'trace') {
+        if (!cli) return send(res, 403, { error: 'FORBIDDEN' })
+        check(Array.isArray(args) && args.length === 1, 'INVALID_REQUEST')
+        return send(res, 200, app.trace(args[0]))
+      }
       if (action === 'client' && cli) {
         check(Array.isArray(args) && args.length === 1, 'INVALID_REQUEST')
         const client = rpc.connect(args[0])

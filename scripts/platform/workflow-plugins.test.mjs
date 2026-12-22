@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { setTimeout as wait } from 'node:timers/promises'
 import test from 'node:test'
 import { createGateway } from '../../packages/unigateway/src/index.mjs'
+import { openTrace } from '../../packages/gateway-console/src/trace.mjs'
 import { createEngineHost } from '../../packages/engine-host/dist/index.js'
 import { createEngineKernels } from '../../packages/uniengine/dist/kernels/index.js'
 import { KernelDatasetStore, createTensorPlugin } from '../../packages/uniengine/dist/dataset/index.js'
@@ -45,7 +46,10 @@ async function site(t) {
 async function fixture(t,{provider}={}) {
   const directory = mkdtempSync(join(tmpdir(),'union-workflow-'))
   const audit = []
-  const gateway = createGateway({ approved:desk.approved, delegations:desk.delegations, audit:e=>audit.push(e) })
+  const trace = openTrace(directory)
+  const gateway = createGateway({
+    approved:desk.approved, delegations:desk.delegations, audit:e=>audit.push(e), onTrace:trace.record,
+  })
   const data = createEngineHost({ id:'unidataengine', approved:desk.approved, gateway })
   const flow = createEngineHost({ id:'uniflowengine', approved:desk.approved, gateway })
   const kernels = createEngineKernels({ vaultRoot:directory, dbPath:join(directory,'data.sqlite') })
@@ -79,7 +83,7 @@ async function fixture(t,{provider}={}) {
   const mount = (key,entry='workflow',options={}) => desk.mountViewEntry(key,{
     session:open(entry), allow:gateway.operations().map(op=>op.id), ...options,
   })
-  return { directory, gateway, flow, open, mount, store, audit }
+  return { directory, gateway, flow, open, mount, store, audit, trace }
 }
 
 test('the 12 real view IDs and original commands stay addressable. Replacement leaves one registration per action', async t => {
@@ -119,7 +123,7 @@ test('the 12 real view IDs and original commands stay addressable. Replacement l
 
 test('network selection persists a versioned Storage snapshot. With Flow stopped the same page feeds a card and CSV', async t => {
   const remote = await site(t)
-  const { mount,flow,audit } = await fixture(t,remote)
+  const { mount,flow,audit,trace } = await fixture(t,remote)
   const search = mount('unisearch')
   const {eventId,results} = await search.invoke('unisearch.query.v1',{query:'leaf'})
   const url = results[0].url
@@ -129,6 +133,11 @@ test('network selection persists a versioned Storage snapshot. With Flow stopped
   assert.deepEqual(await search.invoke('unisearch.capture.v1',{eventId,url}),hit)
   assert(audit.some(e=>e.operationId==='flow.network.request.v1'))
   assert(audit.some(e=>e.operationId==='storage.resources.ingestWeb'))
+  const records = trace.match(actor)
+  const query = records.find(row=>row.operationId==='unisearch.query.v1')
+  assert(records.some(row=>row.operationId==='flow.network.request.v1' && row.chainId===query.chainId))
+  assert.deepEqual(trace.match({...actor,taskId:'other'}),[])
+  assert(!JSON.stringify(records).includes(url))
   const prior = remote.urls.length
   await flow.stop()
   await assert.rejects(search.invoke('unisearch.query.v1',{query:'next'}))
@@ -182,7 +191,7 @@ test('design SVG, chemistry distance, timer and manager use scoped operations an
 })
 
 test('cell runs on Flow behind a separate worker. Data retains the result across disconnect, cancel and executor stop', async t => {
-  const { store,open,mount,flow,audit } = await fixture(t)
+  const { store,open,mount,flow,audit,trace } = await fixture(t)
   store.save('tables','book',{id:'book',name:'Cells',columns:[{id:'a',name:'code'}],
     rows:[{id:'r',cells:{a:'const sum = 23 + 19\nconsole.log(sum)'},cellTypes:{a:{kind:'code',language:'js'}}}]})
   const tensor = store.tensors.read('book')
@@ -207,6 +216,11 @@ test('cell runs on Flow behind a separate worker. Data retains the result across
   assert.equal((await reopened.invoke('flow.cancel.v1',{operationId:other})).status,'cancelled')
   assert.equal((await worker.call({ns:'flow',method:'runCell',params:{operationId:other}})).status,'cancelled')
   assert.equal(audit.filter(e=>e.operationId==='lab.saveResult.v1').length,1)
+  const records = trace.match(actor)
+  const saved = records.find(row=>row.operationId==='lab.saveResult.v1')
+  assert.deepEqual(records.filter(row=>row.chainId===saved.chainId).map(row=>row.operationId),
+    ['flow.runCell.v1','lab.saveResult.v1','tensor.resolve.v1'])
+  assert(!JSON.stringify(records).includes('console.log'))
   await flow.stop()
   assert.equal((await read()).receiptId,result.receiptId)
   await assert.rejects(reopened.invoke('flow.submit.v1',{...args,operationId:randomUUID()}),{code:'METHOD_NOT_FOUND'})

@@ -13,7 +13,7 @@ function sameAudience(a, b) {
 
 // Only trusted host code can open sessions and install providers. The wire protocol never
 // accepts a caller, a destination URL, grants or a list of approved packages from a client.
-export function createGateway({approved = [], delegations = {}, delegatedOnly = [], audit = () => {}} = {}) {
+export function createGateway({approved = [], delegations = {}, delegatedOnly = [], audit = () => {}, onTrace} = {}) {
   const manifests = validatePackages(approved)
   const internal = new Set(delegatedOnly)
   const targets = new Map(Object.entries(delegations).map(([key,ids]) => [key, new Set(ids)]))
@@ -78,7 +78,8 @@ export function createGateway({approved = [], delegations = {}, delegatedOnly = 
       catch { session.subs.delete(route.op.id) }
     }
   }
-  async function run(session, request, caller, stack = [], parent, dependencies = new Map()) {
+  async function run(session, request, caller, stack = [], parent, dependencies = new Map(),
+    chainId = onTrace ? randomUUID() : undefined) {
     let traceId = parent?.traceId ?? randomUUID()
     let op, record, code = 'OK'
     try {
@@ -110,7 +111,7 @@ export function createGateway({approved = [], delegations = {}, delegatedOnly = 
           if (!targets.get(op.id)?.has(target.id) || !Array.isArray(permissions) ||
               permissions.some(p => !op.permissions.includes(p) || p === 'local-admin')) fail('FORBIDDEN','delegation')
           return run(session,next,{...caller,local:false,delegatedPermissions:[...permissions]},
-            [...stack,op.id],context,dependencies)
+            [...stack,op.id],context,dependencies,chainId)
         },
       })
       try {
@@ -129,6 +130,12 @@ export function createGateway({approved = [], delegations = {}, delegatedOnly = 
       if (record) pending.delete(record)
       // Only approved identifiers enter the audit log. Transport credentials, free text and arguments stay out.
       try { audit({traceId,operationId:op?.id,provider:op?.provider,code}) } catch { /* independent telemetry */ }
+      // Only a trusted local sink may associate an accepted call with its authenticated principal.
+      if (record && onTrace) {
+        const {userId,workspaceId,taskId} = caller
+        try { onTrace({chainId,traceId,userId,workspaceId,taskId,operationId:op.id,code}) }
+        catch { /* telemetry failure cannot change a completed operation */ }
+      }
     }
   }
 

@@ -30,3 +30,7 @@ node --test packages/unigateway/test/*.test.mjs scripts/platform/standalone-gate
 ```
 
 [路由用例](test/router.test.mjs)覆盖身份、委托、卸载和撤权。[传输用例](test/transport.test.mjs)使用真实本机 HTTP、WebSocket 与客户端发现。独立启动测试只将入口及其依赖打包到临时目录，核实无后端依赖并检查退出清理。现有内嵌兼容服务继续沿原路径运行，替换入口前还要完成插件和工作流联调。
+
+## 可选本机追踪
+
+宿主可在创建网关时传入受信同步回调 `onTrace`。每个已进入提供者的调用完成后，回调收到经认证的 userId、workspaceId、taskId，业务 traceId、网关独立生成的 chainId、操作 ID 和状态码。相同 traceId 的两次顶层请求具有不同 chainId。嵌套委托共享同一 chainId。回调无参数正文、响应或凭据，不应将其内容转发至普通日志。业务 audit 继续只接收原有脱敏字段。回调抛错不会改变业务结果。[本机管理台](../gateway-console/README.md) 只对任务范围完整的调用保留有限条摘要，支持管理员按身份核验。

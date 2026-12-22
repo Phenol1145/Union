@@ -14,7 +14,7 @@ async function main() {
   if (values.help) {
     console.log('unigateway-console [--state-dir DIR] serve [--config FILE] [--port N] [--rpc-port N]\n' +
       'status | link | client JSON --output FILE | import FILE | refresh | plan install|update|repair|rollback|remove ID[@VERSION]... | apply PLAN\n' +
-      'start|restart|stop|probe ID | connect|disconnect REMOTE | grant JSON | revoke GRANT | logs [--output FILE]')
+      'start|restart|stop|probe ID | connect|disconnect REMOTE | grant JSON | revoke GRANT | logs [--output FILE] | trace < scope.json')
     return
   }
   const [action = 'serve', ...args] = positionals
@@ -35,6 +35,10 @@ async function main() {
     return
   }
   const bytes = action === 'import' ? readFileSync(args.shift()) : undefined
+  if (action === 'trace') {
+    if (args.length || process.stdin.isTTY) throw Error('scope required on stdin')
+    args.push(JSON.parse(readFileSync(0, 'utf8')))
+  }
   if (action === 'client' && !values.output) throw Error('output file required')
   if (action === 'client' || action === 'grant') args[0] = JSON.parse(args[0])
   const result = await requestConsole(stateDir, action, args, bytes)

@@ -48,3 +48,22 @@ python3 packages/gateway-console/test/browser.py
 ```
 
 上述测试在隔离的临时目录使用合成签名包和本机回环端口，测试受管代码篡改、远端退出、权限、日志和版本恢复。浏览器测试另需安装 Python Playwright 与 Chromium。
+
+## 本机按任务核查
+
+仅持有本机私有 CLI 凭据的管理者可以运行 `unigateway-console trace < scope.json`。标准输入为下列格式的 JSON，可另加 `traceId` 限定业务追踪号。查询文件也应保存在本机受限目录中。普通管理网页、业务 RPC、日志下载均不能查询关联记录。
+
+```json
+{"userId":"pilot","workspaceId":"trial","taskId":"demo"}
+```
+
+每个进入提供者的调用在完成时同步更新 `<stateDir>/trace/recent.json`，最多保留最近 256 条有完整身份和任务的记录。每条包含时间、网关为此次调用链随机分配的 chainId、批准的 operationId、状态码、加盐的身份组合摘要和业务追踪号摘要。每次顶层重试有独立的 chainId。委托和上级共享同一 chainId。查询只返回匹配记录的前四项，不返回摘要。没有匹配记录可能意味着未执行、缺少任务范围、条件不符或已超出保留窗口。
+
+目录和文件在 POSIX 系统分别采用 0700、0600。身份摘要可能被持有文件的人通过猜测已知标识核对，应像私有配置一样保护。追踪文件不保存明文身份、原始追踪号、URL、密钥、请求参数、正文、输出或个人路径。无法写入时业务结果仍然有效，管理者核查会收到 TRACE_UNAVAILABLE，应先检查本机状态目录后再重启。该文件仅用于近期诊断，无防篡改保证。正式业务回执和工作流状态仍由各自服务保存。
+
+```sh
+node --test packages/gateway-console/test/trace.test.mjs packages/unigateway/test/router.test.mjs
+node --test scripts/platform/workflow-plugins.test.mjs
+```
+
+第一组检查重启、保留上限、本机权限和撤权。第二组核对真实回环网络查询与执行端的关联，以及代码格读取、执行和结果写入的同一调用链。

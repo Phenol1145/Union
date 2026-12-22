@@ -147,3 +147,35 @@ test('revoking a completed delegated read aborts the parent before a later publi
   assert.ok(signal.aborted)
   assert.deepEqual(events, [])
 })
+
+test('trusted trace callback correlates nested operations and revocation without widening business audit', async t=>{
+  const links=[]
+  const from=flow.operations[0].id, to=data.operations[0].id
+  const {gw,session,audit,key}=fixture(t,{
+    delegations:{[from]:[to]},
+    onTrace(row){ links.push(row); throw Error('telemetry is independent') },
+  })
+  const held = Promise.withResolvers()
+  let suspend=false
+  gw.register(data,async ()=>{if(suspend) await held.promise;return 'internal'})
+  gw.register(flow,(_op,_p,ctx)=>ctx.call(request(),['read']))
+  const req={...request('web'),traceId:'external-reference',auth:{token:'secret'}}
+  assert.equal(await session.call(req),'internal')
+  suspend=true
+  const pending=session.call(req)
+  gw.revoke(key)
+  held.resolve()
+  await assert.rejects(pending,{code:'FORBIDDEN'})
+  assert.deepEqual(links.map(r=>[r.operationId,r.code]),[[to,'OK'],[from,'OK'],[to,'FORBIDDEN'],[from,'FORBIDDEN']])
+  assert.equal(links[0].chainId,links[1].chainId)
+  assert.notEqual(links[1].chainId,links[2].chainId)
+  assert.equal(links[2].chainId,links[3].chainId)
+  for(const row of links) {
+    assert.equal(row.userId,actor.userId)
+    assert.equal(row.workspaceId,actor.workspaceId)
+    assert.equal(row.taskId,actor.taskId)
+    assert.equal(row.traceId,req.traceId)
+    assert.doesNotMatch(JSON.stringify(row),/internal|secret|sensitive input/)
+  }
+  for (const row of audit) assert.deepEqual(Object.keys(row).sort(),['code','operationId','provider','traceId'])
+})
