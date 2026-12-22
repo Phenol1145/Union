@@ -1,0 +1,17 @@
+{
+  "name": "@uni/gateway-packages",
+  "version": "0.1.0",
+  "description": "Local UniGateway package planning, verification and offline installation",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "exports": "./src/index.mjs",
+  "files": ["src"],
+  "scripts": {
+    "build": "node --check src/index.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@uni/platform-contracts": "workspace:*"
+  },
+  "license": "MIT"
+}

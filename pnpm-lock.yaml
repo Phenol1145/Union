@@ -132,6 +132,12 @@ importers:
         specifier: ^5.7.0
         version: 5.9.3
 
+  packages/gateway-packages:
+    dependencies:
+      '@uni/platform-contracts':
+        specifier: workspace:*
+        version: link:../platform-contracts
+
   packages/pi-agent:
     dependencies:
       partial-json:
