@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import http from 'node:http';
@@ -14,6 +15,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 
 const perfDir = dirname(fileURLToPath(import.meta.url));
 const defaultRepoRoot = resolve(perfDir, '..', '..', '..');
@@ -1244,11 +1246,14 @@ function applySlowdownToReport(report, injectSlowdown) {
   return cloned;
 }
 
+function validThreshold(spec) {
+  return Number.isFinite(spec?.maxRegressionPct) && spec.maxRegressionPct >= 0
+    && Number.isFinite(spec?.minAbsoluteDelta) && spec.minAbsoluteDelta >= 0
+    && ['higher_is_better', 'lower_is_better'].includes(spec?.direction);
+}
+
 function evaluateMetric(metricKey, baselineSpec, candidateValue) {
-  const baselineValue = baselineSpec.baseline;
-  const direction = baselineSpec.direction || 'lower_is_better';
-  const maxRegressionPct = baselineSpec.maxRegressionPct ?? 50;
-  const minAbsoluteDelta = baselineSpec.minAbsoluteDelta ?? 15;
+  const { baseline: baselineValue, direction, maxRegressionPct, minAbsoluteDelta } = baselineSpec;
 
   const delta = roundNum(candidateValue - baselineValue);
   const deltaPct = baselineValue > 0 ? roundNum((delta / baselineValue) * 100, 2) : 0;
@@ -1278,6 +1283,49 @@ function evaluateMetric(metricKey, baselineSpec, candidateValue) {
   };
 }
 
+function incomparableReason(report, baselines, baseline) {
+  if (baseline?.status !== 'established') {
+    return baseline?.reason || `No established baseline exists for ${report.platform}.`;
+  }
+  const differences = [];
+  function compare(key, expected, actual) {
+    if (!expected || expected !== actual) {
+      differences.push(`${key} (baseline=${expected ?? 'missing'}, candidate=${actual ?? 'missing'})`);
+    }
+  }
+  compare('benchmarkSpecVersion', baselines.benchmarkSpecVersion, report.benchmarkSpecVersion);
+  compare('nodeVersion', baseline.nodeVersion, report.nodeVersion);
+  for (const field of ['cpuCount', 'totalMemMb']) {
+    compare(field, baseline.hardwareProfile?.[field], report.hardwareProfile?.[field]);
+  }
+  // Legacy v1 measurements did not record the chip model.
+  if (baseline.hardwareProfile?.cpuModel) {
+    compare('cpuModel', baseline.hardwareProfile.cpuModel, report.hardwareProfile?.cpuModel);
+  }
+  if (differences.length) return `Incomparable benchmark profiles: ${differences.join(', ')}.`;
+
+  if (!Object.keys(report.scenarios || {}).length) return 'No candidate scenarios.';
+  for (const [id, scenario] of Object.entries(report.scenarios)) {
+    if (baseline.configs && !isDeepStrictEqual(baseline.configs[id], scenario.config)) {
+      return `Benchmark configuration mismatch for ${id}.`;
+    }
+    const specs = baseline.metrics?.[id];
+    if (!Object.keys(specs || {}).length) return `No baseline metrics for ${id}.`;
+    if (baseline.configs) {
+      for (const key of Object.keys(scenario.metrics || {})) {
+        if (!Object.hasOwn(specs, key)) return `Missing baseline measurement for ${id}.${key}.`;
+      }
+    }
+    for (const [key, spec] of Object.entries(specs)) {
+      if (!validThreshold(spec)) return `Missing or invalid threshold for ${id}.${key}.`;
+      if (!Number.isFinite(spec?.baseline) || !Number.isFinite(scenario.metrics?.[key])) {
+        return `Missing or invalid measurement for ${id}.${key}.`;
+      }
+    }
+  }
+  return null;
+}
+
 export async function compareWithBaseline({
   report,
   baselines,
@@ -1302,15 +1350,17 @@ export async function compareWithBaseline({
     err.code = 'BASELINE_OS_MISMATCH';
     throw err;
   }
-  if (platformBaseline && platformBaseline.arch && platformBaseline.arch !== report.arch) {
+  if ((platformBaseline?.arch && platformBaseline.arch !== report.arch) ||
+      (platformBaseline?.os && platformBaseline.os !== report.os)) {
     const err = new Error(
-      `BASELINE_OS_MISMATCH: Baseline entry arch "${platformBaseline.arch}" mismatches report arch "${report.arch}".`,
+      `BASELINE_OS_MISMATCH: Baseline ${platformBaseline.os}/${platformBaseline.arch} mismatches report ${report.os}/${report.arch}.`,
     );
     err.code = 'BASELINE_OS_MISMATCH';
     throw err;
   }
 
-  if (!platformBaseline || platformBaseline.status !== 'established') {
+  const baselineReason = incomparableReason(report, baselines, platformBaseline);
+  if (baselineReason) {
     const comparisons = [];
     for (const [scenarioId, sc] of Object.entries(report.scenarios || {})) {
       for (const [metricKey, val] of Object.entries(sc.metrics || {})) {
@@ -1329,10 +1379,8 @@ export async function compareWithBaseline({
     return {
       baselineStatus: 'unjudged',
       verdict: 'unjudged',
-      passed: true,
-      baselineReason:
-        platformBaseline?.reason ||
-        `No established baseline exists for ${report.platform}; recorded initial trend as unjudged.`,
+      passed: null,
+      baselineReason,
       comparisons,
       regressions: [],
       flakyRecovered: [],
@@ -1379,7 +1427,8 @@ export async function compareWithBaseline({
         rerunsExecuted = cached.length;
         for (const rr of cached) {
           const val = rr?.metrics?.[metricKey];
-          if (typeof val === 'number') samples.push(val);
+          if (!Number.isFinite(val)) throw new Error(`Missing or invalid rerun measurement for ${scenarioId}.${metricKey}`);
+          samples.push(val);
         }
       }
 
@@ -1391,6 +1440,7 @@ export async function compareWithBaseline({
           scenario: scenarioId,
           ...finalEval,
           initialCandidateValue: candidateVal,
+          candidateSamples: samples,
           status: 'regression',
           reruns: rerunsExecuted,
         };
@@ -1401,6 +1451,7 @@ export async function compareWithBaseline({
           scenario: scenarioId,
           ...finalEval,
           initialCandidateValue: candidateVal,
+          candidateSamples: samples,
           status: 'flaky_recovered',
           reruns: rerunsExecuted,
         };
@@ -1416,6 +1467,7 @@ export async function compareWithBaseline({
     verdict: passed ? 'passed' : 'failed',
     passed,
     baselineMeasuredAt: platformBaseline.measuredAt,
+    rerunScenarios: Object.fromEntries(rerunCache),
     comparisons,
     regressions,
     flakyRecovered,
@@ -1429,6 +1481,8 @@ export function renderPerfMarkdown(report) {
     `- **Verdict**: \`${report.verdict}\` (baselineStatus=\`${report.baselineStatus}\`, passed=\`${report.passed}\`)`,
     `- **Platform**: \`${report.platform}\` (\`${report.os}\` / \`${report.arch}\`, Node \`${report.nodeVersion}\`)`,
     `- **Commit SHA**: \`${report.commitSha}\``,
+    ...(report.baselineSha ? [`- **Baseline SHA**: \`${report.baselineSha}\``] : []),
+    ...(report.comparison?.baselineReason ? [`- **Unjudged**: ${report.comparison.baselineReason}`] : []),
     `- **Report SHA-256**: \`${report.reportSha256}\``,
     '',
     '### Scenario Metrics & Baseline Trend Diff',
@@ -1438,8 +1492,9 @@ export function renderPerfMarkdown(report) {
   ];
 
   for (const row of report.comparison?.comparisons || []) {
-    const baseText = row.baselineValue === null ? '_unestablished_' : `${row.baselineValue} ${row.unit || ''}`.trim();
-    const candText = `${row.candidateValue} ${row.unit || ''}`.trim();
+    const baseText = row.baselineValue === null ? '_unjudged_' : `${row.baselineValue} ${row.unit || ''}`.trim();
+    const aggregation = row.reruns ? ` (median of ${row.candidateSamples.join(', ')})` : '';
+    const candText = `${row.candidateValue} ${row.unit || ''}`.trim() + aggregation;
     const deltaText =
       row.delta === null ? '_unjudged_' : `${row.delta >= 0 ? '+' : ''}${row.delta} (${row.deltaPct >= 0 ? '+' : ''}${row.deltaPct}%)`;
     lines.push(`| \`${row.scenario}\` | \`${row.metric}\` | ${candText} | ${baseText} | ${deltaText} | **${row.status}** |`);
@@ -1464,10 +1519,84 @@ export function renderPerfMarkdown(report) {
   return lines.join('\n') + '\n';
 }
 
-export async function runPerfSuite(options = {}) {
-  const repoRoot = resolve(options.repoRoot || defaultRepoRoot);
+// v1 stores the reviewed thresholds alongside the macOS measurements. Copy
+// only the gate definitions. Every measured value comes from the native run.
+export function baselinesFromMeasurement(sample, policy) {
+  if (policy.benchmarkSpecVersion !== sample.benchmarkSpecVersion) {
+    throw new Error('No reviewed threshold policy for this benchmarkSpecVersion');
+  }
+  const { platform, os, arch, commitSha, nodeVersion, hardwareProfile } = sample;
+  const metrics = {};
+  const configs = {};
+  for (const [id, scenario] of Object.entries(sample.scenarios)) {
+    configs[id] = scenario.config;
+    metrics[id] = {};
+    for (const [key, value] of Object.entries(scenario.metrics)) {
+      const spec = policy.platforms[platform]?.metrics?.[id]?.[key]
+        ?? policy.platforms['macos-arm64']?.metrics?.[id]?.[key];
+      if (!validThreshold(spec)) {
+        throw new Error(`Missing reviewed threshold for ${id}.${key}`);
+      }
+      const { unit, direction, maxRegressionPct, minAbsoluteDelta } = spec;
+      metrics[id][key] = {
+        baseline: unit === 'bytes' ? Math.max(0, value) : value,
+        unit, direction, maxRegressionPct, minAbsoluteDelta,
+      };
+    }
+  }
+  return {
+    benchmarkSpecVersion: sample.benchmarkSpecVersion,
+    rerunPolicy: policy.rerunPolicy,
+    platforms: {
+      [platform]: {
+        platform, os, arch, commitSha, nodeVersion, hardwareProfile,
+        status: 'established', measuredAt: sample.finishedAt, configs, metrics,
+      },
+    },
+  };
+}
+
+function verifyCheckout(root, sha, role) {
+  const result = root && existsSync(join(root, '.git'))
+    && spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' });
+  if (!/^[a-f0-9]{40}$/.test(sha) || result?.status !== 0 || result.stdout.trim() !== sha) {
+    throw new Error(`${role}_SHA_MISMATCH: expected a checkout at the specified full commit SHA`);
+  }
+}
+
+function measureReference(options, repoRoot, commitSha) {
+  const { baselineRoot, baselineSha } = options;
+  verifyCheckout(baselineRoot, baselineSha, 'BASELINE');
+  verifyCheckout(repoRoot, commitSha, 'CANDIDATE');
+  if (baselineSha === commitSha) throw new Error('Refusing to compare a candidate to itself');
+  // Check tracked files against HEAD, including staged changes. Candidates can
+  // still be measured during local development with uncommitted edits.
+  const diff = spawnSync('git', ['diff', '--quiet', 'HEAD', '--'], { cwd: baselineRoot });
+  if (diff.status === 1) throw new Error('BASELINE_DIRTY: tracked baseline files differ from HEAD');
+  if (diff.status !== 0) throw new Error('BASELINE_VERIFY_FAILED: cannot verify the baseline working tree');
+  const policy = spawnSync('git', ['show', `${baselineSha}:scripts/ci/perf/baselines.json`], {
+    cwd: baselineRoot, encoding: 'utf8',
+  });
+  if (policy.status !== 0) throw new Error('Cannot load threshold policy from the baseline commit');
+
+  // Same harness and Node executable, fresh module cache, heap and fixtures.
+  const args = [fileURLToPath(import.meta.url), '--measure-reference', '--sha', baselineSha];
+  if (options.scenarios?.length) args.push('--scenarios', options.scenarios.join(','));
+  if (options.skipBrowser) args.push('--skip-browser');
+  const child = spawnSync(process.execPath, args, { cwd: baselineRoot, encoding: 'utf8', timeout: 135000 });
+  if (child.status !== 0) {
+    const detail = child.error?.message || child.stderr || 'unknown error';
+    throw new Error(`Reference measurement failed: ${sanitizePerfText(detail, [baselineRoot, repoRoot]).slice(-1000)}`);
+  }
+  const baselineReport = JSON.parse(child.stdout);
+  if (baselineReport.commitSha !== baselineSha || baselineReport.reportSha256 !== computePerfReportDigest(baselineReport)) {
+    throw new Error('Invalid reference measurement SHA or digest');
+  }
+  return { baselineReport, baselines: baselinesFromMeasurement(baselineReport, JSON.parse(policy.stdout)) };
+}
+
+async function measureScenarios(options, repoRoot, commitSha) {
   const platform = detectPerfPlatform();
-  const commitSha = resolveCommitSha(repoRoot, options.sha);
   const selectedIds = options.scenarios?.length ? options.scenarios : ALL_SCENARIO_IDS;
   for (const id of selectedIds) {
     if (!Object.hasOwn(SCENARIO_RUNNERS, id)) {
@@ -1485,7 +1614,7 @@ export async function runPerfSuite(options = {}) {
     });
   }
 
-  const rawReport = {
+  return {
     schemaVersion: 1,
     benchmarkSpecVersion: BENCHMARK_SPEC_VERSION,
     group: 'performance',
@@ -1499,6 +1628,7 @@ export async function runPerfSuite(options = {}) {
     hardwareProfile: {
       cpuCount: os.cpus().length,
       totalMemMb: Math.round(os.totalmem() / (1024 * 1024)),
+      cpuModel: os.cpus()[0]?.model,
     },
     startedAt,
     finishedAt: new Date().toISOString(),
@@ -1511,10 +1641,47 @@ export async function runPerfSuite(options = {}) {
         : []),
     ],
   };
+}
 
-  const effectiveReport = applySlowdownToReport(rawReport, options.injectSlowdown);
+function protectBaselines(options, baselinesPath) {
+  const paths = [DEFAULT_BASELINES_PATH, baselinesPath];
+  if (options.baselineRoot) paths.push(join(options.baselineRoot, 'scripts/ci/perf/baselines.json'));
+  for (const path of [options.outPath, options.markdownOutPath]) {
+    if (!path) continue;
+    const output = statSync(path, { throwIfNoEntry: false });
+    if (!output) continue;
+    for (const source of paths) {
+      const info = statSync(source, { throwIfNoEntry: false });
+      if (info && info.dev === output.dev && info.ino === output.ino) {
+        throw new Error('Refusing to overwrite a performance baseline with report output');
+      }
+    }
+  }
+}
+
+export async function runPerfSuite(options = {}) {
+  const repoRoot = resolve(options.repoRoot || defaultRepoRoot);
+  const commitSha = resolveCommitSha(repoRoot, options.sha);
+  const paired = options.baselineRoot !== undefined || options.baselineSha !== undefined;
+  if (paired && (options.baselinesPath || options.updateBaseline)) {
+    throw new Error('Paired measurements cannot use or update a custom baseline');
+  }
+  if (options.updateBaseline) {
+    if (!options.confirmBaselineUpdate) {
+      throw new Error('Refusing silent baseline update: pass --confirm-baseline-update explicitly');
+    }
+    if (options.injectSlowdown || options.scenarios?.length || options.skipBrowser) {
+      throw new Error('Refusing synthetic or partial baseline update');
+    }
+  }
   const baselinesPath = resolve(options.baselinesPath || DEFAULT_BASELINES_PATH);
-  const baselines = loadBaselines(baselinesPath);
+  protectBaselines(options, baselinesPath);
+  const { baselines, baselineReport } = paired
+    ? measureReference(options, repoRoot, commitSha)
+    : { baselines: loadBaselines(baselinesPath) };
+  const rawReport = await measureScenarios(options, repoRoot, commitSha);
+  const { platform } = rawReport;
+  const effectiveReport = applySlowdownToReport(rawReport, options.injectSlowdown);
 
   const comparison = await compareWithBaseline({
     report: effectiveReport,
@@ -1529,13 +1696,15 @@ export async function runPerfSuite(options = {}) {
   });
 
   const requireBaselineFailed = Boolean(options.requireBaseline) && comparison.baselineStatus === 'unjudged';
-  const passed = comparison.passed && !requireBaselineFailed;
-  const verdict = requireBaselineFailed ? 'failed' : comparison.verdict;
+  const passed = requireBaselineFailed ? false : comparison.passed;
 
   const finalBase = {
     ...effectiveReport,
     baselineStatus: comparison.baselineStatus,
-    verdict,
+    baselineReason: comparison.baselineReason ?? null,
+    baselineSha: baselines.platforms?.[platform]?.commitSha ?? null,
+    ...(baselineReport && { baselineReport }),
+    verdict: comparison.verdict,
     passed,
     comparison,
   };
@@ -1545,39 +1714,13 @@ export async function runPerfSuite(options = {}) {
   };
 
   if (options.updateBaseline) {
-    if (!options.confirmBaselineUpdate) {
-      throw new Error('Refusing silent baseline update: pass --confirm-baseline-update explicitly');
+    if (report.scenarios['workbench-startup'].browserRender.status !== 'passed') {
+      throw new Error('Refusing partial baseline update without the workbench browser metrics');
     }
     const existing = loadBaselines(baselinesPath);
-    const updatedMetrics = {};
-    for (const [scenarioId, sc] of Object.entries(report.scenarios)) {
-      updatedMetrics[scenarioId] = {};
-      for (const [k, v] of Object.entries(sc.metrics)) {
-        const prevSpec = existing.platforms?.[platform]?.metrics?.[scenarioId]?.[k];
-        const isThroughput = k.includes('Throughput') || k.includes('OpsPerSec');
-        const isMemory = k.includes('Bytes');
-        updatedMetrics[scenarioId][k] = {
-          baseline: isMemory ? Math.max(0, v) : v,
-          unit: isThroughput ? 'ops/s' : isMemory ? 'bytes' : 'ms',
-          direction: isThroughput ? 'higher_is_better' : 'lower_is_better',
-          maxRegressionPct: prevSpec?.maxRegressionPct ?? (isMemory ? 150 : 50),
-          minAbsoluteDelta:
-            prevSpec?.minAbsoluteDelta ??
-            (isThroughput ? 100 : isMemory ? (k === 'toggleHeapDeltaBytes' ? 32 * 1024 * 1024 : 64 * 1024 * 1024) : 25),
-        };
-      }
-    }
     existing.platforms[platform] = {
-      platform,
-      os: process.platform,
-      arch: process.arch,
-      status: 'established',
-      measuredAt: new Date().toISOString(),
-      commitSha,
-      nodeVersion: process.version,
-      hardwareProfile: report.hardwareProfile,
+      ...baselinesFromMeasurement(report, existing).platforms[platform],
       provenance: `Measured via scripts/ci/perf/run-perf.mjs on ${platform}`,
-      metrics: updatedMetrics,
     };
     writeFileSync(baselinesPath, JSON.stringify(existing, null, 2) + '\n', 'utf8');
   }
@@ -1642,6 +1785,9 @@ function parseArgs(argv) {
       case '--json':
         opts.json = true;
         break;
+      case '--measure-reference':
+        opts.measureReference = true;
+        break;
       default:
         throw new Error(`Unknown argument: ${arg}`);
     }
@@ -1652,13 +1798,20 @@ function parseArgs(argv) {
 if (import.meta.main) {
   try {
     const opts = parseArgs(process.argv.slice(2));
-    const report = await runPerfSuite(opts);
-    if (opts.json) {
+    const report = opts.measureReference
+      ? await measureScenarios(opts, process.cwd(), opts.sha)
+      : await runPerfSuite({
+          ...opts,
+          baselineRoot: process.env.UNION_PERF_BASELINE_ROOT,
+          baselineSha: process.env.UNION_PERF_BASELINE_SHA,
+        });
+    if (opts.measureReference) report.reportSha256 = computePerfReportDigest(report);
+    if (opts.json || opts.measureReference) {
       process.stdout.write(JSON.stringify(report, null, 2) + '\n');
     } else {
       process.stdout.write(renderPerfMarkdown(report));
     }
-    if (!report.passed) {
+    if (report.passed === false) {
       process.exitCode = 1;
     }
   } catch (error) {

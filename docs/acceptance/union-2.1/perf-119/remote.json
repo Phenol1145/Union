@@ -1,0 +1,124 @@
+{
+  "repo": "Phenol1145/Union",
+  "artifact": 17589833182,
+  "local": {
+    "nodeVersion": "v24.14.1",
+    "hardwareProfile": {
+      "cpuCount": 10,
+      "totalMemMb": 16384
+    },
+    "commitSha": "53c641341259bf9667e75bc7ac3297b9bbf53066",
+    "reportSha256": "8c1b7cdc120a2f74e6431179c7dfaa5a0822dc018362f1b543a3d5c1462383f6",
+    "platform": "macos-arm64",
+    "metrics": {
+      "unigateway-startup": {
+        "coldStartMs": 92.221,
+        "warmStartMs": 169.058,
+        "dualEngineReadyMs": 81.653,
+        "healthP95Ms": 1.198,
+        "rssDeltaBytes": 41402368
+      },
+      "unidataengine-throughput": {
+        "writeP95Ms": 0.415,
+        "writeThroughputOpsPerSec": 6295.48,
+        "queryP95Ms": 1.774,
+        "queryThroughputOpsPerSec": 7772.48,
+        "reopenP95Ms": 0.076,
+        "rssDeltaBytes": 16564224
+      },
+      "uniflowengine-throughput": {
+        "submitP95Ms": 6.184,
+        "submitThroughputOpsPerSec": 1026.62,
+        "pollP95Ms": 1.094,
+        "pollThroughputOpsPerSec": 4960.86,
+        "runP95Ms": 1.656,
+        "rssDeltaBytes": 8273920
+      },
+      "workbench-startup": {
+        "coldAdapterBootMs": 3.715,
+        "warmAdapterBootP95Ms": 0.785,
+        "rssDeltaBytes": -53952512,
+        "browserColdBootMs": 96.23,
+        "browserFirstViewRenderMs": 56.022
+      },
+      "single-host-lazy-load": {
+        "manifestCheckP95Ms": 10.281,
+        "coldActivationP95Ms": 0.803,
+        "warmActivationP95Ms": 0.147,
+        "docReopenP95Ms": 0.691,
+        "toggleCycleP95Ms": 1.841,
+        "toggleHeapDeltaBytes": -18089248,
+        "rssDeltaBytes": 40894464
+      }
+    },
+    "regressions": []
+  },
+  "remote": {
+    "nodeVersion": "v24.24.0",
+    "hardwareProfile": {
+      "cpuCount": 3,
+      "totalMemMb": 7168
+    },
+    "commitSha": "53c641341259bf9667e75bc7ac3297b9bbf53066",
+    "reportSha256": "0db20e709eaa6653110a1dbb3cdf00b47b632221ef401598538654b11b78b7cc",
+    "platform": "macos-arm64",
+    "metrics": {
+      "unigateway-startup": {
+        "coldStartMs": 188.228,
+        "warmStartMs": 344.092,
+        "dualEngineReadyMs": 191.496,
+        "healthP95Ms": 4.753,
+        "rssDeltaBytes": 42106880
+      },
+      "unidataengine-throughput": {
+        "writeP95Ms": 4.68,
+        "writeThroughputOpsPerSec": 830.68,
+        "queryP95Ms": 4.884,
+        "queryThroughputOpsPerSec": 2396.87,
+        "reopenP95Ms": 0.45,
+        "rssDeltaBytes": 17645568
+      },
+      "uniflowengine-throughput": {
+        "submitP95Ms": 28.527,
+        "submitThroughputOpsPerSec": 188.42,
+        "pollP95Ms": 7.837,
+        "pollThroughputOpsPerSec": 836.15,
+        "runP95Ms": 12.03,
+        "rssDeltaBytes": 7831552
+      },
+      "workbench-startup": {
+        "coldAdapterBootMs": 12.462,
+        "warmAdapterBootP95Ms": 3.724,
+        "rssDeltaBytes": 2768896
+      },
+      "single-host-lazy-load": {
+        "manifestCheckP95Ms": 35.612,
+        "coldActivationP95Ms": 1.42,
+        "warmActivationP95Ms": 1.484,
+        "docReopenP95Ms": 2.214,
+        "toggleCycleP95Ms": 6.385,
+        "toggleHeapDeltaBytes": -17789448,
+        "rssDeltaBytes": 33603584
+      }
+    },
+    "regressions": [
+      {
+        "code": "REGRESSION_DETECTED",
+        "scenario": "uniflowengine-throughput",
+        "metric": "submitThroughputOpsPerSec",
+        "unit": "ops/s",
+        "direction": "higher_is_better",
+        "baselineValue": 1394.5,
+        "candidateValue": 199.99,
+        "delta": -1194.51,
+        "deltaPct": -85.66,
+        "maxRegressionPct": 85,
+        "minAbsoluteDelta": 100,
+        "breached": true,
+        "initialCandidateValue": 188.42,
+        "status": "regression",
+        "reruns": 1
+      }
+    ]
+  }
+}

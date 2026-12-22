@@ -1,0 +1,188 @@
+{
+  "paired": {
+    "submitThroughputOpsPerSec": {
+      "base": {
+        "min": 1056.29,
+        "median": 1274.485,
+        "max": 1469.88
+      },
+      "head": {
+        "min": 959.17,
+        "median": 1331.375,
+        "max": 1468.25
+      },
+      "medianPairedDeltaPct": -0.109,
+      "signIntervalPct": [
+        -7.862,
+        10.848
+      ],
+      "increases": 10
+    },
+    "submitP95Ms": {
+      "base": {
+        "min": 3.606,
+        "median": 4.509,
+        "max": 7.827
+      },
+      "head": {
+        "min": 3.274,
+        "median": 4.062,
+        "max": 8.797
+      },
+      "medianPairedDeltaPct": -4.382,
+      "signIntervalPct": [
+        -23.715,
+        16.861
+      ],
+      "increases": 9
+    },
+    "pollThroughputOpsPerSec": {
+      "base": {
+        "min": 5027.84,
+        "median": 5369.91,
+        "max": 6087.12
+      },
+      "head": {
+        "min": 2758.54,
+        "median": 5351.595,
+        "max": 6014.91
+      },
+      "medianPairedDeltaPct": 0.974,
+      "signIntervalPct": [
+        -6.077,
+        7.209
+      ],
+      "increases": 11
+    },
+    "runP95Ms": {
+      "base": {
+        "min": 1.426,
+        "median": 1.602,
+        "max": 2.159
+      },
+      "head": {
+        "min": 1.501,
+        "median": 1.678,
+        "max": 2.267
+      },
+      "medianPairedDeltaPct": 3.506,
+      "signIntervalPct": [
+        -4.072,
+        14.937
+      ],
+      "increases": 11
+    }
+  },
+  "profile": {
+    "submitThroughputOpsPerSec": {
+      "FULL": {
+        "min": 798.73,
+        "median": 1311.43,
+        "max": 1411.07
+      },
+      "OFF": {
+        "min": 1519.66,
+        "median": 1568.885,
+        "max": 1674.9
+      },
+      "medianPairedDeltaPct": 19.71,
+      "signIntervalPct": [
+        13.088,
+        31.348
+      ],
+      "increases": 12
+    },
+    "wallMs": {
+      "FULL": {
+        "min": 17.033,
+        "median": 18.333,
+        "max": 30.078
+      },
+      "OFF": {
+        "min": 14.355,
+        "median": 15.327,
+        "max": 15.822
+      },
+      "medianPairedDeltaPct": -16.423,
+      "signIntervalPct": [
+        -23.843,
+        -11.576
+      ],
+      "increases": 0
+    },
+    "cpuMs": {
+      "FULL": {
+        "min": 15.723,
+        "median": 16.825,
+        "max": 19.313
+      },
+      "OFF": {
+        "min": 13.998,
+        "median": 14.928,
+        "max": 15.423
+      },
+      "medianPairedDeltaPct": -11.053,
+      "signIntervalPct": [
+        -17.474,
+        -6.684
+      ],
+      "increases": 0
+    },
+    "commitMs": {
+      "FULL": {
+        "min": 2.196,
+        "median": 2.544,
+        "max": 9.255
+      },
+      "OFF": {
+        "min": 0.135,
+        "median": 0.146,
+        "max": 0.244
+      },
+      "medianPairedDeltaPct": -94.067,
+      "signIntervalPct": [
+        -95.086,
+        -93.483
+      ],
+      "increases": 0
+    },
+    "commitCpuMs": {
+      "FULL": {
+        "min": 1.241,
+        "median": 1.513,
+        "max": 2.288
+      },
+      "OFF": {
+        "min": 0.215,
+        "median": 0.243,
+        "max": 0.32
+      },
+      "medianPairedDeltaPct": -83.929,
+      "signIntervalPct": [
+        -85.818,
+        -79.774
+      ],
+      "increases": 0
+    }
+  },
+  "rerun": {
+    "submitThroughputOpsPerSec": {
+      "initial": {
+        "min": 1269.2,
+        "median": 1338.67,
+        "max": 1427.19
+      },
+      "rerun": {
+        "min": 981,
+        "median": 1588.915,
+        "max": 1740.47
+      },
+      "medianPairedDeltaPct": 15.228,
+      "signIntervalPct": [
+        7.663,
+        23.055
+      ],
+      "increases": 11
+    }
+  }
+}

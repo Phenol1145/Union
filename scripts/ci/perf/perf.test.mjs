@@ -10,6 +10,7 @@ import {
   ALL_SCENARIO_IDS,
   BENCHMARK_SPEC_VERSION,
   DEFAULT_BASELINES_PATH,
+  baselinesFromMeasurement,
   compareWithBaseline,
   computePerfReportDigest,
   computeStats,
@@ -23,6 +24,14 @@ import {
 const perfDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(perfDir, '..', '..', '..');
 const runPerfCli = join(perfDir, 'run-perf.mjs');
+const cliEnv = { ...process.env };
+delete cliEnv.UNION_PERF_BASELINE_ROOT;
+delete cliEnv.UNION_PERF_BASELINE_SHA;
+const hardwareProfile = {
+  cpuCount: os.cpus().length,
+  totalMemMb: Math.round(os.totalmem() / (1024 * 1024)),
+  cpuModel: os.cpus()[0]?.model,
+};
 
 function makeTempDir(t, prefix = 'union-perf-test-') {
   const dir = mkdtempSync(join(os.tmpdir(), prefix));
@@ -42,6 +51,8 @@ function makeTempBaselinesForCurrentPlatform(dir, overrides = {}) {
         os: process.platform,
         arch: process.arch,
         status: 'established',
+        hardwareProfile,
+        nodeVersion: process.version,
         measuredAt: '2026-12-22T00:00:00.000Z',
         metrics: {
           'unidataengine-throughput': {
@@ -112,6 +123,210 @@ test('baselines.json strictly separates macos-arm64, linux-x64, and windows-x64'
   assert.equal(baselines.platforms['windows-x64'].status, 'unestablished');
 });
 
+test('same OS with a different or incomplete profile records only an unjudged trend', async () => {
+  const baselines = loadBaselines();
+  const platform = 'macos-arm64';
+  const baseline = baselines.platforms[platform];
+  const report = {
+    platform,
+    os: 'darwin',
+    arch: 'arm64',
+    benchmarkSpecVersion: BENCHMARK_SPEC_VERSION,
+    hardwareProfile: baseline.hardwareProfile,
+    nodeVersion: baseline.nodeVersion,
+    scenarios: {
+      'uniflowengine-throughput': {
+        metrics: Object.fromEntries(Object.keys(baseline.metrics['uniflowengine-throughput']).map(key => [key, 10])),
+      },
+    },
+  };
+  // A sustained throughput drop must still fail when the profiles match.
+  const matched = await compareWithBaseline({ report, baselines });
+  assert.equal(matched.verdict, 'failed');
+  assert.ok(matched.regressions.some(r => r.metric === 'submitThroughputOpsPerSec'));
+
+  for (const [difference, change] of [
+    ['cpuCount', { hardwareProfile: { ...report.hardwareProfile, cpuCount: 3 } }],
+    ['totalMemMb', { hardwareProfile: { ...report.hardwareProfile, totalMemMb: 7168 } }],
+    ['nodeVersion', { nodeVersion: 'v24.24.0' }],
+    ['cpuCount', { hardwareProfile: undefined }],
+    ['benchmarkSpecVersion', { benchmarkSpecVersion: 2 }],
+  ]) {
+    const comparison = await compareWithBaseline({
+      report: { ...report, ...change },
+      baselines,
+      rerunScenario: () => assert.fail('Incomparable results must never trigger reruns'),
+    });
+    assert.equal(comparison.verdict, 'unjudged', difference);
+    assert.equal(comparison.passed, null);
+    assert.equal(comparison.baselineStatus, 'unjudged');
+    assert.equal(comparison.regressions.length, 0);
+    assert.equal(comparison.comparisons.length, 6);
+    assert.ok(comparison.comparisons.every(c => c.baselineValue === null && c.delta === null));
+    assert.match(comparison.baselineReason, new RegExp(difference));
+    assert.match(renderPerfMarkdown({ ...report, comparison }), new RegExp(difference));
+  }
+});
+
+test('missing metric coverage cannot turn an established profile into a pass', async (t) => {
+  const { base: baselines } = makeTempBaselinesForCurrentPlatform(makeTempDir(t));
+  const report = {
+    platform: detectPerfPlatform(), os: process.platform, arch: process.arch,
+    nodeVersion: process.version, hardwareProfile, benchmarkSpecVersion: BENCHMARK_SPEC_VERSION,
+    scenarios: { 'unidataengine-throughput': { metrics: { queryP95Ms: 5 } } },
+  };
+  const comparison = await compareWithBaseline({ report, baselines });
+  assert.equal(comparison.verdict, 'unjudged');
+  assert.match(comparison.baselineReason, /queryThroughputOpsPerSec/);
+});
+
+test('missing or malformed thresholds cannot silently select permissive defaults', async (t) => {
+  const { base } = makeTempBaselinesForCurrentPlatform(makeTempDir(t));
+  const report = {
+    platform: detectPerfPlatform(), os: process.platform, arch: process.arch,
+    nodeVersion: process.version, hardwareProfile, benchmarkSpecVersion: BENCHMARK_SPEC_VERSION,
+    scenarios: { 'single-host-lazy-load': { metrics: { toggleHeapDeltaBytes: 0 } } },
+  };
+  for (const malformed of [{ maxRegressionPct: undefined }, { minAbsoluteDelta: -5 }, { direction: 'up' }]) {
+    const baselines = structuredClone(base);
+    Object.assign(baselines.platforms[report.platform].metrics['single-host-lazy-load'].toggleHeapDeltaBytes, malformed);
+    const comparison = await compareWithBaseline({ report, baselines });
+    assert.equal(comparison.verdict, 'unjudged');
+    assert.match(comparison.baselineReason, /threshold.*toggleHeapDeltaBytes/i);
+  }
+});
+
+test('same-run measurements supply the native values, preserve the reviewed gates and detect configuration drift', async () => {
+  const policy = loadBaselines();
+  const id = 'uniflowengine-throughput';
+  const sample = {
+    platform: 'linux-x64', os: 'linux', arch: 'x64',
+    benchmarkSpecVersion: BENCHMARK_SPEC_VERSION,
+    nodeVersion: 'v24.24.0', hardwareProfile: { cpuCount: 3, totalMemMb: 7168, cpuModel: 'sample' },
+    commitSha: 'a'.repeat(40), finishedAt: '2026-12-22T00:00:00.000Z',
+    scenarios: {
+      [id]: {
+        config: { warmup: 4, samples: 24, concurrency: 4, runSamples: 8 },
+        metrics: { submitThroughputOpsPerSec: 150, pollThroughputOpsPerSec: 450, submitP95Ms: 5,
+          pollP95Ms: 2, runP95Ms: 6, rssDeltaBytes: -1024 },
+      },
+    },
+  };
+  const baselines = baselinesFromMeasurement(sample, policy);
+  assert.deepEqual(policy, loadBaselines(), 'Measurements must not rewrite policy');
+  const report = structuredClone(sample);
+  report.commitSha = 'b'.repeat(40);
+  const comparison = await compareWithBaseline({ report, baselines });
+  assert.equal(comparison.verdict, 'passed');
+  const submit = comparison.comparisons.find(row => row.metric === 'submitThroughputOpsPerSec');
+  assert.equal(submit.baselineValue, 150);
+  assert.equal(submit.maxRegressionPct, 85);
+  assert.equal(submit.minAbsoluteDelta, 100);
+  report.scenarios[id].metrics.submitThroughputOpsPerSec = 10;
+  const regression = await compareWithBaseline({ report, baselines });
+  assert.equal(regression.verdict, 'failed');
+  assert.equal(regression.regressions[0].metric, 'submitThroughputOpsPerSec');
+  report.scenarios[id].config.concurrency = 3;
+  assert.equal((await compareWithBaseline({ report, baselines })).verdict, 'unjudged');
+  report.scenarios[id].config.concurrency = 4;
+  report.hardwareProfile.cpuModel = 'another model';
+  assert.match((await compareWithBaseline({ report, baselines })).baselineReason, /cpuModel/);
+  sample.scenarios[id].metrics.unknownMetric = 99;
+  assert.throws(() => baselinesFromMeasurement(sample, policy), /unknownMetric/);
+});
+
+test('paired comparison rejects different browser coverage in either direction', async () => {
+  const sample = {
+    platform: 'windows-x64', os: 'win32', arch: 'x64',
+    benchmarkSpecVersion: BENCHMARK_SPEC_VERSION,
+    nodeVersion: 'v24.24.0', hardwareProfile,
+    scenarios: {
+      'workbench-startup': {
+        config: { samples: 10 },
+        browserRender: { status: 'skipped' },
+        metrics: { coldAdapterBootMs: 4, warmAdapterBootP95Ms: 1, rssDeltaBytes: 999 },
+      },
+    },
+  };
+  const rendered = structuredClone(sample);
+  const wb = rendered.scenarios['workbench-startup'];
+  wb.browserRender.status = 'passed';
+  wb.metrics.browserColdBootMs = 120;
+  wb.metrics.browserFirstViewRenderMs = 70;
+  for (const [baseline, report] of [[sample, rendered], [rendered, sample]]) {
+    const baselines = baselinesFromMeasurement(baseline, loadBaselines());
+    const result = await compareWithBaseline({ report, baselines });
+    assert.equal(result.verdict, 'unjudged');
+    assert.match(result.baselineReason, /browser/);
+  }
+});
+
+test('paired CLI rejects incomplete configuration and unverified reference SHA before sampling', () => {
+  for (const sha of ['', '0'.repeat(40)]) {
+    const res = spawnSync(process.execPath, [runPerfCli, '--scenarios', 'single-host-lazy-load'], {
+      cwd: repoRoot, encoding: 'utf8',
+      env: { ...cliEnv, UNION_PERF_BASELINE_ROOT: repoRoot, UNION_PERF_BASELINE_SHA: sha },
+    });
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, /BASELINE_SHA_MISMATCH/);
+  }
+});
+
+test('paired runs reject tracked baseline changes before sampling, while allowing local candidate edits', async (t) => {
+  function checkout(name) {
+    const root = makeTempDir(t);
+    const git = (...args) => {
+      const result = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout.trim();
+    };
+    git('init', '--quiet');
+    const file = join(root, 'sample.txt');
+    writeFileSync(file, name);
+    git('add', 'sample.txt');
+    git('-c', 'user.name=Perf Test', '-c', 'user.email=perf@example.invalid',
+      '-c', 'core.hooksPath=.git/no-hooks', 'commit', '--quiet', '--no-gpg-sign', '-m', name);
+    return { root, file, git, sha: git('rev-parse', 'HEAD') };
+  }
+  const baseline = checkout('reference');
+  const candidate = checkout('candidate');
+  const run = () => runPerfSuite({
+    baselineRoot: baseline.root, baselineSha: baseline.sha,
+    repoRoot: candidate.root, sha: candidate.sha,
+  });
+  writeFileSync(candidate.file, 'local debugging');
+  // These minimal repos intentionally have no threshold policy, so a clean
+  // reference reaches policy loading without starting any benchmarks.
+  await assert.rejects(run, /Cannot load threshold policy/);
+  writeFileSync(baseline.file, 'modified after checkout');
+  await assert.rejects(run, /BASELINE_DIRTY/);
+  baseline.git('add', 'sample.txt');
+  await assert.rejects(run, /BASELINE_DIRTY/);
+});
+
+test('confirmed updates still reject synthetic and partial baselines', async (t) => {
+  const { filePath: baselinesPath } = makeTempBaselinesForCurrentPlatform(makeTempDir(t));
+  const before = readFileSync(baselinesPath, 'utf8');
+  for (const injectSlowdown of [undefined, 'single-host-lazy-load.toggleCycleP95Ms=350']) {
+    await assert.rejects(() => runPerfSuite({
+      repoRoot, baselinesPath, updateBaseline: true, confirmBaselineUpdate: true,
+      scenarios: ['single-host-lazy-load'], injectSlowdown,
+    }), /partial|synthetic/);
+    assert.equal(readFileSync(baselinesPath, 'utf8'), before);
+  }
+});
+
+test('report paths cannot silently overwrite a baseline', async (t) => {
+  const { filePath: baselinesPath } = makeTempBaselinesForCurrentPlatform(makeTempDir(t));
+  const before = readFileSync(baselinesPath, 'utf8');
+  for (const target of ['outPath', 'markdownOutPath']) {
+    await assert.rejects(() => runPerfSuite({
+      repoRoot, baselinesPath, [target]: baselinesPath, scenarios: ['single-host-lazy-load'],
+    }), /overwrite/);
+    assert.equal(readFileSync(baselinesPath, 'utf8'), before);
+  }
+});
+
 test('live full 5-scenario performance suite produces structured JSON, SHA-256, and trend diff', { timeout: 120000 }, async (t) => {
   const dir = makeTempDir(t, 'union-perf-full-');
   const outPath = join(dir, 'perf-report.json');
@@ -176,15 +391,17 @@ test('live full 5-scenario performance suite produces structured JSON, SHA-256, 
   assert.match(md, /single-host-lazy-load/);
   assert.equal(sanitizePerfText(JSON.stringify(diskReport)).includes(os.homedir()), false);
 
-  const baselines = loadBaselines(DEFAULT_BASELINES_PATH);
-  if (baselines.platforms[report.platform]?.status === 'established') {
-    assert.equal(report.baselineStatus, 'established');
-    assert.equal(report.verdict, 'passed');
-    assert.equal(report.passed, true);
-  } else {
-    assert.equal(report.baselineStatus, 'unjudged');
+  // A live timing result is evidence. The separate perf-runner check gates regressions.
+  if (report.baselineStatus === 'unjudged') {
     assert.equal(report.verdict, 'unjudged');
-    assert.equal(report.passed, true);
+    assert.equal(report.passed, null);
+    assert.ok(report.baselineReason);
+  } else {
+    assert.equal(report.baselineStatus, 'established');
+    assert.ok(report.comparison.comparisons.length > 0);
+    const regressed = report.comparison.regressions.length > 0;
+    assert.equal(report.verdict, regressed ? 'failed' : 'passed');
+    assert.equal(report.passed, !regressed);
   }
 });
 
@@ -206,7 +423,7 @@ test('negative: synthetic slowdown fixture triggers regression alarm and exits n
       '--out',
       reportOut,
     ],
-    { cwd: repoRoot, encoding: 'utf8', timeout: 60000 },
+    { cwd: repoRoot, env: cliEnv, encoding: 'utf8', timeout: 60000 },
   );
 
   assert.notEqual(res.status, 0, 'Synthetic slowdown MUST exit non-zero');
@@ -260,7 +477,7 @@ test('negative: cross-OS / cross-arch baseline comparison is rejected with BASEL
   const cli = spawnSync(
     process.execPath,
     [runPerfCli, '--scenarios', 'single-host-lazy-load', '--baseline-platform', foreignPlatform, '--out', join(dir, 'nope.json')],
-    { cwd: repoRoot, encoding: 'utf8', timeout: 60000 },
+    { cwd: repoRoot, env: cliEnv, encoding: 'utf8', timeout: 60000 },
   );
   assert.notEqual(cli.status, 0);
   assert.match(cli.stderr, /BASELINE_OS_MISMATCH/);
@@ -297,14 +514,14 @@ test('unestablished baseline records trend as unjudged, --require-baseline fails
   });
   assert.equal(report.baselineStatus, 'unjudged');
   assert.equal(report.verdict, 'unjudged');
-  assert.equal(report.passed, true);
+  assert.equal(report.passed, null);
   assert.equal(readFileSync(baselinePath, 'utf8'), originalJson, 'baselines.json must never be silently modified');
 
   // 2. With --require-baseline -> non-zero exit
   const strictCli = spawnSync(
     process.execPath,
     [runPerfCli, '--scenarios', 'single-host-lazy-load', '--baseline', baselinePath, '--require-baseline'],
-    { cwd: repoRoot, encoding: 'utf8', timeout: 60000 },
+    { cwd: repoRoot, env: cliEnv, encoding: 'utf8', timeout: 60000 },
   );
   assert.notEqual(strictCli.status, 0);
 
@@ -312,7 +529,7 @@ test('unestablished baseline records trend as unjudged, --require-baseline fails
   const silentUpdateCli = spawnSync(
     process.execPath,
     [runPerfCli, '--scenarios', 'single-host-lazy-load', '--baseline', baselinePath, '--update-baseline'],
-    { cwd: repoRoot, encoding: 'utf8', timeout: 60000 },
+    { cwd: repoRoot, env: cliEnv, encoding: 'utf8', timeout: 60000 },
   );
   assert.notEqual(silentUpdateCli.status, 0);
   assert.match(silentUpdateCli.stderr, /Refusing silent baseline update/);
@@ -328,15 +545,16 @@ test('rerun rule recovers transient spikes and catches confirmed slowdowns & mem
     platform,
     os: process.platform,
     arch: process.arch,
+    nodeVersion: process.version,
+    hardwareProfile,
+    benchmarkSpecVersion: BENCHMARK_SPEC_VERSION,
     scenarios: {
       'unidataengine-throughput': { metrics: { queryP95Ms, queryThroughputOpsPerSec: 2000 } },
       'single-host-lazy-load': { metrics: { toggleHeapDeltaBytes } },
     },
   });
 
-  // Case A: Initial spike (80ms vs 5ms), rerun recovers (6ms) -> median(80, 6)=43ms? Wait: make rerunCount=2 or baseline=50?
-  // With maxRerunsOnBreach=1, aggregation='median', median([80, 6]) = 43 > 25, so let's verify recovery when threshold minAbsoluteDelta=50 or baseline=5:
-  // If spike=30ms (30-5=25 > 20 and 500%>50%) and rerun=6ms, median([30, 6])=18ms (delta=13 <= 20) -> flaky_recovered!
+  // The 30 ms spike and 6 ms rerun have median 18 ms, within 20 ms of the 5 ms baseline.
   let rerunCalls = 0;
   const recovered = await compareWithBaseline({
     report: makeReport(30),
@@ -351,6 +569,10 @@ test('rerun rule recovers transient spikes and catches confirmed slowdowns & mem
   assert.equal(recovered.verdict, 'passed');
   assert.equal(recovered.flakyRecovered.length, 1);
   assert.equal(recovered.flakyRecovered[0].status, 'flaky_recovered');
+  assert.deepEqual(recovered.flakyRecovered[0].candidateSamples, [30, 6]);
+  assert.equal(recovered.flakyRecovered[0].candidateValue, 18);
+  assert.equal(recovered.rerunScenarios['unidataengine-throughput'][0].metrics.queryP95Ms, 6);
+  assert.match(renderPerfMarkdown({ comparison: recovered }), /median.*30, 6/);
 
   // Case B: Persistent slowdown (80ms initial, 90ms rerun) -> median(80, 90)=85ms -> REGRESSION_DETECTED
   const confirmed = await compareWithBaseline({
@@ -362,6 +584,11 @@ test('rerun rule recovers transient spikes and catches confirmed slowdowns & mem
   assert.equal(confirmed.verdict, 'failed');
   assert.equal(confirmed.regressions.length, 1);
   assert.equal(confirmed.regressions[0].code, 'REGRESSION_DETECTED');
+  assert.deepEqual(confirmed.regressions[0].candidateSamples, [80, 90]);
+  assert.equal(confirmed.regressions[0].candidateValue, 85);
+  await assert.rejects(() => compareWithBaseline({
+    report: makeReport(80), baselines, rerunScenario: async () => ({ metrics: {} }),
+  }), /rerun.*queryP95Ms/i);
 
   // Case C: Memory leak (+64MB toggleHeapDeltaBytes against baseline=0) -> caught even when baseline <= 0
   const memLeak = await compareWithBaseline({
