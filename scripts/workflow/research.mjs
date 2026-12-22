@@ -114,6 +114,41 @@ function initialize(services, seed) {
   }
 }
 
+// Trusted adapter only. The host resolves the Storage reference and selected fields before
+// projecting the first excerpt into the same index used by the original research workbench.
+function importCaptured({db, datasets, quote, search, types}, {resourceId, revision, url, title, text}) {
+  const paper = 'web-' + hash([resourceId, revision]).slice(0, 24)
+  const id = paper + '-1'
+  const source = makeLiteratureClipPointerUri(paper, undefined, id)
+  const result = { resourceId, revision, id }
+  const passage = body(text.slice(0, 4000))
+  check(['https:', 'http:'].includes(new URL(url).protocol))
+  return db.transaction(() => {
+    db.sqlExec(`CREATE TABLE IF NOT EXISTS research_imports (
+      id TEXT PRIMARY KEY, resource TEXT NOT NULL, revision TEXT NOT NULL, source TEXT NOT NULL)`)
+    if (db.sqlQuery('SELECT id FROM research_imports WHERE id=?', [id]).length) return result
+    if (!types.getType(evidence.id)) types.upsertSemantic(evidence)
+    const now = Date.now()
+    const save = (category, key, label, payload, prior) => {
+      const meta = { category, id:key, title:label, createdAt:prior?.meta.createdAt ?? now, updatedAt:now,
+        version:(prior?.meta.version ?? 0) + 1, schemaVersion:'1.0.0' }
+      check(validateDatasetItem({meta,payload}).valid)
+      datasets.save(category, key, {meta,payload}, {skipFileMirror:true})
+    }
+    const citation = { title, authors:['UniSearch'], url }
+    const {id:paperId} = quote.upsertPaper({...citation, sourceKey:paper})
+    const bookmark = search.addBookmark({url:url + '#p1', title, note:passage, tags:['research']})
+    quote.createExcerpt({paperIdOrAlias:paperId, quoteText:passage, page:1, alias:source, locator:source})
+    save('literature', paper, title, {citation, clips:[{id, page:1, quote:passage}]})
+    const index = datasets.read('tables','research-clips')
+    const columns = index?.payload.columns ?? ['paper','clip','bookmark'].map(key => ({id:key,key,label:key,type:'text'}))
+    const row = {id, cells:{paper,clip:id,bookmark:bookmark.id}}
+    save('tables','research-clips','研究摘录索引',{columns,rows:[...(index?.payload.rows ?? []),row]},index)
+    db.sqlExec('INSERT INTO research_imports VALUES (?,?,?,?)',[id,resourceId,revision,source])
+    return result
+  })
+}
+
 // An index row grants access to exactly one bookmarked literature clip. It
 // never exposes the full paper, private comments or other search history.
 function sources({ db, datasets, search, pointer, types }, query, onlyId) {
@@ -260,6 +295,10 @@ export function openResearch({ directory, seed = false }) {
     return { selected, request, previous: existing(db, request) }
   }
   return {
+    importCaptured(input) {
+      open()
+      return importCaptured(services, input)
+    },
     search(query) {
       open()
       active = undefined
