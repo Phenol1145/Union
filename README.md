@@ -29,13 +29,15 @@ UniGateway 在本机管理两个可分别安装的后端。UniDataEngine 负责�
 
 [2.0 迁移记录](https://github.com/Phenol1145/Union/issues/1) · [旧版兼容说明](docs/guide/engine-identity.md)
 
-## 2.1 规划与反馈
+## 版本计划与反馈
 
-以下功能正在规划中。进度见[实现总览 #63](https://github.com/Phenol1145/Union/issues/63)、[独立验收 #64](https://github.com/Phenol1145/Union/issues/64)及 [Wiki 路线图](https://github.com/Phenol1145/Union/wiki/Roadmap)。
+**Union 2.1**　进度见[实现总览 #63](https://github.com/Phenol1145/Union/issues/63)、[独立验收 #64](https://github.com/Phenol1145/Union/issues/64)及 [Wiki 路线图](https://github.com/Phenol1145/Union/wiki/Roadmap)。
 
 - 用户将能在 [UniGateway 首次引导](https://github.com/Phenol1145/Union/issues/112)中选择[纯命令行](https://github.com/Phenol1145/Union/issues/98)、[网关管理 UI](https://github.com/Phenol1145/Union/issues/99)、[Union 独立工作台](https://github.com/Phenol1145/Union/issues/110)或同时安装两个界面。管理界面负责软件包、授权和健康检查。工作台延续 OneLook 的独立应用定位，让用户无需 VS Code 或管理界面也能编辑文档、使用各个模块。
 - 在 **VS Code** 中，计划用一个 Union 扩展按需加载 18 个子插件，保留原有工作区和用户的启用选择。
 - [平台适配](https://github.com/Phenol1145/Union/issues/113)计划覆盖 macOS、Windows 和 Linux。[GitHub Actions](https://github.com/Phenol1145/Union/issues/114) 先建立基本功能测试，分为引擎本体与插件两个子组，随后接入性能和安全测试。
+
+**[Union 2.2 里程碑](https://github.com/Phenol1145/Union/milestone/1)**　计划在 2.1 交付并通过验收后，开发独立可选的 [UniInteractionEngine](https://github.com/Phenol1145/Union/wiki/UniInteractionEngine)。它将支持低功耗待命、桌宠、鼠标跟随和语音交互，最后接入需单独授权的 Computer Use。发布日期待定。
 
 欢迎[提交 Issue](https://github.com/Phenol1145/Union/issues/new/choose) 反馈故障和需求，也可在[已有议题](https://github.com/Phenol1145/Union/issues)补充复现方法。**目前仅仓库协作者可提交 Pull Request，暂不接受外部 PR。** 反馈前请移除私人文档、令牌和一次性登录链接。详见[反馈指南](CONTRIBUTING.md)。
 
