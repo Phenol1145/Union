@@ -50,9 +50,84 @@ const BUILTIN_MODULE_IDS = [
   'unitime',
 ];
 
+const REQUIRED_NOTICE_FILES = [
+  'notices/cordis-LICENSE.txt',
+  'notices/cosmokit-LICENSE.txt',
+  'notices/katex-LICENSE.txt',
+  'notices/kityminder-LICENSE.txt',
+  'notices/onelook-union-root-LICENSE.txt',
+  'notices/unidit-LICENSE.txt',
+  'notices/unidoc-LICENSE.txt',
+  'notices/unimcp-LICENSE.txt',
+  'notices/unipapers-LICENSE.txt',
+];
+
+const EXTRA_MODULE_RUNTIME_ASSETS = [
+  {
+    src: path.join('vscode-unikeys', 'media', 'editor.html'),
+    dst: path.posix.join('modules', 'unikeys', 'media', 'editor.html'),
+  },
+  {
+    src: path.join('vscode-unimcp', 'bin', 'unimcp-mcp-server.js'),
+    dst: path.posix.join('modules', 'unimcp', 'bin', 'unimcp-mcp-server.js'),
+  },
+];
+
 function resolveEsbuild() {
   const req = createRequire(path.join(REPO_ROOT, 'package.json'));
   return req('esbuild');
+}
+
+function sha256Buffer(buf) {
+  return createHash('sha256').update(buf).digest('hex');
+}
+
+function sha256File(filePath) {
+  return sha256Buffer(fs.readFileSync(filePath));
+}
+
+function resolvePackageLicense(fromPkgJsonPath, pkgName) {
+  const req = createRequire(fromPkgJsonPath);
+  const pkgJsonReal = fs.realpathSync(req.resolve(`${pkgName}/package.json`));
+  const pkgDir = path.dirname(pkgJsonReal);
+  for (const cand of ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'license', 'License.md']) {
+    const p = path.join(pkgDir, cand);
+    if (fs.existsSync(p) && fs.lstatSync(p).isFile()) {
+      return p;
+    }
+  }
+  throw new Error(`Missing LICENSE file for bundled package ${pkgName} at ${pkgDir}`);
+}
+
+function readPnpmVersion(repoRoot) {
+  try {
+    return execFileSync('pnpm', ['--version'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+
+function readGitProvenance(repoRoot) {
+  try {
+    const gitCommit = execFileSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    const statusOut = execFileSync('git', ['-C', repoRoot, 'status', '--porcelain'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    return {
+      gitCommit: /^[0-9a-f]{40}$/.test(gitCommit) ? gitCommit : null,
+      gitDirty: statusOut.trim().length > 0,
+    };
+  } catch {
+    return { gitCommit: null, gitDirty: null };
+  }
 }
 
 function copyCheckedRegularFile(src, dst) {
@@ -127,15 +202,37 @@ with zipfile.ZipFile(vsix_path) as z:
     lower_names = {n.lower(): n for n in names}
     assert any(k in lower_names and b'MIT License' in z.read(lower_names[k]) for k in ('extension/license.txt', 'extension/license')), 'Missing MIT LICENSE'
     assert 'extension/readme.md' in lower_names, 'Missing README.md'
+    assert 'extension/third_party_notices.md' in lower_names, 'Missing THIRD_PARTY_NOTICES.md'
+    assert z.getinfo(lower_names['extension/third_party_notices.md']).file_size > 0, 'Empty THIRD_PARTY_NOTICES.md'
+
+    report = json.loads(z.read('extension/dist/manifest-report.json'))
+    mods = report.get('moduleRegistry', [])
+    assert len(mods) == 18, f'Expected 18 registered modules, got {len(mods)}'
+    deltas = report.get('reconciliation', {}).get('deltas', {})
+    assert deltas and all(v == 0 for v in deltas.values()), f'Inventory reconciliation deltas non-zero: {deltas}'
 
     required = [
         'extension/notices/cordis-LICENSE.txt',
+        'extension/notices/cosmokit-LICENSE.txt',
+        'extension/notices/katex-LICENSE.txt',
+        'extension/notices/kityminder-LICENSE.txt',
+        'extension/notices/onelook-union-root-LICENSE.txt',
+        'extension/notices/unidit-LICENSE.txt',
+        'extension/notices/unidoc-LICENSE.txt',
+        'extension/notices/unimcp-LICENSE.txt',
+        'extension/notices/unipapers-LICENSE.txt',
+        'extension/modules/unikeys/media/editor.html',
+        'extension/modules/unimcp/bin/unimcp-mcp-server.js',
         'extension/dist/extension.js',
         'extension/dist/manifest-report.json',
         'extension/' + meta['icon'].removeprefix('./'),
     ]
-    for mod in json.loads(z.read('extension/dist/manifest-report.json'))['moduleRegistry']:
-        required.append(f'extension/dist/builtins/{mod["moduleId"]}.js')
+    for mod in mods:
+        builtin_entry = f'extension/dist/builtins/{mod["moduleId"]}.js'
+        required.append(builtin_entry)
+        if builtin_entry in names:
+            bdata = z.read(builtin_entry)
+            assert b'Single-Host Skeleton' not in bdata and b'SKELETON_STUB' not in bdata, f'Unmigrated skeleton in {builtin_entry}'
     for path_item in re.findall(r'(?:modules|media)/[\\w/.-]+', json.dumps(meta.get('contributes', {}))):
         required.append('extension/' + path_item)
 
@@ -148,11 +245,18 @@ with zipfile.ZipFile(vsix_path) as z:
 
     print(json.dumps({
         'entryCount': len(names),
+        'moduleCount': len(mods),
         'commands': len(meta['contributes']['commands']),
+        'menuItems': report['reconciliation']['actualCounts']['menuItems'],
+        'keybindings': report['reconciliation']['actualCounts']['keybindings'],
         'views': sum(len(v) for v in meta['contributes']['views'].values()),
+        'viewContainers': report['reconciliation']['actualCounts']['viewContainers'],
         'customEditors': len(meta['contributes']['customEditors']),
+        'configurationProperties': report['reconciliation']['actualCounts']['configurationProperties'],
         'languages': len(meta['contributes']['languages']),
+        'grammars': len(meta['contributes']['grammars']),
         'activationEvents': len(meta['activationEvents']),
+        'noticesCount': len([n for n in names if n.startswith('extension/notices/')]),
     }))
 `;
   const out = execFileSync(python, ['-I', '-B', '-c', script, vsixPath, expectedVersion], {
@@ -246,14 +350,48 @@ export async function buildSingleHostVsix(options = {}) {
     }
     stageSynthesizedAssets(synth, stageDir);
 
-    // 2. Copy icon, license, README, and Cordis license notice
+    // 2. Copy icon, license, THIRD_PARTY_NOTICES.md, bundled notices, and extra module runtime assets
     const unionIconRel = (singleHostPkg.icon || 'media/union-128.png').replace(/^\.\//, '');
     copyCheckedRegularFile(path.join(unionDir, unionIconRel), path.join(stageDir, unionIconRel));
     copyCheckedRegularFile(path.join(unionDir, 'LICENSE'), path.join(stageDir, 'LICENSE'));
-    copyCheckedRegularFile(
-      path.join(repoRoot, 'THIRD_PARTY_NOTICES', 'cordis-LICENSE'),
-      path.join(stageDir, 'notices', 'cordis-LICENSE.txt'),
+    const noticesDocSrc = fs.existsSync(path.join(unionDir, 'THIRD_PARTY_NOTICES.md'))
+      ? path.join(unionDir, 'THIRD_PARTY_NOTICES.md')
+      : path.join(repoRoot, 'THIRD_PARTY_NOTICES.md');
+    copyCheckedRegularFile(noticesDocSrc, path.join(stageDir, 'THIRD_PARTY_NOTICES.md'));
+
+    const sdkPkgPath = path.join(repoRoot, 'packages', 'subplugin-sdk', 'package.json');
+    const cordisPkgReal = fs.realpathSync(createRequire(sdkPkgPath).resolve('cordis/package.json'));
+    const cosmokitLicense = resolvePackageLicense(cordisPkgReal, 'cosmokit');
+    const katexLicense = resolvePackageLicense(
+      path.join(repoRoot, 'vscode-unimaterials', 'package.json'),
+      'katex',
     );
+
+    const noticeSources = new Map([
+      ['notices/cordis-LICENSE.txt', path.join(repoRoot, 'THIRD_PARTY_NOTICES', 'cordis-LICENSE')],
+      ['notices/cosmokit-LICENSE.txt', cosmokitLicense],
+      ['notices/katex-LICENSE.txt', katexLicense],
+      ['notices/kityminder-LICENSE.txt', path.join(repoRoot, 'THIRD_PARTY_NOTICES', 'kityminder-LICENSE')],
+      ['notices/onelook-union-root-LICENSE.txt', path.join(repoRoot, 'LICENSE')],
+      ['notices/unidit-LICENSE.txt', path.join(repoRoot, 'vscode-unidit', 'LICENSE')],
+      ['notices/unidoc-LICENSE.txt', path.join(repoRoot, 'vscode-unidoc', 'LICENSE')],
+      ['notices/unimcp-LICENSE.txt', path.join(repoRoot, 'vscode-unimcp', 'LICENSE')],
+      ['notices/unipapers-LICENSE.txt', path.join(repoRoot, 'vscode-unipapers', 'LICENSE')],
+    ]);
+    for (const relNotice of REQUIRED_NOTICE_FILES) {
+      const srcNotice = noticeSources.get(relNotice);
+      if (!srcNotice) {
+        throw new Error(`Unmapped required notice file: ${relNotice}`);
+      }
+      copyCheckedRegularFile(srcNotice, path.join(stageDir, relNotice));
+    }
+
+    for (const extraAsset of EXTRA_MODULE_RUNTIME_ASSETS) {
+      copyCheckedRegularFile(
+        path.join(repoRoot, extraAsset.src),
+        path.join(stageDir, ...extraAsset.dst.split('/')),
+      );
+    }
 
     if (!compileOnly) {
       const singleHostReadme = [
@@ -372,15 +510,43 @@ export async function buildSingleHostVsix(options = {}) {
       },
     );
 
-    // 5. Inspect packaged VSIX & emit SHA-256 + build report
+    // 5. Inspect packaged VSIX & emit SHA-256 + SHA256SUMS + provenance build report
     const inspection = inspectSingleHostVsix(outVsix, version);
     const vsixBytes = fs.readFileSync(outVsix);
-    const vsixSha256 = createHash('sha256').update(vsixBytes).digest('hex');
+    const vsixSha256 = sha256Buffer(vsixBytes);
 
-    fs.writeFileSync(`${outVsix}.sha256`, `${vsixSha256}  ${path.basename(outVsix)}\n`, 'utf8');
+    const lockfilePath = path.join(repoRoot, 'pnpm-lock.yaml');
+    if (!fs.existsSync(lockfilePath)) {
+      throw new Error(`Missing pnpm-lock.yaml at ${lockfilePath}`);
+    }
+    const lockfileSha256 = sha256File(lockfilePath);
+
+    const inventoryPath = path.join(repoRoot, 'scripts', 'platform', 'single-host', 'v2-inventory.json');
+    const inventoryJson = JSON.parse(fs.readFileSync(inventoryPath, 'utf8'));
+    const inventorySha256 = sha256File(inventoryPath);
+
+    const rootPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+    const gitProv = readGitProvenance(repoRoot);
+
+    const builtinDetails = BUILTIN_MODULE_IDS.map((id) => {
+      const p = path.join(reportDir, 'builtins', `${id}.js`);
+      const buf = fs.readFileSync(p);
+      return {
+        moduleId: id,
+        file: `dist/builtins/${id}.js`,
+        bytes: buf.length,
+        sha256: sha256Buffer(buf),
+      };
+    });
+
+    const extensionJsBuf = fs.readFileSync(path.join(reportDir, 'extension.js'));
+    const checksumLine = `${vsixSha256}  ${path.basename(outVsix)}\n`;
+    fs.writeFileSync(`${outVsix}.sha256`, checksumLine, 'utf8');
+    fs.writeFileSync(path.join(path.dirname(outVsix), 'SHA256SUMS'), checksumLine, 'utf8');
+
     const buildReportPath = path.join(path.dirname(outVsix), 'vsix-build-report.json');
     const buildReport = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       extensionId: 'union.union',
       version,
       vsceVersion,
@@ -389,7 +555,35 @@ export async function buildSingleHostVsix(options = {}) {
       vsixBytes: vsixBytes.length,
       vsixSha256,
       manifestSha256: synth.manifestSha256,
+      extensionEntrypoint: {
+        file: 'dist/extension.js',
+        bytes: extensionJsBuf.length,
+        sha256: sha256Buffer(extensionJsBuf),
+      },
       builtinModules: BUILTIN_MODULE_IDS,
+      builtinDetails,
+      notices: REQUIRED_NOTICE_FILES,
+      reconciliation: synth.reconciliation,
+      provenance: {
+        ...gitProv,
+        nodeVersion: process.version,
+        pnpmVersion: rootPkg.packageManager ?? readPnpmVersion(repoRoot),
+        esbuildVersion: esbuild.version,
+        vsceVersion,
+        platform: process.platform,
+        arch: process.arch,
+        lockfile: {
+          path: 'pnpm-lock.yaml',
+          sha256: lockfileSha256,
+        },
+        inventory: {
+          path: 'scripts/platform/single-host/v2-inventory.json',
+          sha256: inventorySha256,
+          payloadSha256: inventoryJson.payloadSha256 ?? null,
+          baselineTag: inventoryJson.baseline?.tag ?? 'v2.0.0',
+          baselineCommit: inventoryJson.baseline?.commit ?? null,
+        },
+      },
       inspection,
     };
     fs.writeFileSync(buildReportPath, `${JSON.stringify(buildReport, null, 2)}\n`, 'utf8');

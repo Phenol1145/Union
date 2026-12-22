@@ -862,12 +862,29 @@ export class SingleHostKernel {
     const { shortId, canonicalId } = normalizeModuleId(moduleId)
 
     if (!enabled) {
-      const deactivated = await this.deactivateModule(canonicalId, { cascade: options.cascade ?? true })
+      const cascade = options.cascade ?? true
+      const deactivated = await this.deactivateModule(canonicalId, { cascade })
       const disabledTargets = new Set<string>([shortId])
       for (const decId of deactivated) {
         disabledTargets.add(normalizeModuleId(decId).shortId)
       }
+      // If the module (or its dependents) was still 'registered' / 'failed' (never activated),
+      // `deactivateModule` returns `[]`; ensure `frontendServices.modules` still transitions
+      // to `state: 'disabled'` (`enabled: false`) so `union.capabilities.getModule(...)`
+      // reflects disablement immediately without requiring prior activation (#89/#90/#91/#96).
+      const modEntry = this.#frontendServices.modules.getModule(canonicalId)
+      if (modEntry && modEntry.state !== 'disabled') {
+        const disabledIds = await this.#frontendServices.modules.disableModule(canonicalId, { cascade })
+        for (const dId of disabledIds) {
+          disabledTargets.add(normalizeModuleId(dId).shortId)
+        }
+      }
       for (const targetShort of disabledTargets) {
+        const targetCanonical = normalizeModuleId(targetShort).canonicalId
+        const targetMod = this.#frontendServices.modules.getModule(targetCanonical)
+        if (targetMod && targetMod.state !== 'disabled') {
+          await this.#frontendServices.modules.disableModule(targetCanonical, { cascade })
+        }
         await this.#stateStore.setDisabled(targetShort, true)
         await this.#adapter.executeCommand('setContext', `union.module.${targetShort}.disabled`, true)
       }
