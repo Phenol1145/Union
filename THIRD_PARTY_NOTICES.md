@@ -33,3 +33,5 @@
 ## Union 2 网关和宿主
 
 [ws 8.23.4](https://github.com/websockets/ws) 由 Einar Otto Stangvik、Arnout Kazemier、Luigi Pinca 和贡献者按 MIT 许可发布。UniGateway 用它接收经过授权的事件订阅。包由 pnpm 安装，发行物应随附依赖的许可文本。
+
+[Cordis 4.0.0-rc.16](https://github.com/cordiverse/cordis/tree/main/packages/core) 由 Shigma 和贡献者按 MIT 许可发布。两个引擎通过独立上下文管理插件与服务。依赖由 pnpm 提供，版本固定在锁文件中。

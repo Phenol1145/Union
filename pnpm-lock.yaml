@@ -123,6 +123,22 @@ importers:
 
   packages/dsh-plugin-unistorage: {}
 
+  packages/engine-host:
+    dependencies:
+      '@uni/platform-contracts':
+        specifier: workspace:*
+        version: link:../platform-contracts
+      cordis:
+        specifier: 4.0.0-rc.16
+        version: 4.0.0-rc.16
+    devDependencies:
+      '@types/node':
+        specifier: ^25.0.10
+        version: 25.0.10
+      typescript:
+        specifier: ~5.6.3
+        version: 5.6.3
+
   packages/gateway-client:
     devDependencies:
       '@types/node':
@@ -1643,6 +1659,9 @@ packages:
     resolution: {integrity: sha512-LtoMMhxAlorcGhmFYI+LhPgbPZCkgP6ra1YL604EeF6U98pLlQ3iWIGMdWSC+vWmPBWBNgmDBAhnAobLROJmwg==}
     engines: {node: '>=18'}
 
+  '@standard-schema/spec@1.1.0':
+    resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
+
   '@textlint/ast-node-types@15.8.0':
     resolution: {integrity: sha512-5CiH9COYmovWmExQgs7763DzX6Gy9zjkjJ7JxCC95wyTcjwQn/8poNF6fv3qzRlmx8CRRde8DHr9FcgAAiPzgw==}
 
@@ -2243,6 +2262,24 @@ packages:
     resolution: {integrity: sha512-7Vv6asjS4gMOuILabD3l739tsaxFQmC+a7pLZm02zyvs8p977bL3zEgq3yDk5rn9B0PbYgIv++jmHcuUab4RhA==}
     engines: {node: '>=18'}
 
+  cordis@4.0.0-rc.16:
+    resolution: {integrity: sha512-qZyZgF2ksbp6+H/bNUQnCLHPanq9Bthd8Z8Q8XjStvCgt2MoyFItV8DAB7KYJEs+c4G9rD3ToJgiSfvB3Wr3Dg==}
+    hasBin: true
+    peerDependencies:
+      '@cordisjs/fs': ^2.0.0-rc.3
+      '@cordisjs/fs-node': ^1.0.0-rc.1
+      '@cordisjs/include': ^2.0.0-rc.3
+      '@cordisjs/spec': ^1.0.0-rc.1
+    peerDependenciesMeta:
+      '@cordisjs/fs':
+        optional: true
+      '@cordisjs/fs-node':
+        optional: true
+      '@cordisjs/include':
+        optional: true
+      '@cordisjs/spec':
+        optional: true
+
   core-util-is@1.0.3:
     resolution: {integrity: sha512-ZQBvi1DcpJ4GDqanjucZ2Hj3wEO5pZDS89BWbkcrvdxksJorwUDDZamX9ldFkp9aw2lmBDLgkObEA4DWNJ9FYQ==}
 
@@ -2251,6 +2288,9 @@ packages:
 
   cose-base@2.2.0:
     resolution: {integrity: sha512-AzlgcsCbUMymkADOJtQm3wO9S3ltPfYOFD5033keQn9NJzIbtnZj+UdBJe7DYml/8TdbtHJW3j58SOnKhWY/5g==}
+
+  cosmokit@1.8.1:
+    resolution: {integrity: sha512-PDBv4l90xZKrUsZ0vtoycgZpO/j4iFsqJXrAxsyBDsnQRI7ZMJXIjgDJsKNjd5L8jnVnnlrDCdhkFbTncgCVjQ==}
 
   css-select@5.2.2:
     resolution: {integrity: sha512-TizTzUddG/xYLA3NXodFM0fSbNizXjOKhqiQQwvhlspadZokn1KDy0NZFS0wuEubIYAV5/c1/lAr0TaaFXEXzw==}
@@ -4767,6 +4807,8 @@ snapshots:
 
   '@sindresorhus/merge-streams@2.3.0': {}
 
+  '@standard-schema/spec@1.1.0': {}
+
   '@textlint/ast-node-types@15.8.0': {}
 
   '@textlint/linter-formatter@15.8.0(supports-color@7.2.0)':
@@ -5459,6 +5501,11 @@ snapshots:
     dependencies:
       is-what: 5.5.0
 
+  cordis@4.0.0-rc.16:
+    dependencies:
+      '@standard-schema/spec': 1.1.0
+      cosmokit: 1.8.1
+
   core-util-is@1.0.3: {}
 
   cose-base@1.0.3:
@@ -5468,6 +5515,8 @@ snapshots:
   cose-base@2.2.0:
     dependencies:
       layout-base: 2.0.1
+
+  cosmokit@1.8.1: {}
 
   css-select@5.2.2:
     dependencies:

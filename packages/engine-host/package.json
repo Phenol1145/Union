@@ -1,0 +1,31 @@
+{
+  "name": "@uni/engine-host",
+  "version": "0.1.0",
+  "description": "Independent Cordis plugin hosts for UniDataEngine and UniFlowEngine",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "examples"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && npm run build:example",
+    "build:example": "tsc -p examples/hello/tsconfig.json",
+    "start:data": "node examples/start.mjs unidataengine",
+    "start:flow": "node examples/start.mjs uniflowengine",
+    "test": "npm run build && node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@uni/platform-contracts": "workspace:*",
+    "cordis": "4.0.0-rc.16"
+  },
+  "devDependencies": {
+    "@types/node": "^25.0.10",
+    "typescript": "~5.6.3"
+  },
+  "license": "MIT"
+}
