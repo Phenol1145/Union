@@ -286,6 +286,15 @@ importers:
         specifier: workspace:*
         version: link:../uniengine
 
+  packages/unigateway:
+    dependencies:
+      '@uni/platform-contracts':
+        specifier: workspace:*
+        version: link:../platform-contracts
+      ws:
+        specifier: 8.23.4
+        version: 8.23.4
+
   packages/unimap-engine: {}
 
   packages/view-sdk:
@@ -3885,6 +3894,18 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
   wsl-utils@1.0.1:
     resolution: {integrity: sha512-c16PKLIRxBYpR3jSWsdS7SFp0COm5SOQdiFjY818dYFHJbMGuLBszpF07LBWmOS1uzrHa9VGdynsEgoeKy0oOQ==}
     engines: {node: '>=20'}
@@ -7233,6 +7254,8 @@ snapshots:
 
   wrappy@1.0.2:
     optional: true
+
+  ws@8.23.4: {}
 
   wsl-utils@1.0.1:
     dependencies:

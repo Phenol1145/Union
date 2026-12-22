@@ -68,6 +68,8 @@ export interface GatewayRemoteOptions {
   timeoutMs?: number;
   /** fetch 实现（默认全局 fetch；测试可注入） */
   fetchFn?: typeof fetch;
+  /** 独立网关按已授权的操作 ID 订阅。旧后端使用原事件模式。 */
+  eventOperationId?: string;
   /** WebSocket 工厂（默认自动选择全局 WebSocket 或内置 Node 实现） */
   wsFactory?: WsFactory;
   /** 自动发现选项（serverUrl='auto'/省略时生效；stateDir / 探针超时可注入） */
@@ -897,6 +899,7 @@ export class GatewayRemoteClient {
     if (!this.eventChannel && !this.channelDisposed) this.connectEvents();
     return () => {
       this.eventHandlers.delete(handler);
+      if (this.options.eventOperationId && this.eventHandlers.size === 0) this.eventChannel?.close(1000);
     };
   }
 
@@ -908,6 +911,10 @@ export class GatewayRemoteClient {
       this.eventChannel = this.wsFactory(this.endpoints.wsUrl, {
         onOpen: () => {
           this.reconnectAttempt = 0;
+          const operationId = this.options.eventOperationId;
+          if (operationId) {
+            this.eventChannel?.send(JSON.stringify({type: 'subscribe', token: this.options.token, operationId}));
+          }
         },
         onMessage: text => {
           let ev: GatewayServerEvent;
@@ -916,6 +923,10 @@ export class GatewayRemoteClient {
           } catch {
             return;
           }
+          if (this.options.eventOperationId && (
+            (ev?.type !== 'subscribed' && ev?.type !== 'operation') ||
+            ev.operationId !== this.options.eventOperationId
+          )) return;
           for (const handler of Array.from(this.eventHandlers)) {
             try {
               handler(ev);
@@ -924,10 +935,12 @@ export class GatewayRemoteClient {
             }
           }
         },
-        onClose: () => {
+        onClose: (code) => {
           this.eventChannel = null;
           this.eventChannelUrl = null;
           if (this.rebindingChannel) return; // rebind 迁移通道，无需退避重连
+          // Explicit replacement or denial ends the session. Do not evict its replacement by reconnecting.
+          if (this.options.eventOperationId && (code === 1000 || code === 1008)) return;
           this.scheduleReconnect();
         },
         onError: () => {

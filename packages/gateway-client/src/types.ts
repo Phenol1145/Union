@@ -5682,6 +5682,8 @@ export interface SystemApi {
 
 /** 服务端 WS 推送事件 */
 export type GatewayServerEvent =
+  | { type: 'subscribed'; operationId: string }
+  | { type: 'operation'; operationId: string; event: unknown }
   | { type: 'hello'; clients?: number }
   | {
       type: 'rpc';

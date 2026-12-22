@@ -29,3 +29,7 @@
 | UniOffice | [Uni- Ecosystem](vscode-unidoc/LICENSE) |
 | UniMCP | [Kilo](vscode-unimcp/LICENSE) |
 | UniPapers | [Zotero Studio](vscode-unipapers/LICENSE) |
+
+## Union 2 网关和宿主
+
+[ws 8.23.4](https://github.com/websockets/ws) 由 Einar Otto Stangvik、Arnout Kazemier、Luigi Pinca 和贡献者按 MIT 许可发布。UniGateway 用它接收经过授权的事件订阅。包由 pnpm 安装，发行物应随附依赖的许可文本。
