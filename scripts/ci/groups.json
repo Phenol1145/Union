@@ -212,6 +212,15 @@
             "packages/uniengine/test/unimanager.test.ts",
             "packages/uniengine/test/uniengine.test.ts"
           ]
+        },
+        {
+          "id": "core-integration",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "timeoutMs": 180000,
+          "files": [
+            "scripts/ci/checks/core-integration.test.mjs"
+          ]
         }
       ]
     },
@@ -333,6 +342,15 @@
             "packages/pi-agent/test/streaming.test.ts",
             "packages/pi-agent/test/transcript.test.ts",
             "packages/pi-agent/test/validation.test.ts"
+          ]
+        },
+        {
+          "id": "plugin-integration",
+          "kind": "node-test",
+          "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
+          "timeoutMs": 300000,
+          "files": [
+            "scripts/ci/checks/plugin-integration.test.mjs"
           ]
         }
       ]

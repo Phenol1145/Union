@@ -135,10 +135,11 @@ function runCheck(check, cwd) {
   if (check.kind === 'node-test') {
     const childEnv = { ...process.env };
     delete childEnv.NODE_TEST_CONTEXT;
+    const timeoutMs = Number.isSafeInteger(check.timeoutMs) && check.timeoutMs > 0 ? check.timeoutMs : 120000;
     const res = spawnSync(
       process.execPath,
       ['--test', '--test-reporter=tap', ...check.files],
-      { cwd, env: childEnv, encoding: 'utf8', timeout: 120000 },
+      { cwd, env: childEnv, encoding: 'utf8', timeout: timeoutMs },
     );
     const durationMs = Date.now() - startedAt;
     const stats = parseTapStats(res.stdout);
