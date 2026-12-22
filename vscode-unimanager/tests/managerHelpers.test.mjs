@@ -34,6 +34,7 @@ const {
   buildSubfolderLinkPayload,
   isUniStorageInstalled,
   buildFolderMountModeItems,
+  resolveUniStorageHostAvailability,
   normalizeProjectClosureSummaries,
   aggregateProjectClosures,
   matchProjectByWorkspaceDir,
@@ -232,6 +233,33 @@ describe('UniManager helper functions', () => {
     assert.equal(withoutUniStorage[0].mode, 'external')
     assert.equal(withoutUniStorage[0].label, '挂载外部文件夹')
     assert.equal(withoutUniStorage.some((item) => item.mode === 'unistorage'), false)
+
+    const hostEnabled = resolveUniStorageHostAvailability({
+      hasModule: (id) => id === 'union.unistorage',
+      isModuleEnabled: () => true,
+      hasCapability: () => true,
+    })
+    assert.equal(hostEnabled.available, true)
+    assert.equal(hostEnabled.reasonCode, 'ok')
+    assert.equal(hostEnabled.mountModes.length, 2)
+
+    const hostDisabled = resolveUniStorageHostAvailability({
+      hasModule: (id) => id === 'union.unistorage',
+      isModuleEnabled: () => false,
+      hasCapability: () => true,
+    })
+    assert.equal(hostDisabled.available, false)
+    assert.equal(hostDisabled.reasonCode, 'unistorage-disabled')
+    assert.match(hostDisabled.prompt, /UniStorage/)
+    assert.equal(hostDisabled.mountModes.length, 1)
+    assert.equal(hostDisabled.mountModes[0].mode, 'external')
+
+    const hostMissing = resolveUniStorageHostAvailability({
+      hasModule: () => false,
+    })
+    assert.equal(hostMissing.available, false)
+    assert.equal(hostMissing.reasonCode, 'unistorage-missing')
+    assert.match(hostMissing.prompt, /UniStorage/)
   })
 
   it('normalizes issueType, filters by issueType, builds issueType bulk patches, and sorts Epics first for parent picker', () => {
