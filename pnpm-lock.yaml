@@ -154,6 +154,15 @@ importers:
         specifier: workspace:*
         version: link:../platform-contracts
 
+  packages/gateway-supervisor:
+    dependencies:
+      '@uni/engine-host':
+        specifier: workspace:*
+        version: link:../engine-host
+      '@uni/platform-contracts':
+        specifier: workspace:*
+        version: link:../platform-contracts
+
   packages/pi-agent:
     dependencies:
       partial-json:

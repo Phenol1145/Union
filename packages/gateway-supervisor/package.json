@@ -1,0 +1,18 @@
+{
+  "name": "@uni/gateway-supervisor",
+  "version": "0.1.0",
+  "description": "Managed Union engine processes, IPC transport and capability health",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "exports": "./src/index.mjs",
+  "files": ["src"],
+  "scripts": {
+    "build": "node --check src/index.mjs && node --check src/worker.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@uni/engine-host": "workspace:*",
+    "@uni/platform-contracts": "workspace:*"
+  },
+  "license": "MIT"
+}
