@@ -1,8 +1,16 @@
 # Union
 
-Union 将思维导图、文献批注、间隔复习和计算笔记本接入同一个 VS Code 工作区。Union 2 正在将后端拆分为 UniDataEngine 和 UniFlowEngine，由 UniGateway 管理安装、服务与路由。参见[迁移进度](https://github.com/Phenol1145/Union/issues/1)与[旧版兼容说明](docs/guide/engine-identity.md)。UniMap 的前端也可以作为独立 Web 应用运行。
+Union 将思维导图、文献批注、间隔复习和计算笔记本接入同一个 VS Code 工作区。Union 2 由 UniGateway 统一管理 UniDataEngine 与 UniFlowEngine，可单独安装和启动两个后端。参见[迁移进度](https://github.com/Phenol1145/Union/issues/1)与[旧版兼容说明](docs/guide/engine-identity.md)。UniMap 的前端也可以作为独立 Web 应用运行。
 
 [VS Code 日常编辑](docs/guide/vscode-editing.md) · [扩展包清单](vscode-union/package.json) · [架构说明](DESCRIPTION.md) · [源码导航](CODEBASE_NAVIGATOR.md) · [来源与许可](THIRD_PARTY_NOTICES.md)
+
+## 安装 Union 2
+
+[下载 v2.0.0](https://github.com/Phenol1145/Union/releases/tag/v2.0.0) · [18 个功能扩展、升级和回退](docs/guide/union-2.md) · [双引擎与真实 Activepieces](deploy/activepieces/transfer.md)
+
+Apple 芯片 Mac 用户可先下载 `UniGateway-2.0.0-macos-arm64.zip`。核对校验和后解压，在目录内运行 `./unigateway serve --open`。选择“科研计算”可安装两个引擎。管理台默认仅在本机运行。需要 VS Code 扩展时，另行下载 `Union-VSIX-2.0.0.zip`。兼容入口保留，现有工作区不会自动迁移。
+
+![UniGateway 首次设置](docs/guide/images/union-2-install.png)
 
 ## 双向工作流试点
 
@@ -21,7 +29,7 @@ Union 将思维导图、文献批注、间隔复习和计算笔记本接入同�
 建议使用 Node.js 24 和 pnpm 11。在仓库根目录安装依赖，按依赖顺序构建工作区包，再启动 Web 开发服务器。
 
 ```sh
-git clone https://github.com/Phenol1145/Union.git
+git clone --branch v2.0.0 https://github.com/Phenol1145/Union.git
 cd Union
 pnpm install --frozen-lockfile
 pnpm --filter './packages/*' -r run build
@@ -51,7 +59,7 @@ UniMap 的编译步骤会从锁定的 Mermaid 依赖生成离线渲染资源。U
 | 共享运行时 | [UniDataEngine](packages/uniengine)、[导图引擎](packages/unimap-engine)、[网关客户端](packages/gateway-client)、[CLI](packages/uni-cli)、[MCP](packages/uni-mcp) |
 | 配套应用 | [Web 与 Webview](src)、[桌面前端](apps/unimap-desktop) |
 
-[Union 0.2.8](vscode-union/package.json) 包含表中前四行的 13 个扩展。其余 5 个可独立构建。工作区还包含 [9 个 DSH 工具插件](packages)，可以用 `node --test scripts/dsh-plugin-matrix.test.mjs` 检查插件清单和 RPC 调用。
+[Union 2.0.0](vscode-union/package.json) 包含表中前四行的 13 个扩展。其余 5 个可独立构建。工作区还包含 [9 个 DSH 工具插件](packages)，可以用 `node --test scripts/dsh-plugin-matrix.test.mjs` 检查插件清单和 RPC 调用。
 
 ## 来源与许可
 
