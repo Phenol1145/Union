@@ -197,6 +197,90 @@ def check_table_swaps(page, find):
     expect(rows.first.locator('input.cell').first).to_have_value('first')
 
 
+def check_table_rows_and_preview(page, find):
+    rows = find('.ds-grid tbody tr')
+    preview = find('.ds-math-preview')
+
+    def cell(r, c):
+        return rows.nth(r).locator('input.cell').nth(c)
+
+    cell(0, 5).dblclick()
+    expect(preview).to_be_hidden()
+    cell(0, 5).fill(r'Price \$5 and $10')
+    expect(preview).to_be_hidden()
+    cell(0, 5).fill(r'<img> $x_1^2$')
+    expect(preview).to_be_visible()
+    expect(preview.locator('.ds-preview-cell')).to_have_text('F1')
+    expect(preview.locator('img')).to_have_count(0)
+    expect(preview.locator('sup')).to_have_text('2')
+    expect(preview.locator('sub')).to_have_text('1')
+    formula = r'能量 $$\frac{E}{mc^2}$$'
+    cell(0, 5).fill(formula)
+    expect(preview.locator('.cm-num')).to_have_text('E')
+    expect(preview.locator('.cm-den')).to_have_text('mc2')
+    expect(preview.locator('sub')).to_have_count(0)
+    expect(cell(0, 5)).to_be_focused()
+    assert preview.evaluate("""el => {
+        const box = el.getBoundingClientRect()
+        const footer = el.closest('.ds-editor-footer').getBoundingClientRect()
+        return footer.right - box.right < 20 && innerHeight - box.bottom < 24 &&
+            document.activeElement.getBoundingClientRect().bottom <= box.top
+    }""")
+    page.keyboard.press('Enter')
+    expect(rows).to_have_count(4)
+    expect(cell(1, 5)).to_be_focused()
+    expect(cell(1, 5)).to_have_value('')
+    expect(cell(0, 5)).to_have_value(formula)
+    expect(cell(2, 5)).to_have_value('edited right')
+    expect(preview).to_be_hidden()
+
+    page.keyboard.press('ArrowUp')
+    expect(cell(0, 5)).to_be_focused()
+    page.keyboard.press('F2')
+    expect(preview.locator('.cm-num')).to_have_text('E')
+    cell(0, 5).fill('plain')
+    expect(preview).to_be_hidden()
+    page.keyboard.press('Escape')
+    expect(cell(0, 5)).to_have_value(formula)
+    page.keyboard.press('Shift+Enter')
+    expect(rows).to_have_count(5)
+    expect(cell(0, 5)).to_be_focused()
+    expect(cell(0, 5)).to_have_value('')
+    expect(cell(1, 5)).to_have_value(formula)
+
+    cell(3, 1).dblclick()
+    cell(3, 1).fill('$a^2$')
+    expect(preview).to_be_visible()
+    page.keyboard.press('Shift+Enter')
+    expect(rows).to_have_count(6)
+    expect(cell(3, 1)).to_be_focused()
+    expect(preview).to_be_hidden()
+    expect(find('#status')).to_contain_text('已自动同步')
+    find('#reloadBtn').click()
+    expect(find('#status')).to_have_text('已同步远端变更')
+    expect(rows).to_have_count(6)
+    expect(find('.ds-col-head')).to_have_count(7)
+    expect(cell(1, 5)).to_have_value(formula)
+    expect(cell(4, 1)).to_have_value('$a^2$')
+    expect(cell(4, 5)).to_have_value('edited right')
+    for r in [0, 2, 3, 5]:
+        assert rows.nth(r).locator('input.cell').evaluate_all('cells => cells.every(c => !c.value)')
+
+    # A preview may stay open across an automatic save. Escape must restore the saved formula too.
+    cell(4, 1).dblclick()
+    cell(4, 1).fill('$z^9$')
+    expect(find('#status')).to_contain_text('已自动同步')
+    expect(preview.locator('.ds-preview-cell')).to_have_text('B5')
+    expect(preview.locator('sup')).to_have_text('9')
+    page.keyboard.press('Escape')
+    expect(preview).to_be_hidden()
+    expect(cell(4, 1)).to_have_value('$a^2$')
+    expect(find('#status')).to_contain_text('已自动同步')
+    find('#reloadBtn').click()
+    expect(find('#status')).to_have_text('已同步远端变更')
+    expect(cell(4, 1)).to_have_value('$a^2$')
+
+
 def exercise(page, case, folder):
     if case == 'unidata':
         find = webview(page, '#queryInput')
@@ -257,11 +341,16 @@ def exercise(page, case, folder):
                             (second, ['', 'second', '保存此格', '', '', 'edited right', ''])]:
             for i, value in enumerate(values):
                 expect(row.nth(i)).to_have_value(value)
-        # Tab outside a cell and composing input must never insert a column.
+        # IME, OS shortcuts and non-cell controls must never insert rows or columns.
         second.last.click()
-        for flags in [{'isComposing': True}, {'keyCode': 229}, {'ctrlKey': True}, {'metaKey': True}]:
-            assert second.last.evaluate("""(input, flags) => input.dispatchEvent(new KeyboardEvent(
-                'keydown', { key: 'Tab', bubbles: true, cancelable: true, ...flags }))""", flags)
+        for key in ['Enter', 'Tab']:
+            for flags in [{'isComposing': True}, {'keyCode': 229}, {'ctrlKey': True}, {'metaKey': True}]:
+                assert second.last.evaluate("""(input, flags) => input.dispatchEvent(new KeyboardEvent(
+                    'keydown', { bubbles: true, cancelable: true, shiftKey: true, ...flags }))""", dict(key=key, **flags))
+        find('#name').focus()
+        page.keyboard.press('Enter')
+        page.keyboard.press('Enter')
+        expect(rows).to_have_count(2)
         find('#saveBtn').focus()
         page.keyboard.press('Tab')
         expect(find('#reloadBtn')).to_be_focused()
@@ -270,6 +359,7 @@ def exercise(page, case, folder):
         page.keyboard.press('Enter')
         expect(rows).to_have_count(3)
         expect(cols).to_have_count(7)
+        check_table_rows_and_preview(page, find)
     elif case == 'unidit':
         quick = page.locator('.quick-input-widget:visible')
         quick.get_by_text('Extract from active file / selection', exact=True).click()

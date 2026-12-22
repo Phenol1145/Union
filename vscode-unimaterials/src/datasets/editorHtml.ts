@@ -3,10 +3,10 @@
  *
  * 复刻 Unimap 成熟交互引擎：
  * - 表格编辑（DatasetEditorPanel.vue）：双模式键盘状态机
- *   （浏览态 Tab 右插列 · Shift+Tab 左插列 · Enter/Shift+Enter 上下切格 · hjkl/方向键移动 ·
+ *   （浏览态 Tab 右插列 · Shift+Tab 左插列 · Enter 下插行 · Shift+Enter 上插行 · hjkl/方向键移动 ·
  *    Space/F2/双击编辑 · Delete/Backspace 清空 · Alt+Enter 下插行 · Alt+Tab/Alt+Shift+Enter 右插列；
- *    编辑态 Enter/Shift+Enter 提交退回同格浏览态 · Tab / Shift+Tab 提交并向右 / 左插列 · Esc 放弃草稿退回同格浏览态）
- *    + 格内 $LaTeX$ 公式渲染 + 列移动/删除 + 只读 A/B/C 列标
+ *    编辑态 Enter / Tab 先提交再插行 / 列，Shift 反向 · Esc 放弃草稿退回同格浏览态）
+ *    + 格内 $LaTeX$ 公式渲染 + 右下角实时预览 + 列移动/删除 + 只读 A/B/C 列标
  *    + 浏览态或对应行列首 Shift+左右交换整列、Shift+上下交换整行，焦点跟随原数据
  *    + 行/列首键盘可达焦点（k 上出数据区到列首 · h 左出到行首）· Space 轮换行列对齐
  * - 文献摘录（LiteratureEditorPanel.vue）：元数据（标题/作者/年份/定位/DOI/路径/锚点）+
@@ -185,6 +185,34 @@ export function buildEditorHtml(kind: EditorKind, category: string, categoryLabe
   }
   .ds-grid td.is-editing .cell-math-display {
     display: none;
+  }
+  /* 预览放在底栏右侧，让滚动区在最后一行也为它留出空间。 */
+  .ds-math-preview {
+    margin-left: auto; min-width: 0; width: min(380px, 48vw);
+    padding: 8px 12px; border-radius: 8px;
+    background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+    border: 1px solid var(--vscode-editorWidget-border, var(--vscode-widget-border, rgba(128,128,128,.4)));
+    box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0,0,0,.12));
+  }
+  .ds-preview-heading {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; color: var(--vscode-descriptionForeground); font-weight: 600;
+  }
+  .ds-preview-cell { color: var(--vscode-textLink-foreground, var(--accent)); font-family: var(--vscode-editor-font-family, monospace); }
+  .ds-preview-body {
+    font-size: 16px; line-height: 1.6; padding: 6px 0 2px; text-align: center;
+    overflow: auto; max-height: min(180px, 22vh); overflow-wrap: anywhere;
+  }
+  .ds-preview-body .cm-math { font-size: 1.2em; white-space: nowrap; }
+  .ds-preview-body .cm-display { display: block; }
+  .ds-preview-body .cm-frac { font-size: .94em; line-height: 1.25; }
+  .ds-editor-footer .ds-editor-hint {
+    display: flex; flex-wrap: wrap; gap: 5px 18px; line-height: 1.45;
+  }
+  .ds-editor-footer .ds-editor-hint span { white-space: normal; }
+  @media (max-width: 760px) {
+    .ds-editor-footer:has(.ds-math-preview:not([hidden])) .ds-editor-hint { display: none; }
+    .ds-math-preview { flex: 1; max-width: 380px; }
   }
   .cm-math {
     font-family: 'Cambria Math', 'STIX Two Math', 'Latin Modern Math', Georgia, 'Times New Roman', serif;
@@ -564,12 +592,9 @@ export function buildEditorHtml(kind: EditorKind, category: string, categoryLabe
   var cols = [];
   var rows = [];
 
-  // 单元格双模式状态机：editingCell='rowId:colId'（null=布局态）；focusedCell=布局态焦点；draft=编辑草稿
+  // 单元格编辑态由行列 ID 标记，按键只作用于当前聚焦的单元格。
   var editingCell = null;
-  var focusedCell = null;
   var draft = '';
-  // 行/列首焦点：{ kind: 'row'|'col', id } | null（Space 轮换对齐的操作对象）
-  var focusedHeader = null;
 
   // 图谱模型
   var g = null;
@@ -583,10 +608,7 @@ export function buildEditorHtml(kind: EditorKind, category: string, categoryLabe
   var litPageSize = 50;
   var litPage = 1;
 
-  // Cmd+S/Ctrl+S 保存；捕获层统一接管表格双模式键盘状态机（宿主/扩展拦截也不失效）：
-  // - 编辑态：Enter/Shift+Enter 提交并退回同格浏览态；Tab/Shift+Tab 先提交再插列；Esc 放弃草稿退回同格浏览态
-  // - 浏览态：Tab 右插列 · Shift+Tab 左插列；Enter/Shift+Enter 上下切格（末行自动增行）；Alt+Enter 下插行；Alt+Tab/Alt+Shift+Enter 右插列
-  // - 标题输入：Enter/Esc 失焦防困住（列头只读无输入框）
+  // 捕获阶段统一处理插行和插列，避免 Tab 离开表格或一次操作触发两次插入。
   window.addEventListener('keydown', function (e) {
     if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
       e.preventDefault();
@@ -597,114 +619,32 @@ export function buildEditorHtml(kind: EditorKind, category: string, categoryLabe
     var enterKey = e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter';
     var tabKey = e.key === 'Tab' || e.code === 'Tab';
     var ae = document.activeElement;
-    // 只在实际聚焦的单元格里处理 Tab，不能用上次的选区拦截工具栏导航。
-    if (tabKey && !(ae && ae.matches('input.cell'))) return;
-    // —— 数据集标题输入：Enter/Shift+Enter/Esc 直接失焦，焦点不被困住 ——
-    if (ae && (enterKey || e.key === 'Escape') && ae === nameInput) {
+    if (ae === nameInput && (enterKey || e.key === 'Escape')) {
       e.preventDefault();
       e.stopPropagation();
       ae.blur();
       return;
     }
-    // —— 单元格编辑态：Enter/Shift+Enter 提交退回同格浏览态；Tab / Shift+Tab 提交并向右 / 左插列；Esc 放弃退回同格浏览态 ——
-    if (editingCell) {
-      if (enterKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
-        var eParts = editingCell.split(':');
-        var eRowId = eParts[0];
-        var eColId = eParts.slice(1).join(':');
-        e.preventDefault();
-        e.stopPropagation();
-        commitEdit(true);
-        focusCell(eRowId, eColId, false);
-        clearSelection();
-        return;
-      }
-      if (tabKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
-        var tParts = editingCell.split(':');
-        var tRowId = tParts[0];
-        var tColId = tParts.slice(1).join(':');
-        var tCoords = findCellCoords(tRowId, tColId);
-        e.preventDefault();
-        e.stopPropagation();
-        commitEdit(true);
-        clearSelection();
-        if (tCoords.r >= 0 && tCoords.c >= 0) {
-          insertCellColumn(tCoords.r, tCoords.c, e.shiftKey);
-        } else {
-          focusCell(tRowId, tColId, false);
-        }
-        return;
-      }
-      if (e.key === 'Escape') {
-        var escParts = editingCell.split(':');
-        var escRowId = escParts[0];
-        var escColId = escParts.slice(1).join(':');
-        e.preventDefault();
-        e.stopPropagation();
-        cancelEdit(true);
-        focusCell(escRowId, escColId, false);
-        clearSelection();
-        return;
-      }
+    if (kind !== 'table' || !ae || ae !== e.target || !ae.matches('input.cell')) return;
+    if (editingCell && e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      cancelEdit(true);
+      clearSelection();
       return;
     }
-    // —— 表格浏览态：捕获层接管 Tab/Shift+Tab、Enter/Shift+Enter、Alt+Enter、Alt+Tab ——
-    if (kind === 'table' && !editingCell && !e.ctrlKey && !e.metaKey && (enterKey || tabKey)) {
-      var aeTag = ae && ae.tagName ? ae.tagName.toUpperCase() : '';
-      var isCellInput = Boolean(ae && ae.classList && ae.classList.contains('cell'));
-      var isNonCellEditable = Boolean(
-        ae && !isCellInput && (
-          ae === nameInput ||
-          aeTag === 'INPUT' ||
-          aeTag === 'TEXTAREA' ||
-          aeTag === 'SELECT' ||
-          ae.isContentEditable ||
-          (ae.closest && ae.closest('[role="dialog"], .modal'))
-        )
-      );
-      if (isNonCellEditable) return;
-      if (enterKey && aeTag === 'BUTTON') return;
-      if (focusedCell || isCellInput || (!focusedHeader && rows.length > 0 && cols.length > 0)) {
-        var bRowId = '';
-        var bColId = '';
-        var bCoords = { r: -1, c: -1 };
-        if (focusedCell) {
-          var bParts = focusedCell.split(':');
-          bRowId = bParts[0];
-          bColId = bParts.slice(1).join(':');
-          bCoords = findCellCoords(bRowId, bColId);
-        } else if (isCellInput) {
-          bRowId = ae.getAttribute('data-r') || '';
-          bColId = ae.getAttribute('data-c') || '';
-          bCoords = findCellCoords(bRowId, bColId);
-        }
-        if ((bCoords.r < 0 || bCoords.c < 0) && rows.length > 0 && cols.length > 0) {
-          var inTableWrap = Boolean(ae && ae.closest && (ae.closest('.ds-grid-wrap') || ae.closest('.ds-table-wrap')));
-          if (inTableWrap || !focusedHeader) {
-            bCoords = { r: 0, c: 0 };
-            bRowId = rows[0].id;
-            bColId = cols[0].id;
-          }
-        }
-        if (bCoords.r >= 0 && bCoords.c >= 0) {
-          e.preventDefault();
-          e.stopPropagation();
-          if (e.altKey) {
-            if (enterKey && !e.shiftKey) {
-              var createdRow = insertRow(bCoords.r + 1);
-              if (createdRow) focusCell(createdRow.id, bColId, false);
-            } else if ((enterKey && e.shiftKey) || tabKey) {
-              insertCellColumn(bCoords.r, bCoords.c, false);
-            }
-          } else if (tabKey) {
-            insertCellColumn(bCoords.r, bCoords.c, e.shiftKey);
-          } else if (enterKey) {
-            stepCell(bCoords.r, bCoords.c, e.shiftKey ? -1 : 1);
-          }
-          return;
-        }
-      }
+    if ((!enterKey && !tabKey) || e.ctrlKey || e.metaKey || (editingCell && e.altKey)) return;
+    var pos = findCellCoords(ae.getAttribute('data-r'), ae.getAttribute('data-c'));
+    if (pos.r < 0 || pos.c < 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (editingCell) {
+      commitEdit(true);
+      clearSelection();
     }
+    // 保留浏览态 Alt+Enter 下插行、Alt+Tab / Alt+Shift+Enter 右插列。
+    var column = tabKey || (e.altKey && e.shiftKey);
+    insertAtCell(pos.r, pos.c, column, e.shiftKey && !e.altKey);
   }, true);
 
   /** 清空文本选区（退出编辑态后不残留高亮） */
@@ -877,6 +817,20 @@ ${CELL_MATH_INLINE_JS}
     }
   }
 
+  // 预览与格内共用公式分段、HTML 转义和离线排版，保留原始草稿。
+  var mathPreview, previewCell, previewBody;
+  function updateMathPreview(input) {
+    var text = input ? input.value : '';
+    if (!hasCellMath(text)) {
+      mathPreview.hidden = true;
+      previewBody.textContent = '';
+      return;
+    }
+    previewBody.innerHTML = renderCellMathHtml(text);
+    mathPreview.hidden = false;
+    input.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
   // ================= 表格编辑器（DatasetEditorPanel 移植） =================
 
   function cellKey(rowId, colId) { return rowId + ':' + colId; }
@@ -920,19 +874,12 @@ ${CELL_MATH_INLINE_JS}
     return { r: r, c: c };
   }
 
-  /** 两种模式共用，编辑态先提交，焦点始终落在同一行的新列。 */
-  function insertCellColumn(rowIdx, colIdx, before) {
-    if (!rows[rowIdx] || !cols[colIdx]) return;
-    var column = insertColumn(before ? colIdx : colIdx + 1);
-    focusCell(rows[rowIdx].id, column.id, false);
-  }
-
-  /** Enter 纵向移动，向下越界时插入新行。 */
-  function stepCell(rowIdx, colIdx, deltaRow) {
-    if (!rows[rowIdx] || !cols[colIdx]) return;
-    var r = rowIdx + deltaRow;
-    var row = r >= rows.length ? insertRow(rows.length) : rows[Math.max(0, r)];
-    focusCell(row.id, cols[colIdx].id, false);
+  /** 焦点跟随新行或新列，另一轴保持不变。 */
+  function insertAtCell(rowIdx, colIdx, column, before) {
+    var offset = before ? 0 : 1;
+    var row = column ? rows[rowIdx] : insertRow(rowIdx + offset);
+    var col = column ? insertColumn(colIdx + offset) : cols[colIdx];
+    focusCell(row.id, col.id, false);
   }
 
   function isEditing(rowId, colId) { return editingCell === cellKey(rowId, colId); }
@@ -950,9 +897,13 @@ ${CELL_MATH_INLINE_JS}
     input.value = draft;
     input.focus();
     input.select();
+    var pos = findCellCoords(rowId, colId);
+    previewCell.textContent = colLabel(pos.c) + (pos.r + 1);
+    updateMathPreview(input);
   }
 
   function endEditDom(rowId, colId) {
+    updateMathPreview(null);
     var input = cellInput(rowId, colId);
     if (input) {
       var val = cellValue(rowId, colId);
@@ -989,20 +940,15 @@ ${CELL_MATH_INLINE_JS}
     var colId = parts.slice(1).join(':');
     editingCell = null;
     endEditDom(rowId, colId);
-    if (refocus) focusCell(rowId, colId, false);
+    if (refocus) {
+      // Esc 时草稿可能已自动保存或仍在传输，需让原值成为最新的一次编辑。
+      if (cellValue(rowId, colId) !== draft) markEdited();
+      focusCell(rowId, colId, false);
+    }
   }
 
   /** 布局态焦点移动：hjkl 与方向键同义（和画布一致）；上/左出界进入列首/行首 */
-  function moveFocus(deltaRow, deltaCol) {
-    if (!rows.length || !cols.length) return;
-    var key = editingCell || focusedCell || '';
-    var parts = key.split(':');
-    var rowId = parts[0];
-    var colId = parts.slice(1).join(':');
-    var r = -1, c = -1;
-    for (var i = 0; i < rows.length; i++) if (rows[i].id === rowId) { r = i; break; }
-    for (var j = 0; j < cols.length; j++) if (cols[j].id === colId) { c = j; break; }
-    if (r < 0 || c < 0) { focusCell(rows[0].id, cols[0].id, true); return; }
+  function moveFocus(r, c, deltaRow, deltaCol) {
     var nr = r + deltaRow;
     var nc = c + deltaCol;
     if (nc < 0) { focusRowHeader(rows[r].id); return; }
@@ -1013,23 +959,7 @@ ${CELL_MATH_INLINE_JS}
   function handleCellKeydown(e, rowIndex, colIndex, rowId, colId) {
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
 
-    // —— 编辑态：Enter/Shift+Enter 提交退回同格浏览态；Tab / Shift+Tab 提交并向右 / 左插列；Esc 由 window 捕获层处理 ——
-    if (isEditing(rowId, colId)) {
-      if (e.key === 'Enter' && !e.altKey && !e.ctrlKey && !e.metaKey) {
-        e.preventDefault();
-        e.stopPropagation();
-        commitEdit(true);
-        focusCell(rowId, colId, false);
-        clearSelection();
-      } else if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey) {
-        e.preventDefault();
-        e.stopPropagation();
-        commitEdit(true);
-        clearSelection();
-        insertCellColumn(rowIndex, colIndex, e.shiftKey);
-      }
-      return;
-    }
+    if (isEditing(rowId, colId)) return;
 
     // —— 布局态 ——
     if (handleGridSwap(e, rowIndex, colIndex)) return;
@@ -1042,7 +972,7 @@ ${CELL_MATH_INLINE_JS}
     var move = moveKeys[e.key];
     if (move && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
-      moveFocus(move[0], move[1]);
+      moveFocus(rowIndex, colIndex, move[0], move[1]);
       return;
     }
     if ((e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) || e.key === 'F2') {
@@ -1062,30 +992,6 @@ ${CELL_MATH_INLINE_JS}
         markEdited();
       }
       return;
-    }
-    // 显式插行/插列快捷键：Alt+Enter 插行；Alt+Shift+Enter 或 Alt+Tab 插列
-    if (e.altKey && !e.ctrlKey && !e.metaKey) {
-      if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        var createdRow = insertRow(rowIndex + 1);
-        if (createdRow) focusCell(createdRow.id, colId, false);
-        return;
-      }
-      if ((e.key === 'Enter' && e.shiftKey) || e.key === 'Tab') {
-        e.preventDefault();
-        insertCellColumn(rowIndex, colIndex, false);
-        return;
-      }
-    }
-    // 电子表格切格导航（兜底：正常情况下已由 window 捕获层处理并 stopPropagation）
-    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      e.preventDefault();
-      stepCell(rowIndex, colIndex, e.shiftKey ? -1 : 1);
-      return;
-    }
-    if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      e.preventDefault();
-      insertCellColumn(rowIndex, colIndex, e.shiftKey);
     }
   }
 
@@ -1307,7 +1213,6 @@ ${CELL_MATH_INLINE_JS}
           if (e.preventDefault) e.preventDefault();
           th.focus();
         });
-        th.addEventListener('focus', function () { focusedHeader = { kind: 'col', id: colId }; focusedCell = null; });
         th.addEventListener('keydown', function (e) { handleColHeadKeydown(e, idx); });
         hr.appendChild(th);
       })(i);
@@ -1350,7 +1255,6 @@ ${CELL_MATH_INLINE_JS}
             if (e.preventDefault) e.preventDefault();
             noTd.focus();
           });
-          noTd.addEventListener('focus', function () { focusedHeader = { kind: 'row', id: rowId }; focusedCell = null; });
           noTd.addEventListener('keydown', function (e) { handleRowHeadKeydown(e, rowIdx); });
           tr.appendChild(noTd);
           for (var c = 0; c < cols.length; c++) {
@@ -1370,10 +1274,10 @@ ${CELL_MATH_INLINE_JS}
                 if (isEditing(rowId, colId)) {
                   draft = input.value;
                   markEdited();
+                  updateMathPreview(input);
                 }
               });
               input.addEventListener('keydown', function (e) { handleCellKeydown(e, rowIdx, colIdx, rowId, colId); });
-              input.addEventListener('focus', function () { focusedCell = cellKey(rowId, colId); focusedHeader = null; });
               input.addEventListener('blur', function () { if (isEditing(rowId, colId)) commitEdit(true); });
               input.addEventListener('mousedown', function (e) { if (!isEditing(rowId, colId)) { e.preventDefault(); input.focus(); } });
               input.addEventListener('dblclick', function () { startEdit(rowId, colId); });
@@ -1397,9 +1301,24 @@ ${CELL_MATH_INLINE_JS}
     var addRowBtn = el('button', 'ds-add-row', '＋ 添加行');
     addRowBtn.addEventListener('click', function () { focusRowAfter(insertRow(rows.length)); });
     footer.appendChild(addRowBtn);
-    var keyHint = el('span', 'ds-editor-hint', 'Tab 右插列 · Shift+Tab 左插列 · Shift+方向键 交换行列');
-    keyHint.title = '浏览态：Tab 右插列 · Shift+Tab 左插列 · Shift+←/→ 交换列 · Shift+↑/↓ 交换行 · Enter/Shift+Enter 上下切格 · hjkl/方向键 移动 · Space/F2/双击 编辑 ｜ 编辑态：Enter 提交退回浏览 · Esc 放弃 · Tab / Shift+Tab 提交并插列 ｜ Alt+Enter 插行 · Alt+Tab 插列 · 支持 $LaTeX$';
+    var keyHint = el('span', 'ds-editor-hint');
+    keyHint.appendChild(el('span', null, 'Enter 下插行 · Shift+Enter 上插行'));
+    keyHint.appendChild(el('span', null, 'Tab 右插列 · Shift+Tab 左插列'));
+    keyHint.appendChild(el('span', null, '方向键移动 · Shift+方向键交换行列'));
+    keyHint.title = 'Enter 下插行 · Shift+Enter 上插行 · Tab 右插列 · Shift+Tab 左插列 ｜ 方向键 / hjkl 移动 · Shift+←/→ 交换列 · Shift+↑/↓ 交换行 ｜ Space / F2 / 双击编辑 · 插入前提交 · Esc 放弃 ｜ 支持 $LaTeX$';
     footer.appendChild(keyHint);
+    mathPreview = el('aside', 'ds-math-preview');
+    mathPreview.hidden = true;
+    mathPreview.setAttribute('aria-label', '公式预览');
+    mathPreview.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    var heading = el('div', 'ds-preview-heading');
+    heading.appendChild(el('span', null, '公式预览'));
+    previewCell = el('span', 'ds-preview-cell');
+    heading.appendChild(previewCell);
+    previewBody = el('div', 'ds-preview-body');
+    mathPreview.appendChild(heading);
+    mathPreview.appendChild(previewBody);
+    footer.appendChild(mathPreview);
     bodyEl.appendChild(footer);
   }
 

@@ -40,7 +40,7 @@ python3 scripts/workflow/native-host/run.py unidata unidit unikeys
 
 | 插件 ID | 目录 | 命令 | 行为断言 |
 | --- | --- | --- | --- |
-| `union.unistorage` | `vscode-unimaterials` | `unidataset.openDataset` | TableDB 用 Tab / Shift+Tab 向右 / 左插列，从浏览态单元格和对应表头用 Shift+方向键交换整行整列。检查边界、焦点、文字选择、对齐、同步重载、输入法、工具栏与 Enter |
+| `union.unistorage` | `vscode-unimaterials` | `unidataset.openDataset` | TableDB 在浏览与编辑时用 Enter / Shift+Enter 向下 / 上插行，用 Tab / Shift+Tab 向右 / 左插列。验证方向键移动、Shift+方向键交换行列、焦点与对齐、输入法与控件边界、右下角公式预览、自动同步后 Esc 恢复及重载 |
 | `union.unidata` | `vscode-unidataset` | `unidataset.openQueryConsole` | 运行只读 SQL，结果为 42，并可存为数据表 |
 | `union.unidit` | `vscode-unidit` | `unidit.extractAndBind` | 在四步向导中选择当前选区、目标文件、slot 和单向手动绑定。目标只含第 2 行，前后两行均不进入目标 |
 | `union.unikeys` | `vscode-unikeys` | `unikeys.hintJump`、`unikeys.hintExit` | 在文本编辑器中调用 `type`。提示模式消费首键，退出后字符进入正文 |

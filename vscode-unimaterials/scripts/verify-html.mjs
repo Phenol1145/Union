@@ -294,11 +294,11 @@ try {
 
   console.log('\n[3] Package Manifest Consistency Check')
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
-  check('package name=unistorage, displayName=UniStorage, publisher=union, version=0.6.7',
+  check('package name=unistorage, displayName=UniStorage, publisher=union, version=0.6.8',
     pkg.name === 'unistorage' &&
     pkg.displayName === 'UniStorage' &&
     pkg.publisher === 'union' &&
-    pkg.version === '0.6.7')
+    pkg.version === '0.6.8')
 
   const usvLang = (pkg.contributes?.languages || []).find((l) => l.id === 'unistorage-view')
   const usvGrammar = (pkg.contributes?.grammars || []).find((g) => g.language === 'unistorage-view')

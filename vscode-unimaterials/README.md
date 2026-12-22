@@ -1,4 +1,4 @@
-# UniStorage (VSCode Thin Client · `union.unistorage@0.6.7`)
+# UniStorage (VSCode Thin Client · `union.unistorage@0.6.8`)
 
 UniStorage 是 Union 生态的三域统一存储管理器（Triple-Directory Storage Hub）VSCode 薄客户端扩展，由原 UniMaterials 升级而来并保持向后兼容。
 
@@ -19,19 +19,22 @@ UniStorage 是 Union 生态的三域统一存储管理器（Triple-Directory Sto
   - **Workspace**：面包屑导航、扩展名过滤、新建目录、重命名、删除、Pointer 血缘溯源（`pointer.resolvePointer` / `whereUsed`）与 Bake 固化至 Product（`markdown | html | json | mermaid`）
   - **Product**：面包屑导航、产物分类过滤（`.apkg` / `.annotations` / `Design/SVG` / `Manager Reports` / `.xlsx` / `.ipynb` / `BibTeX/RIS`）、实时预览面板（转义文本 / JSON / 安全 SVG 预览）与一键提升回 Materials
 
-## TableDB 键盘操作
+## TableDB 键盘操作与公式预览
 
 单击单元格进入浏览态，用方向键或 `hjkl` 移动。双击、按空格或 `F2` 进入编辑态。
 
 | 快捷键 | 焦点位置 | 操作 |
 | --- | --- | --- |
+| `Enter` / `Shift+Enter` | 单元格，浏览或编辑时均可 | 在下方 / 上方插入空行，焦点落在同一列的新单元格。编辑时先提交输入 |
 | `Tab` / `Shift+Tab` | 单元格，浏览或编辑时均可 | 在右侧 / 左侧插入空列，焦点落在同一行的新单元格。编辑时先提交输入 |
 | `Shift+←` / `Shift+→` | 浏览态单元格或列头 | 与左侧 / 右侧相邻列交换整列 |
 | `Shift+↑` / `Shift+↓` | 浏览态单元格或行头 | 与上方 / 下方相邻行交换整行 |
 
 交换时，焦点跟随原单元格或表头，内容和对齐方式一起移动。到达边界后继续往外交换无效。编辑文字时，`Shift+方向键` 保留选字功能。
 
-浏览时 `Enter` 向下移动并在末行追加一行。编辑时 `Enter` 提交并停留在原格，`Esc` 放弃草稿。焦点在表格外时，`Tab` 仍用于控件导航。自动同步开启时，等顶部显示「已自动同步」后即可重载核对。
+编辑时，按 `Esc` 放弃草稿并恢复原值。焦点在工具栏或标题上时，`Enter`、`Tab` 保留控件原有操作。开启自动同步后，等顶部显示「已自动同步」再重载核对。
+
+编辑单元格时，输入完整的 `$...$` 或 `$$...$$`，右下角会显示当前格坐标和实时预览。试试 `动能 $E_k=\frac{1}{2}mv^2$`。预览和格内显示使用同一个离线渲染器，支持分数、根号、上下标和常见符号。退出编辑后预览收起，表格保存原文。
 
 ## 兼容说明
 

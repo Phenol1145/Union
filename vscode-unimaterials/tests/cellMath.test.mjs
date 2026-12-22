@@ -113,7 +113,7 @@ describe('renderCellMathHtml', () => {
 })
 
 describe('buildEditorHtml table navigation & math integration', () => {
-  it('embeds cell-math-display, Tab/Enter cell stepping, strict nonce CSP, zero inline on*, and zero emojis', () => {
+  it('embeds cell-math-display, strict nonce CSP, zero inline on*, and zero emojis', () => {
     const nonce = 'test-nonce-table-nav-math'
     const html = editorHtml.buildEditorHtml('table', 'tables', 'TableDB', nonce)
     const markupOnly = html.replace(/<script[\s\S]*?<\/script>/g, '')
@@ -123,38 +123,10 @@ describe('buildEditorHtml table navigation & math integration', () => {
     assert.ok(!/\son[a-z]+\s*=/i.test(markupOnly))
     assert.ok(html.includes('cell-math-display'))
     assert.ok(html.includes('syncCellMathDisplay'))
-    assert.ok(html.includes('function stepCell('))
-    assert.ok(html.includes('Tab 右插列'))
-    assert.ok(html.includes('Enter/Shift+Enter 上下切格'))
-    assert.ok(html.includes('编辑态：Enter 提交退回浏览 · Esc 放弃'))
-
     const scriptMatch = new RegExp(`<script nonce="${nonce}">\\s*([\\s\\S]*?)\\s*<\\/script>`).exec(html)
     assert.ok(scriptMatch && scriptMatch[1], 'inline script should exist')
     const scriptSrc = scriptMatch[1]
     assert.doesNotThrow(() => new vm.Script(scriptSrc, { filename: 'editor-inline.js' }))
-
-    // Edit mode Enter commits and exits back to Browse mode on the SAME cell (no stepCell)
-    const editEnterBlock = /if \(editingCell\)\s*\{[\s\S]*?if \(enterKey && !e\.altKey && !e\.ctrlKey && !e\.metaKey\)\s*\{([\s\S]*?)return;\s*\}/.exec(scriptSrc)
-    assert.ok(editEnterBlock && editEnterBlock[1], 'capture keydown should handle edit-mode Enter')
-    assert.ok(editEnterBlock[1].includes('commitEdit(true);'))
-    assert.ok(editEnterBlock[1].includes('focusCell(eRowId, eColId, false);'))
-    assert.ok(editEnterBlock[1].includes('clearSelection();'))
-    assert.ok(!editEnterBlock[1].includes('stepCell('), 'edit-mode Enter must stay on the same cell')
-
-    // handleCellKeydown Edit mode Enter also exits to Browse mode on the SAME cell
-    const cellEditEnterBlock = /if \(isEditing\(rowId, colId\)\)\s*\{[\s\S]*?if \(e\.key === 'Enter' && !e\.altKey && !e\.ctrlKey && !e\.metaKey\)\s*\{([\s\S]*?)\}/.exec(scriptSrc)
-    assert.ok(cellEditEnterBlock && cellEditEnterBlock[1], 'handleCellKeydown should handle edit-mode Enter')
-    assert.ok(cellEditEnterBlock[1].includes('commitEdit(true);'))
-    assert.ok(cellEditEnterBlock[1].includes('focusCell(rowId, colId, false);'))
-    assert.ok(!cellEditEnterBlock[1].includes('stepCell('), 'handleCellKeydown edit-mode Enter must not step rows')
-
-    // Capture-phase keydown handles Browse mode Tab and Enter with preventDefault + stopPropagation + stepCell
-    const browseCaptureBlock = /if \(kind === 'table' && !editingCell && !e\.ctrlKey && !e\.metaKey && \(enterKey \|\| tabKey\)\)\s*\{([\s\S]*?)\n  \}, true\);/.exec(scriptSrc)
-    assert.ok(browseCaptureBlock && browseCaptureBlock[1], 'capture keydown should handle browse-mode Tab and Enter')
-    assert.ok(browseCaptureBlock[1].includes('e.preventDefault();'))
-    assert.ok(browseCaptureBlock[1].includes('e.stopPropagation();'))
-    assert.ok(browseCaptureBlock[1].includes('insertCellColumn(bCoords.r, bCoords.c, e.shiftKey);'))
-    assert.ok(browseCaptureBlock[1].includes('stepCell(bCoords.r, bCoords.c, e.shiftKey ? -1 : 1);'))
 
     const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u
     assert.equal(emojiRe.test(html), false, 'HTML output must contain zero colored Unicode emojis')

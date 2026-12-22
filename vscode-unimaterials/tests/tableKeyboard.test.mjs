@@ -34,6 +34,7 @@ function table() {
     addEventListener(type, fn) { this['on' + type] = fn }
     focus() { document.activeElement = this; this.onfocus?.() }
     select() {}
+    scrollIntoView() {}
     matches(selector) {
       const cls = /\.([\w-]+)/.exec(selector)?.[1]
       return (!cls || this.classList.contains(cls)) &&
@@ -76,6 +77,34 @@ function table() {
   }
 }
 
+test('live math follows the draft, hides on Tab and saves only the original source', () => {
+  const grid = table()
+  const cell = grid.find('input.cell[data-r="x"][data-c="b"]')
+  const preview = grid.find('.ds-math-preview')
+  const body = grid.find('.ds-preview-body')
+  cell.focus()
+  grid.press('F2', false)
+  for (const text of ['plain', '$5 and $10', '$x^2']) {
+    cell.value = text
+    cell.oninput()
+    assert.equal(preview.hidden, true)
+  }
+  cell.value = '<img> $x^2$'
+  cell.oninput()
+  assert.equal(preview.hidden, false)
+  assert.ok(body.innerHTML.includes('&lt;img&gt;'))
+  assert.ok(body.innerHTML.includes('<sup>2</sup>'))
+  const formula = '$$\\frac{a}{b}$$'
+  cell.value = formula
+  cell.oninput()
+  assert.ok(body.innerHTML.includes('cm-frac'))
+  assert.ok(!body.innerHTML.includes('<sup>2</sup>'))
+  assert.ok(grid.focused === cell)
+  grid.press('Tab', false)
+  assert.equal(grid.find('.ds-math-preview').hidden, true)
+  assert.equal(grid.save().rows[0].cells.b, formula)
+})
+
 for (const [left, edit] of [[true, true], [false, true], [true, false], [false, false]]) {
   test(`${left ? 'Shift+Tab' : 'Tab'} inserts a blank column while ${edit ? 'editing' : 'browsing'}`, () => {
     const grid = table()
@@ -95,6 +124,48 @@ for (const [left, edit] of [[true, true], [false, true], [true, false], [false, 
     assert.deepEqual(rows.map(r => r.cells), [{ a: '1', b: '2', [inserted]: '' }, { a: edit ? 'edited' : '3', b: '4', [inserted]: '' }])
   })
 }
+
+for (const [above, edit] of [[true, true], [false, true], [true, false], [false, false]]) {
+  for (const row of ['x', 'y']) {
+    test(`${above ? 'Shift+Enter' : 'Enter'} inserts a blank row at ${row} while ${edit ? 'editing' : 'browsing'}`, () => {
+      const grid = table()
+      const cell = grid.find(`input.cell[data-r="${row}"][data-c="b"]`)
+      cell.focus()
+      if (edit) {
+        grid.press('F2', false)
+        cell.value = 'edited'
+        cell.oninput()
+      }
+      grid.press('Enter', above)
+      const inserted = grid.focused.getAttribute('data-r')
+      assert.ok(inserted && !['x', 'y'].includes(inserted), 'focus moves to the new row')
+      assert.ok(grid.focused === grid.find(`input.cell[data-r="${inserted}"][data-c="b"]`))
+      assert.equal(grid.focused.readOnly, true)
+      const { columns, rows } = grid.save()
+      assert.deepEqual(columns.map(c => c.id), ['a', 'b'])
+      const expected = [{ id: 'x', cells: { a: '1', b: '2' } }, { id: 'y', cells: { a: '3', b: '4' } }]
+      const index = row === 'x' ? 0 : 1
+      if (edit) expected[index].cells.b = 'edited'
+      expected.splice(above ? index : index + 1, 0, { id: inserted, cells: { a: '', b: '' } })
+      assert.deepEqual(rows, expected)
+    })
+  }
+}
+
+test('plain arrow keys move focus without inserting or reordering, even at the bottom right', () => {
+  const grid = table()
+  grid.find('input.cell[data-r="x"][data-c="a"]').focus()
+  for (const [key, row, col] of [
+    ['Right', 'x', 'b'], ['Down', 'y', 'b'], ['Right', 'y', 'b'],
+    ['Down', 'y', 'b'], ['Left', 'y', 'a'], ['Up', 'x', 'a'],
+  ]) {
+    grid.press('Arrow' + key, false)
+    assert.ok(grid.focused === grid.find(`input.cell[data-r="${row}"][data-c="${col}"]`), key)
+  }
+  const { columns, rows } = grid.save()
+  assert.deepEqual(columns.map(c => c.id), ['a', 'b'])
+  assert.deepEqual(rows.map(r => r.id), ['x', 'y'])
+})
 
 for (const [key, cell, header] of [
   ['ArrowLeft', 'yb', 'data-col-head="b"'], ['ArrowRight', 'ya', 'data-col-head="a"'],
