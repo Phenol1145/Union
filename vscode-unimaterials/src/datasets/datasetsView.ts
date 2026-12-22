@@ -488,7 +488,7 @@ export class DatasetsView implements vscode.TreeDataProvider<DatasetNode> {
             item.iconPath = new vscode.ThemeIcon(meta.itemIcon)
             item.contextValue = 'unidataset.virtualFolderItem'
             item.command = {
-                command: 'unidataset.openDataset',
+                command: 'unistorage.openDataset',
                 title: '打开数据集',
                 arguments: [element],
             }
@@ -551,7 +551,7 @@ export class DatasetsView implements vscode.TreeDataProvider<DatasetNode> {
                 : 'unidataset.item'
         }
         item.command = {
-            command: 'unidataset.openDataset',
+            command: 'unistorage.openDataset',
             title: '打开数据集',
             arguments: [element],
         }

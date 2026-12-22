@@ -23,9 +23,9 @@ import {
 } from './xlsxExport'
 
 /**
- * 数据集自定义编辑器（unidataset:/ 虚拟文档宿主）
+ * 数据集自定义编辑器（unistorage-dataset:/ 虚拟文档宿主）
  *
- * - unidataset.dataset-editor 自定义文本编辑器承载 unidataset:/<category>/<name>.unidataset?id=<id>
+ * - unistorage.dataset-editor 自定义文本编辑器承载 unistorage-dataset:/<category>/<name>.unistorage-dataset?id=<id>
  * - tables  → 全高多维表格编辑器（键盘双模式状态机；动力学洞察已独立为 dynamicsView）
  * - literature → 文献元数据 + 摘录/上下文卡片编辑器（含「从 Zotero 同步文献库」→ dataset.syncZotero）
  * - graphs  → 干净固定列表格数据库编辑器（节点表/边表/类型定义）；
@@ -37,9 +37,9 @@ import {
  * - Webview 生成见 editorHtml.ts / dynamicsHtml.ts（Unimap 交互引擎的纯 DOM 移植）
  */
 
-export const DATASET_EDITOR_VIEW_TYPE = 'unidataset.dataset-editor'
+export const DATASET_EDITOR_VIEW_TYPE = 'unistorage.dataset-editor'
 
-// ---------- 自动同步配置（unidataset.autoSync / unidataset.autoSyncDelayMs） ----------
+// ---------- 自动同步配置（unistorage.autoSync / unistorage.autoSyncDelayMs） ----------
 
 export interface AutoSyncConfig {
     autoSync: boolean
@@ -48,15 +48,21 @@ export interface AutoSyncConfig {
 
 /** 读取自动同步配置（delay 钳制 150..10000，默认 500；autoSync 默认开） */
 export function readAutoSyncConfig(): AutoSyncConfig {
-    const cfg = vscode.workspace.getConfiguration('unidataset')
-    const rawDelay = cfg.get<number>('autoSyncDelayMs')
+    const cfg = vscode.workspace.getConfiguration('unistorage')
+    const legacy = vscode.workspace.getConfiguration('unidataset')
+    const read = <T>(key: string): T | undefined => {
+        const own = cfg.inspect<T>(key)
+        return own?.workspaceFolderValue ?? own?.workspaceValue ?? own?.globalValue ??
+            legacy.get<T>(key) ?? cfg.get<T>(key)
+    }
+    const rawDelay = read<number>('autoSyncDelayMs')
     const delay = typeof rawDelay === 'number' && Number.isFinite(rawDelay)
         ? Math.max(150, Math.min(10000, rawDelay))
         : 500
-    return { autoSync: cfg.get<boolean>('autoSync') !== false, autoSyncDelayMs: delay }
+    return { autoSync: read<boolean>('autoSync') !== false, autoSyncDelayMs: delay }
 }
 
-/** unidataset.autoSync / unidataset.autoSyncDelayMs 变更 → 广播到所有打开中的编辑器会话 */
+/** unistorage.autoSync / unistorage.autoSyncDelayMs 变更 → 广播到所有打开中的编辑器会话 */
 export function broadcastAutoSyncConfig(): void {
     const cfg = readAutoSyncConfig()
     for (const session of sessions) {
@@ -64,7 +70,7 @@ export function broadcastAutoSyncConfig(): void {
     }
 }
 
-// ---------- URI 模型：unidataset:/<category>/<name>.unidataset?id=<id> ----------
+// ---------- URI 模型：unistorage-dataset:/<category>/<name>.unistorage-dataset?id=<id> ----------
 
 export interface DatasetUriInfo {
     category: DatasetCategory
@@ -78,19 +84,19 @@ export function parseDatasetUri(uri: vscode.Uri): DatasetUriInfo {
     const rawCategory = decodeURIComponent(segments[0] ?? '')
     const category: DatasetCategory = isDatasetCategory(rawCategory) ? rawCategory : 'tables'
     const rawName = decodeURIComponent(segments.slice(1).join('/') || '数据集')
-    const name = rawName.replace(/\.unidataset$/, '')
+    const name = rawName.replace(/\.(?:unidataset|unistorage-dataset)$/, '')
     return { category, id: id ?? '', name }
 }
 
-/** 在自定义编辑器标签页中打开数据集（路径以 .unidataset 结尾以命中 customEditors filenamePattern 选择器） */
+/** 在自定义编辑器标签页中打开数据集（路径以 .unistorage-dataset 结尾以命中 customEditors filenamePattern 选择器） */
 export async function openDatasetEditor(category: DatasetCategory, id: string, name: string): Promise<void> {
     const uri = vscode.Uri.parse(
-        `unidataset:/${category}/${encodeURIComponent(name)}.unidataset?id=${encodeURIComponent(id)}`,
+        `unistorage-dataset:/${category}/${encodeURIComponent(name)}.unistorage-dataset?id=${encodeURIComponent(id)}`,
     )
     await vscode.commands.executeCommand('vscode.openWith', uri, DATASET_EDITOR_VIEW_TYPE)
 }
 
-/** 虚拟文档内容（unidataset:/ scheme 的 TextDocumentContentProvider） */
+/** 虚拟文档内容（unistorage-dataset:/ scheme 的 TextDocumentContentProvider） */
 export async function provideDatasetDocument(uri: vscode.Uri): Promise<string> {
     const { category, id } = parseDatasetUri(uri)
     if (!id) return '{}'
@@ -183,14 +189,14 @@ export function notifyExternalChange(
     }
 }
 
-/** unidataset.saveDatasetItem 命令入口：请求当前激活的编辑器会话保存 */
+/** unistorage.saveDatasetItem 命令入口：请求当前激活的编辑器会话保存 */
 export function requestActiveEditorSave(): boolean {
     if (!activeSession) return false
     void activeSession.panel.webview.postMessage({ type: 'request-save' })
     return true
 }
 
-/** unidataset.reloadDatasetItem 命令入口：请求当前激活的编辑器会话静默重载远端 */
+/** unistorage.reloadDatasetItem 命令入口：请求当前激活的编辑器会话静默重载远端 */
 export function requestActiveEditorReload(): boolean {
     if (!activeSession) return false
     void reloadSession(activeSession)
@@ -216,16 +222,16 @@ async function reloadSession(session: EditorSession): Promise<void> {
     }
 }
 
-// ---------- unidataset.activeKind 上下文键（命令面板可见性门控） ----------
+// ---------- unistorage.activeKind 上下文键（命令面板可见性门控） ----------
 
-/** 会话形态 → unidataset.activeKind 取值（json 回退归入 other） */
+/** 会话形态 → unistorage.activeKind 取值（json 回退归入 other） */
 function activeKindOf(category: DatasetCategory): 'table' | 'graph' | 'literature' | 'other' {
     const kind = editorKindOf(category)
     return kind === 'json' ? 'other' : kind
 }
 
 /**
- * 同步 unidataset.activeKind 上下文键：unidataset.dataset-editor 标签页激活时给出
+ * 同步 unistorage.activeKind 上下文键：unistorage.dataset-editor 标签页激活时给出
  * 'table' | 'graph' | 'literature' | 'other'，切走 / 关闭 / 未打开时清空 ''。
  * 由 onDidChangeViewState / ready / onDidDispose / tabGroups.onDidChangeTabs /
  * onDidChangeActiveTextEditor 共同驱动，保证上下文键绝不残留脏值。
@@ -233,10 +239,10 @@ function activeKindOf(category: DatasetCategory): 'table' | 'graph' | 'literatur
 export function syncActiveEditorKind(): void {
     const session = Array.from(sessions).find(s => s.panel.active)
     activeSession = session ?? null
-    void vscode.commands.executeCommand('setContext', 'unidataset.activeKind', session ? activeKindOf(session.category) : '')
+    void vscode.commands.executeCommand('setContext', 'unistorage.activeKind', session ? activeKindOf(session.category) : '')
 }
 
-/** 当前激活会话若为 GraphDataset 编辑器 → {id,name}（unidataset.openDynamics 无参调用时直达复用） */
+/** 当前激活会话若为 GraphDataset 编辑器 → {id,name}（unistorage.openDynamics 无参调用时直达复用） */
 export function getActiveGraphSession(): { id: string; name: string } | null {
     if (!activeSession) return null
     return editorKindOf(activeSession.category) === 'graph'

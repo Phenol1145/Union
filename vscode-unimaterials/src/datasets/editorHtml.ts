@@ -461,7 +461,7 @@ export function buildEditorHtml(kind: EditorKind, category: string, categoryLabe
   <button id="reloadBtn" class="act secondary" title="丢弃未保存更改，重新拉取远端版本">重载</button>
   ${kind === 'graph' ? '<button id="dynBtn" class="act secondary" title="打开独立动力学模拟视图（力学参数调参）">动力学模拟</button>' : ''}
   ${category === 'literature' ? '<button id="zoteroBtn" class="act secondary" title="从本地 Zotero 拉取整库并覆盖本集合">同步 Zotero</button>' : ''}
-  <button id="autoSyncToggle" class="act secondary" title="切换本编辑器的自动同步（全局默认 unidataset.autoSync）">自动同步: 开</button>
+  <button id="autoSyncToggle" class="act secondary" title="切换本编辑器的自动同步（全局默认 unistorage.autoSync）">自动同步: 开</button>
   <span id="status"></span>
 </div>
 <div id="bannerSlot"></div>

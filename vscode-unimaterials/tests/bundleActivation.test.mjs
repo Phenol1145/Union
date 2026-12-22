@@ -31,9 +31,11 @@ const MOCK_VSCODE_SOURCE = [
   'class ThemeColor { constructor(id) { this.id = id } }',
   'class TreeItem { constructor(label, state) { this.label = label; this.collapsibleState = state } }',
   'class Uri { constructor(scheme, fsPath) { this.scheme = scheme; this.fsPath = fsPath } static file(p) { return new Uri("file", p) } }',
+  'const extensionsChanged = new EventEmitter(), settingsChanged = new EventEmitter(), forwarded = []',
+  'const extensions = { enabled: false, getExtension: id => id === "union.unidata" && extensions.enabled ? {} : undefined, onDidChange: extensionsChanged.event }',
   'const commands = {',
-  '  registerCommand: (id, cb) => { registeredCommands.set(id, cb); return new Disposable(() => registeredCommands.delete(id)) },',
-  '  executeCommand: async () => undefined,',
+  '  registerCommand: (id, cb) => { if (registeredCommands.has(id)) throw Error("Duplicate " + id); registeredCommands.set(id, cb); return new Disposable(() => registeredCommands.delete(id)) },',
+  '  executeCommand: async (...args) => { forwarded.push(args) },',
   '  getCommands: async () => Array.from(registeredCommands.keys()),',
   '}',
   'const window = {',
@@ -71,7 +73,7 @@ const MOCK_VSCODE_SOURCE = [
   '    inspect: (k) => { const v = configValues.get(section + "." + k); return v !== undefined ? { globalValue: v } : undefined },',
   '    update: async (k, v) => { configValues.set(section + "." + k, v) },',
   '  }),',
-  '  onDidChangeConfiguration: () => new Disposable(),',
+  '  onDidChangeConfiguration: settingsChanged.event,',
   '  onDidSaveTextDocument: (cb) => { saveDocListeners.push(cb); return new Disposable() },',
   '  registerTextDocumentContentProvider: () => new Disposable(),',
   '}',
@@ -83,8 +85,8 @@ const MOCK_VSCODE_SOURCE = [
   '  ConfigurationTarget: { Global: 1, Workspace: 2 },',
   '  ProgressLocation: { Notification: 15 },',
   '  ViewColumn: { One: 1 },',
-  '  commands, window, workspace, env,',
-  '  __hooks: { editors, clipboard, registeredCommands, registeredTreeViews, registeredWebviewViews, shownStatusBars, createdPanels, saveDocListeners, configValues },',
+  '  commands, window, workspace, env, extensions,',
+  '  __hooks: { extensionsChanged, settingsChanged, forwarded, extensions, editors, clipboard, registeredCommands, registeredTreeViews, registeredWebviewViews, shownStatusBars, createdPanels, saveDocListeners, configValues },',
   '}',
 ].join('\n')
 
@@ -130,7 +132,7 @@ describe('UniStorage bundle activation & wiring smoke test', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'))
     const declared = pkg.contributes.commands.map((c) => c.command)
 
-    const provider = hooks.editors.get('unidataset.dataset-editor')
+    const provider = hooks.editors.get('unistorage.dataset-editor')
     let receive
     await provider.resolveCustomTextEditor({ uri: { path: '/tables/demo.unidataset', query: 'id=t%231' } }, {
       onDidChangeViewState() {}, onDidDispose() {},
@@ -138,7 +140,7 @@ describe('UniStorage bundle activation & wiring smoke test', () => {
     })
     receive({ type: 'copy-cell-ref', id: 'not-the-active-table', rowId: 'r:1', colId: 'col A/1' })
     assert.deepEqual(hooks.clipboard, ['unidataset://tables/t%231#cell=r%3A1:col%20A%2F1'])
-    assert.equal(declared.length, 44)
+    assert.equal(declared.length, 41)
     const missing = declared.filter((id) => !hooks.registeredCommands.has(id))
     assert.deepEqual(missing, [], `missing commands: ${missing.join(', ')}`)
     assert.ok(hooks.registeredCommands.has('unistorage.openWorkspaceEntry'))
@@ -268,6 +270,45 @@ describe('UniStorage bundle activation & wiring smoke test', () => {
     assert.ok(panel.webview.html.includes('id="tabProduct"'))
 
     await new Promise((r) => setTimeout(r, 30))
+  })
+
+  it('yields all shared aliases to UniData when enabled and reclaims them after removal', async () => {
+    const legacy = [
+      'openDataset', 'openQueryConsole', 'createDatasetItem', 'refresh', 'openDynamics',
+      'renameDatasetItem', 'deleteDatasetItem', 'saveDatasetItem', 'reloadDatasetItem', 'exportTableToUniOffice',
+    ]
+    const payload = { category: 'tables', id: 'synthetic', name: 'Demo' }
+    for (const name of [...legacy, 'newDataset']) {
+      const target = { createDatasetItem: 'newDataset', refresh: 'refreshDatasets' }[name] || name
+      await hooks.registeredCommands.get('unidataset.' + name)(payload)
+      assert.deepEqual(hooks.forwarded.at(-1), ['unistorage.' + target, payload])
+      assert.ok(hooks.registeredCommands.has('unistorage.' + target))
+    }
+    hooks.extensions.enabled = true
+    hooks.extensionsChanged.fire()
+    for (const name of legacy) assert.ok(!hooks.registeredCommands.has('unidataset.' + name))
+    assert.ok(hooks.registeredCommands.has('unidataset.newDataset'))
+    hooks.extensions.enabled = false
+    hooks.extensionsChanged.fire()
+    hooks.extensionsChanged.fire()
+    for (const name of legacy) assert.ok(hooks.registeredCommands.has('unidataset.' + name))
+  })
+
+  it('retains existing sync preferences until explicit UniStorage settings override them', async () => {
+    const messages = []
+    const editor = hooks.editors.get('unistorage.dataset-editor')
+    await editor.resolveCustomTextEditor({ uri: { path: '/tables/demo.unistorage-dataset', query: '' } }, {
+      onDidChangeViewState() {}, onDidDispose() {},
+      webview: { onDidReceiveMessage() {}, postMessage: async message => messages.push(message) },
+    })
+    const update = (section, autoSync, autoSyncDelayMs) => {
+      hooks.configValues.set(section + '.autoSync', autoSync)
+      hooks.configValues.set(section + '.autoSyncDelayMs', autoSyncDelayMs)
+      hooks.settingsChanged.fire({ affectsConfiguration: key => key === section + '.autoSync' })
+      assert.deepEqual(messages.at(-1), { type: 'config', autoSync, autoSyncDelayMs })
+    }
+    update('unidataset', false, 860)
+    update('unistorage', true, 440)
   })
 
   it('executes workbench inline script cleanly in simulated DOM and handles 3-Space state & switching', () => {

@@ -173,7 +173,7 @@ export function buildDynamicsHtml(nonce: string): string {
   <span class="badge">动力学模拟</span>
   <span id="title">…</span>
   <span id="status"></span>
-  <button id="autoSyncToggle" class="act secondary" title="切换本视图的自动同步（全局默认 unidataset.autoSync）">自动同步: 开</button>
+  <button id="autoSyncToggle" class="act secondary" title="切换本视图的自动同步（全局默认 unistorage.autoSync）">自动同步: 开</button>
   <button id="drawerBtn" class="act secondary" title="展开 / 折叠动力学参数设置">参数</button>
   <button id="reloadBtn" class="act secondary" title="丢弃未保存更改，重新拉取远端版本">重载</button>
   <button id="saveBtn" class="act" title="保存动力学参数 (⌘S / Ctrl+S)">保存</button>

@@ -32,6 +32,12 @@ python3 scripts/workflow/native-host/run.py unistorage
 python3 scripts/workflow/native-host/run.py unidata unidit unikeys
 ```
 
+另可在编译两个插件后运行以下共存检查。它会新建两个隔离配置，分别加载 UniStorage 与 UniData、仅加载 UniStorage。脚本验证原工作台、两种查询控制台和数据集编辑器的实际标签页，以及旧命令指向的编辑器。网关地址设为不可用的本机回环端口。读写和查询结果由上方的独立宿主测试覆盖。
+
+```sh
+node vscode-unimaterials/scripts/check-coexistence.cjs
+```
+
 [启动脚本](run.py)为每个扩展单独创建临时用户配置和扩展目录，同次运行共用临时 HOME、合成工作区及独立数据库。VS Code 使用内存凭据，macOS 启用模拟钥匙串。关闭 AI 功能、Git、遥测和自动更新，将浏览器代理指向不可用的回环端口。Playwright 只连接新配置发布的调试端口。
 
 [宿主用例](runner.cjs)核对原扩展路径、清单、工作区和服务器配置，再调用原命令。涉及网关的用例同时验证界面或文件结果和关键 RPC 的成功响应。[回环测试服务](fixture.mjs)只允许一组本地方法，调用独立 UniEngine。UniSearch 的查询和阅读响应使用固定合成样本。服务不转发互联网请求，不开放任意 RPC、WebSocket 或远程同步。未开放的辅助方法按离线状态处理。
@@ -40,7 +46,7 @@ python3 scripts/workflow/native-host/run.py unidata unidit unikeys
 
 | 插件 ID | 目录 | 命令 | 行为断言 |
 | --- | --- | --- | --- |
-| `union.unistorage` | `vscode-unimaterials` | `unidataset.openDataset` | TableDB 在浏览与编辑时用 Enter / Shift+Enter 向下 / 上插行，用 Tab / Shift+Tab 向右 / 左插列。验证方向键移动、Shift+方向键交换行列、焦点与对齐、输入法与控件边界、右下角公式预览、自动同步后 Esc 恢复及重载 |
+| `union.unistorage` | `vscode-unimaterials` | `unistorage.openDataset` | TableDB 在浏览与编辑时用 Enter / Shift+Enter 向下 / 上插行，用 Tab / Shift+Tab 向右 / 左插列。验证方向键移动、Shift+方向键交换行列、焦点与对齐、输入法与控件边界、右下角公式预览、自动同步后 Esc 恢复及重载 |
 | `union.unidata` | `vscode-unidataset` | `unidataset.openQueryConsole` | 运行只读 SQL，结果为 42，并可存为数据表 |
 | `union.unidit` | `vscode-unidit` | `unidit.extractAndBind` | 在四步向导中选择当前选区、目标文件、slot 和单向手动绑定。目标只含第 2 行，前后两行均不进入目标 |
 | `union.unikeys` | `vscode-unikeys` | `unikeys.hintJump`、`unikeys.hintExit` | 在文本编辑器中调用 `type`。提示模式消费首键，退出后字符进入正文 |

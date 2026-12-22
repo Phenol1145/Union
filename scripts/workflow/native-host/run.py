@@ -19,7 +19,7 @@ ROOT = HERE.parents[2]
 CODE = os.getenv('VSCODE_EXECUTABLE', '/Applications/Visual Studio Code.app/Contents/MacOS/Code')
 # Original extension ID suffix -> repository directory suffix and public command.
 CASES = {
-    'unistorage': ('unimaterials', 'unidataset.openDataset'),
+    'unistorage': ('unimaterials', 'unistorage.openDataset'),
     'unidata': ('unidataset', 'unidataset.openQueryConsole'),
     'unidit': ('unidit', 'unidit.extractAndBind'),
     'unikeys': ('unikeys', 'unikeys.hintJump'),

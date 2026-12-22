@@ -1,6 +1,14 @@
-# UniStorage (VSCode Thin Client · `union.unistorage@0.6.8`)
+# UniStorage (VSCode Thin Client · `union.unistorage@2.0.0`)
 
 UniStorage 是 Union 生态的三域统一存储管理器（Triple-Directory Storage Hub）VSCode 薄客户端扩展，由原 UniMaterials 升级而来并保持向后兼容。
+
+## 与 UniData 一起使用
+
+UniStorage 使用 `unistorage.openWorkbench`、`unistorage.openDataset` 和 `unistorage.openQueryConsole` 打开工作台、数据集和查询控制台。原有的 `unimaterials.openWorkbench` 仍可用。UniData 保留自己的数据集树、编辑器和 `unidataset.*` 命令。
+
+单独启用 UniStorage 时，原有的 `unidataset.*` 数据集命令会转给 UniStorage。启用 UniData 后，两者共有的旧命令由 UniData 处理。仅 UniStorage 提供的 `unidataset.newDataset` 仍转到 `unistorage.newDataset`。既有 `unidataset://tables/…` 活块和单元格引用保持不变。
+
+可通过 `unistorage.autoSync` 和 `unistorage.autoSyncDelayMs` 单独设置自动同步。未设置的项沿用 `unidataset` 下的旧值。升级后如需重开旧的虚拟编辑器标签页，请从相应插件的数据集树打开。
 
 ## 架构定位
 

@@ -33,7 +33,18 @@
     "uniengine"
   ],
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onCommand:unidataset.openDataset",
+    "onCommand:unidataset.openQueryConsole",
+    "onCommand:unidataset.newDataset",
+    "onCommand:unidataset.createDatasetItem",
+    "onCommand:unidataset.refresh",
+    "onCommand:unidataset.openDynamics",
+    "onCommand:unidataset.renameDatasetItem",
+    "onCommand:unidataset.deleteDatasetItem",
+    "onCommand:unidataset.saveDatasetItem",
+    "onCommand:unidataset.reloadDatasetItem",
+    "onCommand:unidataset.exportTableToUniOffice"
   ],
   "main": "./dist/extension.js",
   "contributes": {
@@ -240,58 +251,43 @@
         "icon": "$(go-to-file)"
       },
       {
-        "command": "unidataset.openDataset",
-        "title": "UniData: 打开数据集...",
+        "command": "unistorage.openDataset",
+        "title": "UniStorage: 打开数据集...",
         "icon": "$(table)"
       },
       {
-        "command": "unidataset.openQueryConsole",
-        "title": "UniData: 打开 SQL / openCypher 查询控制台",
-        "icon": "$(terminal)"
-      },
-      {
-        "command": "unidataset.newDataset",
-        "title": "UniData: 新建数据集...",
-        "icon": "$(add)"
-      },
-      {
-        "command": "unidataset.createDatasetItem",
-        "title": "UniData: 新建数据集项...",
-        "icon": "$(add)"
-      },
-      {
-        "command": "unidataset.refresh",
-        "title": "UniData: 刷新数据表与图谱",
+        "command": "unistorage.refreshDatasets",
+        "title": "UniStorage: 刷新数据表与图谱",
         "icon": "$(refresh)"
       },
       {
-        "command": "unidataset.openDynamics",
-        "title": "UniData: 打开动力学模拟视图 (Graph)",
+        "command": "unistorage.openDynamics",
+        "title": "UniStorage: 打开动力学模拟视图 (Graph)",
         "icon": "$(pulse)"
       },
       {
-        "command": "unidataset.renameDatasetItem",
-        "title": "UniData: 重命名数据集",
+        "command": "unistorage.renameDatasetItem",
+        "title": "UniStorage: 重命名数据集",
         "icon": "$(edit)"
       },
       {
-        "command": "unidataset.deleteDatasetItem",
-        "title": "UniData: 删除数据集",
+        "command": "unistorage.deleteDatasetItem",
+        "title": "UniStorage: 删除数据集",
         "icon": "$(trash)"
       },
       {
-        "command": "unidataset.saveDatasetItem",
-        "title": "UniData: 保存当前数据集",
+        "command": "unistorage.saveDatasetItem",
+        "title": "UniStorage: 保存当前数据集",
         "icon": "$(save)"
       },
       {
-        "command": "unidataset.reloadDatasetItem",
-        "title": "UniData: 重载当前数据集",
+        "command": "unistorage.reloadDatasetItem",
+        "title": "UniStorage: 重载当前数据集",
         "icon": "$(refresh)"
       },
       {
-        "command": "unidataset.exportTableToUniOffice",
-        "title": "UniData: 导出为 UniOffice 表格 (.xlsx) / 复制活块引用",
+        "command": "unistorage.exportTableToUniOffice",
+        "title": "UniStorage: 导出为 UniOffice 表格 (.xlsx) / 复制活块引用",
         "icon": "$(file-symlink-file)"
       },
       {
@@ -448,7 +444,7 @@
           "group": "navigation@2"
         },
         {
-          "command": "unidataset.refresh",
+          "command": "unistorage.refreshDatasets",
           "when": "view == unistorage.datasets",
           "group": "navigation@3"
         }
@@ -456,12 +452,12 @@
       "editor/title": [
         {
           "command": "unistorage.openQueryConsole",
-          "when": "activeCustomEditorId == 'unidataset.dataset-editor'",
+          "when": "activeCustomEditorId == 'unistorage.dataset-editor'",
           "group": "navigation@0"
         },
         {
-          "command": "unidataset.exportTableToUniOffice",
-          "when": "activeCustomEditorId == 'unidataset.dataset-editor' && unidataset.activeKind == 'table'",
+          "command": "unistorage.exportTableToUniOffice",
+          "when": "activeCustomEditorId == 'unistorage.dataset-editor' && unistorage.activeKind == 'table'",
           "group": "navigation@1"
         }
       ],
@@ -562,22 +558,22 @@
           "group": "0_source@1"
         },
         {
-          "command": "unidataset.exportTableToUniOffice",
+          "command": "unistorage.exportTableToUniOffice",
           "when": "view == unistorage.datasets && viewItem == unidataset.item",
           "group": "inline@1"
         },
         {
-          "command": "unidataset.openDynamics",
+          "command": "unistorage.openDynamics",
           "when": "view == unistorage.datasets && viewItem == unidataset.graphItem",
           "group": "inline@1"
         },
         {
-          "command": "unidataset.renameDatasetItem",
+          "command": "unistorage.renameDatasetItem",
           "when": "view == unistorage.datasets && (viewItem == unidataset.item || viewItem == unidataset.graphItem)",
           "group": "1_modification@1"
         },
         {
-          "command": "unidataset.deleteDatasetItem",
+          "command": "unistorage.deleteDatasetItem",
           "when": "view == unistorage.datasets && (viewItem == unidataset.item || viewItem == unidataset.graphItem)",
           "group": "inline@2"
         }
@@ -585,19 +581,19 @@
     },
     "keybindings": [
       {
-        "command": "unidataset.saveDatasetItem",
+        "command": "unistorage.saveDatasetItem",
         "key": "ctrl+s",
         "mac": "cmd+s",
-        "when": "activeCustomEditorId == 'unidataset.dataset-editor'"
+        "when": "activeCustomEditorId == 'unistorage.dataset-editor'"
       }
     ],
     "customEditors": [
       {
-        "viewType": "unidataset.dataset-editor",
+        "viewType": "unistorage.dataset-editor",
         "displayName": "UniStorage 数据文档",
         "selector": [
           {
-            "filenamePattern": "*.unidataset"
+            "filenamePattern": "*.unistorage-dataset"
           }
         ],
         "priority": "default"
@@ -616,12 +612,12 @@
           "default": "auto",
           "markdownDescription": "兼容配置：UniMaterials 服务端地址（当 `unistorage.serverUrl` 为 `auto` 时按 `unistorage.serverUrl` -> `unimaterials.serverUrl` -> `unimap.serverUrl` -> `'auto'` 顺序生效）。"
         },
-        "unidataset.autoSync": {
+        "unistorage.autoSync": {
           "type": "boolean",
           "default": true,
           "description": "编辑多维表格、图谱及动力学参数时，自动防抖同步到远端 UniGateway。"
         },
-        "unidataset.autoSyncDelayMs": {
+        "unistorage.autoSyncDelayMs": {
           "type": "number",
           "default": 500,
           "minimum": 150,

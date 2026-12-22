@@ -6,7 +6,7 @@ import { gatewayClient, gatewayErrorMessage } from '../gateway'
 import { buildDynamicsHtml } from './dynamicsHtml'
 
 /**
- * 独立动力学模拟视图（unidataset.dynamics-view）
+ * 独立动力学模拟视图（unistorage.dynamics-view）
  *
  * - 独立 WebviewPanel 编辑器标签页「动力学模拟 · <图谱名>」，与表格编辑器解耦
  * - 同一 graph id 单例复用（已打开则 panel.reveal()）
@@ -15,7 +15,7 @@ import { buildDynamicsHtml } from './dynamicsHtml'
  * - 跨客户端 WS 广播 → notifyDynamicsExternalChange 热刷新 / 冲突横幅
  */
 
-export const DYNAMICS_VIEW_TYPE = 'unidataset.dynamics-view'
+export const DYNAMICS_VIEW_TYPE = 'unistorage.dynamics-view'
 
 interface DynamicsSession {
     id: string
@@ -26,7 +26,7 @@ interface DynamicsSession {
 
 const sessions = new Map<string, DynamicsSession>()
 
-/** unidataset.autoSync / unidataset.autoSyncDelayMs 变更 → 广播到所有打开中的动力学视图 */
+/** unistorage.autoSync / unistorage.autoSyncDelayMs 变更 → 广播到所有打开中的动力学视图 */
 export function broadcastDynamicsAutoSyncConfig(): void {
     const cfg = readAutoSyncConfig()
     for (const session of sessions.values()) {
@@ -44,10 +44,10 @@ export function setDynamicsMutationListener(fn: (() => void) | null): void {
 function registerDynamicsPage(id: string, name: string): void {
     void gatewayClient()
         .call('system', 'registerPage', {
-            id: `unidataset.dynamics:${id}`,
+            id: `unistorage.dynamics:${id}`,
             plugin: 'unistorage',
             viewType: DYNAMICS_VIEW_TYPE,
-            command: 'unidataset.openDynamics',
+            command: 'unistorage.openDynamics',
             args: [{ id, name, category: 'graphs' }],
             title: `动力学模拟 · ${name}`,
         })
@@ -57,7 +57,7 @@ function registerDynamicsPage(id: string, name: string): void {
 function unregisterDynamicsPage(id: string): void {
     void gatewayClient()
         .call('system', 'unregisterPage', {
-            id: `unidataset.dynamics:${id}`,
+            id: `unistorage.dynamics:${id}`,
         })
         .catch(() => {})
 }

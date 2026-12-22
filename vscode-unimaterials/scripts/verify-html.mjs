@@ -362,9 +362,10 @@ try {
     pkg.contributes?.viewsContainers?.activitybar?.[0]?.id === 'unistorage' &&
     pkg.contributes?.views?.unistorage?.some((v) => v.id === 'unistorage.nav') &&
     pkg.contributes?.views?.unistorage?.some((v) => v.id === 'unistorage.datasets' && v.name === '数据表与图谱'))
-  check('customEditor unidataset.dataset-editor declared for *.unidataset',
+  check('customEditor unistorage.dataset-editor declared for *.unistorage-dataset',
     Array.isArray(pkg.contributes?.customEditors) &&
-    pkg.contributes.customEditors.some((e) => e.viewType === 'unidataset.dataset-editor'))
+    pkg.contributes.customEditors.some((e) => e.viewType === 'unistorage.dataset-editor' &&
+      e.selector.some(item => item.filenamePattern === '*.unistorage-dataset')))
   check('panel=unistorage-panel & webview view=unistorage.bottomInspector declared',
     pkg.contributes?.viewsContainers?.panel?.[0]?.id === 'unistorage-panel' &&
     pkg.contributes?.views?.['unistorage-panel']?.[0]?.id === 'unistorage.bottomInspector' &&
@@ -393,6 +394,9 @@ try {
     'unistorage.openSystemTable',
     'unistorage.syncDbFiles',
     'unistorage.openDbSourceFile',
+    'unistorage.openDataset',
+    'unistorage.refreshDatasets',
+    'unistorage.openDynamics',
   ]
   const requiredUnidataCompatCmds = [
     'unidataset.openDataset',
@@ -420,10 +424,10 @@ try {
     'unimaterials.setServerUrl',
     'unimaterials.checkServer',
   ]
-  check('all UniStorage, UniMaterials, and UniData compatibility commands declared',
+  check('UniStorage and UniMaterials commands declared, legacy dataset commands activate the extension',
     requiredUnistorageCmds.every((c) => cmdIds.has(c)) &&
     requiredCompatCmds.every((c) => cmdIds.has(c)) &&
-    requiredUnidataCompatCmds.every((c) => cmdIds.has(c)))
+    requiredUnidataCompatCmds.every((c) => pkg.activationEvents.includes("onCommand:" + c)))
   check('unistorage.serverUrl and unimaterials.serverUrl settings declared',
     Boolean(pkg.contributes?.configuration?.properties?.['unistorage.serverUrl']) &&
     Boolean(pkg.contributes?.configuration?.properties?.['unimaterials.serverUrl']))

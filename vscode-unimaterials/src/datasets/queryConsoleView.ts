@@ -10,7 +10,7 @@ import {
     queryResultToTableDataset,
 } from './xlsxExport'
 
-export const QUERY_CONSOLE_VIEW_TYPE = 'unidata.queryConsole'
+export const QUERY_CONSOLE_VIEW_TYPE = 'unistorage.queryConsole'
 
 let activeConsolePanel: vscode.WebviewPanel | null = null
 let onTableSavedCallback: (() => void) | null = null
@@ -95,7 +95,7 @@ function registerQueryConsolePage(): void {
             viewType: QUERY_CONSOLE_VIEW_TYPE,
             command: 'unistorage.openQueryConsole',
             args: [],
-            title: 'UniData 查询控制台 (SQL / openCypher)',
+            title: 'UniStorage 查询控制台 (SQL / openCypher)',
         })
         .catch(() => {})
 }
@@ -117,7 +117,7 @@ export async function openQueryConsoleView(): Promise<void> {
 
     const panel = vscode.window.createWebviewPanel(
         QUERY_CONSOLE_VIEW_TYPE,
-        'UniData 查询控制台 (SQL / openCypher)',
+        'UniStorage 查询控制台 (SQL / openCypher)',
         vscode.ViewColumn.One,
         { enableScripts: true, retainContextWhenHidden: true },
     )

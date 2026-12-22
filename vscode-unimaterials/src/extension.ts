@@ -1303,6 +1303,29 @@ async function openDbSourceFileCommand(
 
 // ---------- 激活入口 ----------
 
+// An enabled UniData owns its original commands before its activate() runs.
+// Checking the extension registry makes the result independent of startup order.
+function registerDatasetAliases(context: vscode.ExtensionContext): void {
+    const alias = (legacy: string, target: string) =>
+        vscode.commands.registerCommand('unidataset.' + legacy, (...args: unknown[]) =>
+            vscode.commands.executeCommand('unistorage.' + target, ...args))
+
+    context.subscriptions.push(alias('newDataset', 'newDataset'))
+    const aliases: vscode.Disposable[] = []
+    const clear = () => aliases.splice(0).forEach(registration => registration.dispose())
+    const sync = () => {
+        if (vscode.extensions.getExtension('union.unidata')) return clear()
+        if (aliases.length) return
+        for (const name of [
+            'openDataset', 'openQueryConsole', 'openDynamics', 'renameDatasetItem', 'deleteDatasetItem',
+            'saveDatasetItem', 'reloadDatasetItem', 'exportTableToUniOffice',
+        ]) aliases.push(alias(name, name))
+        aliases.push(alias('createDatasetItem', 'newDataset'), alias('refresh', 'refreshDatasets'))
+    }
+    sync()
+    context.subscriptions.push(vscode.extensions.onDidChange(sync), new vscode.Disposable(clear))
+}
+
 export function activate(context: vscode.ExtensionContext): void {
     navViewRef = new MaterialsNavView()
     datasetsViewRef = new DatasetsView()
@@ -1319,7 +1342,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
     const datasetDocProvider =
         typeof vscode.workspace.registerTextDocumentContentProvider === 'function'
-            ? vscode.workspace.registerTextDocumentContentProvider('unidataset', {
+            ? vscode.workspace.registerTextDocumentContentProvider('unistorage-dataset', {
                   provideTextDocumentContent: (uri) => provideDatasetDocument(uri),
               })
             : new vscode.Disposable(() => undefined)
@@ -1475,43 +1498,34 @@ export function activate(context: vscode.ExtensionContext): void {
                     | { kind?: string; tableId?: string; category?: string; id?: string; fileRelPath?: string },
             ) => void openDbSourceFileCommand(node),
         ),
-        // Preserved UniData compatibility commands (consolidated into UniStorage)
+        // UniStorage owns these commands even when UniData is active.
         vscode.commands.registerCommand(
-            'unidataset.openDataset',
+            'unistorage.openDataset',
             (node?: AssignableItemNode | { category?: DatasetCategory; id?: string; name?: string }) =>
                 void openDatasetCommand(node),
         ),
-        vscode.commands.registerCommand('unidataset.openQueryConsole', () => void openQueryConsoleView()),
+        vscode.commands.registerCommand('unistorage.refreshDatasets', () => datasetsViewRef?.refresh()),
+        vscode.commands.registerCommand('unistorage.openDynamics', (node?: DatasetItemNode) => void openDynamicsCommand(node)),
         vscode.commands.registerCommand(
-            'unidataset.newDataset',
-            (node?: { category?: DatasetCategory } | DatasetItemNode) => void newDatasetCommand(node),
-        ),
-        vscode.commands.registerCommand(
-            'unidataset.createDatasetItem',
-            (node?: { category?: DatasetCategory } | DatasetItemNode) => void newDatasetCommand(node),
-        ),
-        vscode.commands.registerCommand('unidataset.refresh', () => datasetsViewRef?.refresh()),
-        vscode.commands.registerCommand('unidataset.openDynamics', (node?: DatasetItemNode) => void openDynamicsCommand(node)),
-        vscode.commands.registerCommand(
-            'unidataset.renameDatasetItem',
+            'unistorage.renameDatasetItem',
             (node?: DatasetItemNode) => void renameDatasetItemCommand(node),
         ),
         vscode.commands.registerCommand(
-            'unidataset.deleteDatasetItem',
+            'unistorage.deleteDatasetItem',
             (node?: DatasetItemNode) => void deleteDatasetItemCommand(node),
         ),
-        vscode.commands.registerCommand('unidataset.saveDatasetItem', () => {
+        vscode.commands.registerCommand('unistorage.saveDatasetItem', () => {
             if (!requestActiveEditorSave()) {
                 void vscode.window.showWarningMessage('UniStorage：当前没有激活的数据集编辑器。')
             }
         }),
-        vscode.commands.registerCommand('unidataset.reloadDatasetItem', () => {
+        vscode.commands.registerCommand('unistorage.reloadDatasetItem', () => {
             if (!requestActiveEditorReload()) {
                 void vscode.window.showWarningMessage('UniStorage：当前没有激活的数据集编辑器。')
             }
         }),
         vscode.commands.registerCommand(
-            'unidataset.exportTableToUniOffice',
+            'unistorage.exportTableToUniOffice',
             (node?: AssignableItemNode) => void exportTableToUniOfficeCommand(node),
         ),
         // Preserved UniMaterials compatibility commands
@@ -1543,7 +1557,10 @@ export function activate(context: vscode.ExtensionContext): void {
                 resetGatewayClient()
                 scheduleRefreshAll()
             }
-            if (e.affectsConfiguration('unidataset.autoSync') || e.affectsConfiguration('unidataset.autoSyncDelayMs')) {
+            if (
+                e.affectsConfiguration('unistorage.autoSync') || e.affectsConfiguration('unistorage.autoSyncDelayMs') ||
+                e.affectsConfiguration('unidataset.autoSync') || e.affectsConfiguration('unidataset.autoSyncDelayMs')
+            ) {
                 broadcastAutoSyncConfig()
                 broadcastDynamicsAutoSyncConfig()
             }
@@ -1554,6 +1571,7 @@ export function activate(context: vscode.ExtensionContext): void {
         }),
     )
 
+    registerDatasetAliases(context)
     void refreshServerStatus(true)
 }
 

@@ -65,7 +65,7 @@ export function buildQueryConsoleHtml(nonce: string): string {
 <head>
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="${csp}">
-<title>UniData 查询控制台 (SQL / openCypher)</title>
+<title>UniStorage 查询控制台 (SQL / openCypher)</title>
 <style>
   :root { color-scheme: light dark; --accent: #3b82f6; }
   * { box-sizing: border-box; }
@@ -184,7 +184,7 @@ export function buildQueryConsoleHtml(nonce: string): string {
 </head>
 <body>
 <div class="qc-header">
-  <span class="qc-title">UniData 查询控制台</span>
+  <span class="qc-title">UniStorage 查询控制台</span>
   <div class="qc-modes" role="group" aria-label="查询模式">
     <button type="button" id="modeSqlBtn" class="mode-btn active" data-mode="sql" title="SQL (只读 SELECT)">SQL</button>
     <button type="button" id="modeCypherBtn" class="mode-btn" data-mode="cypher" title="openCypher (图谱 MATCH)">Cypher</button>
