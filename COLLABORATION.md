@@ -35,7 +35,7 @@ Gemini 和 GPT / Codex 是本项目的协作角色。实际提交权限以 GitHu
 3. 增补或延期时同步调整实现和验收两侧的范围、依赖与 Wiki 路线图，在原单记录原因。若验收单还覆盖留在本版的任务，拆出延期部分，保留已验收的记录。跨版本依赖只记录前置关系，原单保留在其交付版本。
 4. 发布前逐层核对议题树与里程碑，处理漏挂、错挂和未决项。以固定候选的独立验收结论和实际交付记录为准。议题完成率不能代替验收。发布后回填 Release 链接并关闭里程碑。建单、验收与关闭里程碑均不自动打标签或发布。
 
-当前计划见 [Union 2.1](https://github.com/Phenol1145/Union/milestone/2)、[Union 2.2](https://github.com/Phenol1145/Union/milestone/1)、[Union 2.3](https://github.com/Phenol1145/Union/milestone/3) 及[发布路线图](https://github.com/Phenol1145/Union/wiki/Roadmap)。
+当前计划见 [Union 2.1](https://github.com/Phenol1145/Union/milestone/2)、[Union 2.2](https://github.com/Phenol1145/Union/milestone/1)、[Union 2.3](https://github.com/Phenol1145/Union/milestone/3)、[Union 2.4](https://github.com/Phenol1145/Union/milestone/4) 及[发布路线图](https://github.com/Phenol1145/Union/wiki/Roadmap)。
 
 ## 交付证据
 
