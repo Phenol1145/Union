@@ -602,3 +602,13 @@ export function buildDivergingBarSvg(
     parts.push('</svg>')
     return parts.join('')
 }
+
+export function pinnedCell(cell: LabNotebookCell | undefined) {
+    const ref = cell?.metadata?.unionCell as Record<string, unknown> | undefined
+    if (cell?.cellType !== 'code' || !ref || typeof ref.projectId !== 'string' ||
+        typeof ref.tensorId !== 'string' || typeof ref.elementId !== 'string' ||
+        typeof ref.revision !== 'number' || !Number.isSafeInteger(ref.revision) || ref.revision < 1) {
+        throw new Error('Choose an approved JavaScript tensor cell with a fixed revision before running.')
+    }
+    return {projectId:ref.projectId, tensorId:ref.tensorId, elementId:ref.elementId, revision:ref.revision}
+}

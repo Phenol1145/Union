@@ -371,7 +371,6 @@ function traceToNotebookCells(trace: LabToolTraceRecord): LabNotebookCell[] {
 
 export class LabNotebookService {
   private readonly vault: VaultKernel;
-  private readonly ptc: MatrixRunner;
   private readonly store: LabTraceStore;
   private readonly product: ProductExportService;
   private readonly executor?: LabKernelExecutor;
@@ -384,7 +383,6 @@ export class LabNotebookService {
     executor?: LabKernelExecutor;
   }) {
     this.vault = deps.vault;
-    this.ptc = deps.ptc;
     this.store = deps.store;
     this.product = deps.product;
     this.executor = deps.executor;
@@ -501,9 +499,8 @@ export class LabNotebookService {
       sessionId,
       timeoutMs: input.timeoutMs,
     };
-    const res = this.executor
-      ? await this.executor(execReq)
-      : await this.ptc.runSlice(execReq);
+    if (!this.executor) throw new Error('请通过 UniFlowEngine 提交固定修订的代码单元格');
+    const res = await this.executor(execReq);
 
     const richOutputs = res.richOutputs ?? [];
     const outputs = buildOutputsFromExecution({

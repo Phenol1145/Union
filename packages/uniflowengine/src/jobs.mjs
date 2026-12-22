@@ -93,7 +93,7 @@ export function openJobs(dbPath) {
           })
         }
       }
-      if (row.binding !== flow.binding && ['run','reconcile'].includes(method)) fail('CONFLICT','flowId')
+      if (row.binding !== flow.binding && ['run','runCell','reconcile'].includes(method)) fail('CONFLICT','flowId')
       return row
     },
     // No await between inspecting a state and changing it. The only asynchronous

@@ -257,3 +257,12 @@ describe('Kernel validation and policy badge helpers', () => {
     )
   })
 })
+
+it('packages only approved fixed cell coordinates and drops the source',()=>{
+    const ref = {projectId:'p', tensorId:'book', elementId:'id', revision:1}
+    const cell = {cellType:'code',source:'private',metadata:{unionCell:{...ref,code:'hidden'}}}
+    assert.deepEqual(helpers.pinnedCell(cell),ref)
+    assert.throws(()=>helpers.pinnedCell({...cell,cellType:'raw'}))
+    assert.throws(()=>helpers.pinnedCell({...cell,metadata:{}}))
+    assert.throws(()=>helpers.pinnedCell({...cell,metadata:{unionCell:{...ref,revision:'live'}}}))
+})

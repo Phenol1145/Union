@@ -39,3 +39,5 @@ export {
   type ResolvedActiveServer,
 } from './discovery.js';
 export { defaultWsFactory, type WsFactory, type RawWsChannel, type WsChannelHandlers } from './wsChannel.js';
+
+export * from './labTasks.js'

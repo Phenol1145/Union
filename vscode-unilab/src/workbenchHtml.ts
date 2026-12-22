@@ -1654,19 +1654,28 @@ export function buildWorkbenchHtml(
         runBtn.appendChild(runLbl);
         runBtn.disabled = state.runningCellIndex === idx;
         runBtn.addEventListener('click', function () {
+          if (state.dirty) {
+            setBanner('Save the notebook and verify the linked revision first.', true);
+            return;
+          }
           state.runningCellIndex = idx;
           renderNotebookCells();
-          post('executeCell', {
-            relPath: state.currentRelPath || undefined,
-            cellIndex: idx,
-            code: cell.source || '',
-            language: state.language,
-            sessionId: state.activeSessionId,
-            kernelId: state.activeKernelId,
-            notebook: state.currentRelPath && state.dirty ? state.currentNotebook : undefined
-          });
+          post('executeCell', {relPath:state.currentRelPath, cellIndex:idx});
         });
         actions.appendChild(runBtn);
+        if (cell.metadata && cell.metadata.unionCell) {
+          ['checkCell', 'cancelCell'].forEach(function (action) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'compact ghost';
+            button.textContent = action === 'checkCell' ? 'Result' : 'Cancel';
+            button.addEventListener('click', function () {
+              if (state.dirty) return setBanner('Save changes before selecting a linked cell.', true);
+              post(action, {relPath:state.currentRelPath, cellIndex:idx});
+            });
+            actions.appendChild(button);
+          });
+        }
       }
 
       const toggleBtn = document.createElement('button');

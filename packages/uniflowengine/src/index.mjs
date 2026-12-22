@@ -2,6 +2,9 @@ import { createHash } from 'node:crypto'
 import { validateManifest } from '@uni/platform-contracts'
 import { fail, openJobs, snapshot } from './jobs.mjs'
 import { createNetworkPlugin } from './network.mjs'
+import { executeCell, javascriptFlow } from './lab.mjs'
+export { javascriptFlow } from './lab.mjs'
+export { startLabWorker } from './lab.mjs'
 export { createNetworkPlugin, createFlowTransport, networkManifest } from './network.mjs'
 
 const provider = 'union.flow.jobs'
@@ -10,12 +13,13 @@ const identity = {operationId:string}
 const submission = {...identity,flowId:string,projectId:string,revision:string,inputRef:string}
 const result = {...identity,jobId:string,flowId:string,projectId:string,status:string,progress:{type:'integer'}}
 function operation(method,permissions,properties = identity) {
+  const worker = method==='run' || method==='runCell'
   return {
     id:'flow.' + method + '.v1', ns:'flow', method, contractVersion:'1.0.0', provider,
     input:{type:'object',properties,required:Object.keys(properties)},
     output:{type:'object',properties:{...result,receiptId:string,resultRef:string,reason:string},required:Object.keys(result)},
-    mode:method==='run' ? 'task' : 'sync',permissions,
-    entries:method==='run' ? ['workflow'] : ['workflow','vscode','mcp'],
+    mode:worker ? 'task' : 'sync',permissions,
+    entries:worker ? ['workflow'] : ['workflow','vscode','mcp'],
   }
 }
 
@@ -24,6 +28,7 @@ export const flowManifest = validateManifest({
   platforms:['*'],dependencies:{},conflicts:[],
   operations:[
     operation('submit',['write'],submission), operation('run',['read','write']),
+    operation('runCell',['read','write','execute']),
     operation('status',['read']), operation('cancel',['write']), operation('reconcile',['read']),
   ],
 })
@@ -40,7 +45,9 @@ function bindings(flows) {
   const approved = new Map()
   for (const [name,config] of Object.entries(flows ?? {})) {
     if (!token(name) || !token(config?.projectId)) fail('INVALID_PARAMS','flows')
-    const flow = {
+    if (config.kernel && (config.kernel!=='javascript' || !token(config.tensorId) ||
+        name!=='cell.'+config.tensorId)) fail('INVALID_PARAMS','kernel')
+    const flow = config.kernel ? javascriptFlow(config) : {
       projectId:config.projectId,execute:target(config.execute,false),reconcile:target(config.reconcile,true),
     }
     flow.binding = createHash('sha256').update(JSON.stringify(flow)).digest('hex')
@@ -52,8 +59,12 @@ function bindings(flows) {
 
 // Drop provider payloads. Only an explicit negative receipt proves no effect.
 // Timeouts, missing results, validation failures and untrusted error text do not.
+const cellErrors = new Set(['execution-error','unsupported-language','unavailable','async-unsupported',
+  'source-changed','output-limit','timeout','invalid-cell','capacity'])
 function outcome(value) {
-  if (value?.status === 'rejected') return {status:'rejected'}
+  if (value?.status === 'rejected') {
+    return {status:'rejected',...(cellErrors.has(value.reason) && {reason:value.reason})}
+  }
   if (value?.status === 'committed' && token(value.receiptId) &&
       (value.resultRef === undefined || token(value.resultRef))) {
     return {status:'committed',receiptId:value.receiptId,resultRef:value.resultRef}
@@ -61,11 +72,13 @@ function outcome(value) {
   return {status:'unknown',reason:'unconfirmed'}
 }
 
-function delegate(flow,row,ctx,readOnly) {
+function delegate(flow,row,ctx,readOnly,signal) {
   const {operationId,projectId,revision,inputRef} = row
   const {permissions,...route} = readOnly ? flow.reconcile : flow.execute
   const params = readOnly ? {operationId,projectId} : {operationId,projectId,revision,inputRef}
-  return ctx.call({...route,params,idempotencyKey:operationId},permissions).then(outcome, error => ({
+  const call = flow.kernel && !readOnly ? executeCell(flow,row,ctx,signal) :
+    ctx.call({...route,params,idempotencyKey:operationId},permissions)
+  return call.then(outcome, error => ({
     status:'unknown',reason:error?.code==='FORBIDDEN' ? 'forbidden' : 'interrupted',
   }))
 }
@@ -85,14 +98,18 @@ export function createFlowPlugin({dbPath,flows,timeoutMs=30_000}) {
         const {operationId,flowId} = row
         if (pending.has(operationId)) return snapshot(row)
         const stop = Promise.withResolvers()
-        const interrupt = reason => stop.resolve({status:'unknown',reason})
+        const controller = new AbortController()
+        const interrupt = reason => {
+          stop.resolve({status:'unknown',reason})
+          controller.abort()
+        }
         const abort = () => interrupt('interrupted')
         const timer = setTimeout(()=>interrupt('timeout'),timeoutMs)
         pending.set(operationId,interrupt)
         ctx.signal.addEventListener('abort',abort,{once:true})
         try {
           const response = await Promise.race([
-            stop.promise,delegate(approved.get(flowId),row,ctx,readOnly),
+            stop.promise,delegate(approved.get(flowId),row,ctx,readOnly,controller.signal),
           ])
           const final = jobs.change(row,ctx,response.status,response)
           if (response.reason === 'forbidden') fail('FORBIDDEN','delegation')
@@ -109,8 +126,16 @@ export function createFlowPlugin({dbPath,flows,timeoutMs=30_000}) {
         for (const [key,value] of Object.entries(p)) {
           if (!token(value)) fail('INVALID_PARAMS',key)
         }
+        if (method==='submit' && approved.get(p.flowId)?.kernel &&
+            (!/^[1-9]\d*$/.test(p.revision) || !Number.isSafeInteger(Number(p.revision)))) {
+          fail('INVALID_PARAMS','revision')
+        }
         const row = jobs.access(method,p,ctx,approved)
-        if (method==='run' && row.status==='queued') {
+        if (method==='submit' && row.status==='queued' && approved.get(row.flowId).kernel) {
+          ctx.publish(snapshot(row))
+        }
+        if ((method==='run' || method==='runCell') && row.status==='queued') {
+          if ((method==='runCell')!==Boolean(approved.get(row.flowId).kernel)) fail('FORBIDDEN','kernel')
           return perform(jobs.change(row,ctx,'running'),ctx,false)
         }
         if (method==='reconcile' && row.status==='unknown') return perform(row,ctx,true)

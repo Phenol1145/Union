@@ -3793,7 +3793,6 @@ function mountDefaultNamespaces(gateway: UniGateway): void {
   if (gateway.services.ptc) {
     gateway.registerNamespace('ptc', {
       execute: async (p): Promise<PtcSliceExecutionResult> => {
-        const runner = gateway.services.ptc!;
         const language = requireString(p, 'language') as PtcLanguage;
         const code = requireString(p, 'code');
         const rawTimeout = optionalNumber(p, 'timeoutMs');
@@ -3803,47 +3802,7 @@ function mountDefaultNamespaces(gateway: UniGateway): void {
             'ptc.execute 网关入口仅允许同步阻塞执行（blocking 不能为 false）'
           );
         }
-        const sessionId = optionalString(p, 'sessionId');
-        const agentName = optionalString(p, 'agentName');
-        const slotId = optionalString(p, 'slotId');
-        const epochId = optionalString(p, 'epochId');
-        const timeoutMs = rawTimeout ?? PTC_DEFAULT_TIMEOUT_MS;
-        const result = await runner.runSlice({
-          language,
-          code,
-          stateful: p.stateful === true,
-          batch: p.batch === true,
-          blocking: true,
-          sessionId,
-          timeoutMs,
-        });
-
-        try {
-          gateway.services.lab?.store.recordTrace({
-            source: 'ptc',
-            toolName: 'ptc.execute',
-            agentName,
-            slotId,
-            epochId,
-            sessionId: result.sessionId,
-            language,
-            codeOrArgs: code,
-            ok: result.ok,
-            durationMs: result.durationMs,
-            outputPreview: result.output,
-            error: result.error,
-            richOutputs: result.richOutputs,
-            metadata: {
-              kernelKind: result.kernelKind,
-              executionCount: result.executionCount,
-              variablesCount: result.variablesCount,
-            },
-          });
-        } catch {
-          // trace recording never blocks ptc.execute
-        }
-
-        return result;
+        throw new GatewayError('FORBIDDEN','请通过 UniFlowEngine 提交固定修订的代码单元格');
       },
       health: async (): Promise<PtcHealthResult> => {
         const runner = gateway.services.ptc!;

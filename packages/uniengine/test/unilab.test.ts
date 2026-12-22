@@ -206,11 +206,15 @@ describe('UniLab Engine Wave L1 — IPython PTC, TraceStore, Notebook & Gateway'
     const product = new ProductExportService({ workspaceRoot: tmpRoot, productRoot });
     try {
       const store = new LabTraceStore(kernels.db);
+      const unavailable = new LabNotebookService({vault:kernels.vault,ptc:runner,store,product});
+      await assert.rejects(unavailable.executeCell({code:'print(42)'}),/UniFlowEngine/);
+      // The editing/serialization compatibility surface can still be tested with a host double.
       const svc = new LabNotebookService({
-        vault: kernels.vault,
-        ptc: runner,
-        store,
-        product,
+        vault: kernels.vault,ptc:runner,store,product,
+        executor: async req => ({
+          ok:true,output:req.code.startsWith('print')?'42':'',sessionId:req.sessionId,
+          stdout:req.code.startsWith('print')?'42':'',stderr:'',durationMs:0,
+        }),
       });
 
       const saved = svc.saveNotebook('notebooks/demo.ipynb', {
@@ -277,7 +281,7 @@ describe('UniLab Engine Wave L1 — IPython PTC, TraceStore, Notebook & Gateway'
     }
   });
 
-  it('Gateway RPCs (ptc.* & lab.*), automatic ptc.execute trace + WS broadcast, and single agent_tool trace without double-recording', async () => {
+  it('Gateway RPCs (ptc.* & lab.*), retired raw commands and historical WS broadcast, and single agent_tool trace without double-recording', async () => {
     const vaultRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'unilab-gw-ws-'));
     const productRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'unilab-gw-prod-'));
     const registryPath = path.join(vaultRoot, '.registry.json');
@@ -322,42 +326,13 @@ describe('UniLab Engine Wave L1 — IPython PTC, TraceStore, Notebook & Gateway'
       // Wait briefly for WS hello
       await new Promise((r) => setTimeout(r, 150));
 
-      // 1. ptc.execute stateful + ptc.listSessions + ptc.inspectVars + ptc.resetSession + ptc.closeSession
-      const p1 = await remote.ptc.execute({
-        language: 'python',
-        code: 'gw_x = 100',
-        stateful: true,
-        sessionId: 'gw-py',
-        agentName: 'GatewayTester',
-      });
-      assert.equal(p1.ok, true);
-      assert.equal(p1.kernelKind, 'ipython-persistent');
-
-      const p2 = await remote.ptc.execute({
-        language: 'python',
-        code: 'gw_x + 23',
-        stateful: true,
-        sessionId: 'gw-py',
-      });
-      assert.equal(p2.ok, true);
-      assert.equal(p2.output, '123');
-
-      const sessList = await remote.ptc.listSessions();
-      assert.ok(sessList.activeSessionIds.includes('gw-py'));
-
-      const vars = await remote.ptc.inspectVars({ sessionId: 'gw-py' });
-      assert.ok(vars.variables.some((v) => v.name === 'gw_x' && v.preview === '100'));
-
-      const resetRes = await remote.ptc.resetSession({ sessionId: 'gw-py' });
-      assert.equal(resetRes.ok, true);
-
-      const closeRes = await remote.ptc.closeSession({ sessionId: 'gw-py' });
-      assert.equal(closeRes.ok, true);
-      assert.equal(closeRes.closed, true);
-
-      // 2. Verify ptc.execute auto-recorded 2 traces and broadcasted WS events
-      const ptcTraces = await remote.lab.listTraces({ source: 'ptc' });
-      assert.equal(ptcTraces.total, 2);
+      // The retired endpoint cannot run code or record a fabricated success.
+      await assert.rejects(remote.ptc.execute({language:'python',code:'print(123)'}),/UniFlowEngine/);
+      assert.equal((await remote.lab.listTraces({source:'ptc'})).total,0);
+      for (const name of ['historical-1','historical-2']) {
+        await remote.lab.recordTrace({source:'ptc',toolName:name,ok:true,durationMs:1});
+      }
+      assert.equal((await remote.lab.listTraces({source:'ptc'})).total,2);
 
       // Wait briefly for WS delivery
       for (let i = 0; i < 20 && wsEvents.length < 2; i++) {
@@ -378,6 +353,7 @@ describe('UniLab Engine Wave L1 — IPython PTC, TraceStore, Notebook & Gateway'
       assert.equal(countAfterAgent - countBeforeAgent, 1, 'ptc_execute via agent must record exactly 1 trace');
       const agentTraces = await direct.lab.listTraces({ source: 'agent_tool', toolName: 'ptc_execute' });
       assert.equal(agentTraces.total, 1);
+      assert.equal(agentTraces.traces[0].ok,false);
 
       // 4. SessionMetaEngine simulated tool_call records an agent_tool trace
       const spawned = await direct.agents.metaSpawnSlot({ name: 'LabMetaWorker' });
@@ -399,7 +375,7 @@ describe('UniLab Engine Wave L1 — IPython PTC, TraceStore, Notebook & Gateway'
 
       const analytics = await remote.lab.analytics();
       assert.ok(analytics.totalCalls >= 4);
-      assert.equal(analytics.successRate, 1);
+      assert.equal(analytics.successRate, 0.75);
 
       const exported = await remote.lab.exportTracesAsNotebook({
         target: 'product',
@@ -487,22 +463,10 @@ describe('UniLab Engine Wave L1 — IPython PTC, TraceStore, Notebook & Gateway'
         /Cannot delete builtin kernel/i
       );
 
-      // 2b. Real runtime execution for bash-default & node-default + node allowBash=false guard
-      const bashExec = await remote.lab.ptc.exec({
-        kernelId: 'bash-default',
-        code: 'echo hello-bash-kernel',
-      });
-      assert.equal(bashExec.ok, true);
-      assert.equal(bashExec.kernelId, 'bash-default');
-      assert.match(bashExec.output, /hello-bash-kernel/);
-
-      const nodeExec = await remote.lab.ptc.exec({
-        kernelId: 'node-default',
-        code: 'console.log(21 * 2)',
-      });
-      assert.equal(nodeExec.ok, true);
-      assert.equal(nodeExec.kernelId, 'node-default');
-      assert.match(nodeExec.output, /42/);
+      // Raw commands can never bypass a missing execution service.
+      for (const kernelId of ['bash-default','node-default']) {
+        await assert.rejects(remote.lab.ptc.exec({kernelId,code:'echo example'}),/UniFlowEngine/);
+      }
 
       const nodeBlockedChildProc = await remote.lab.ptc.exec({
         kernelId: 'node-default',
@@ -623,23 +587,9 @@ describe('UniLab Engine Wave L1 — IPython PTC, TraceStore, Notebook & Gateway'
       assert.equal(blockedBashLang.ok, false);
       assert.equal(blockedBashLang.policyBlocked, true);
 
-      // Stateless isolation: persistentSession=false does not retain state across calls
-      const s1 = await remote.lab.ptc.exec({
-        kernelId: 'python-sandbox',
-        sessionId: 'shared-attempt',
-        code: 'ephemeral_secret = 777\nprint(ephemeral_secret)',
-      });
-      assert.equal(s1.ok, true);
-      assert.match(s1.output, /777/);
-      assert.notEqual(s1.sessionId, 'shared-attempt');
-
-      const s2 = await remote.lab.ptc.exec({
-        kernelId: 'python-sandbox',
-        sessionId: 'shared-attempt',
-        code: 'print(ephemeral_secret)',
-      });
-      assert.equal(s2.ok, false);
-      assert.match(s2.error ?? '', /NameError/i);
+      await assert.rejects(remote.lab.ptc.exec({
+        kernelId:'python-sandbox',sessionId:'shared-attempt',code:'print(777)',
+      }),/UniFlowEngine/);
 
       // Clean up custom kernel
       const delRes = await remote.lab.kernels.delete({ id: 'node-custom' });

@@ -109,9 +109,8 @@ export class LabService {
       sessionId: effectiveSessionId,
       timeoutMs: input.timeoutMs,
     };
-    const result = this.executor
-      ? await this.executor(execReq)
-      : await this.ptc.runSlice(execReq);
+    if (!this.executor) throw new Error('请通过 UniFlowEngine 提交固定修订的代码单元格');
+    const result = await this.executor(execReq);
 
     try {
       this.store.recordTrace({
@@ -159,3 +158,5 @@ export class LabService {
     };
   }
 }
+
+export * from './results.js'

@@ -25,7 +25,7 @@ import type { AgentEntityInstance, AgentModelConfig } from './index.js';
 import type { TelemetryCollector, CommunicationMemoryEngine, CommunicationMemoryEntry } from './index.js';
 import type { UniVault } from '../vault/index.js';
 import type { UniDatabase } from '../db/index.js';
-import type { LabRichOutput, MatrixRunner, PtcLanguage } from '../ptc/index.js';
+import type { LabRichOutput, MatrixRunner } from '../ptc/index.js';
 import { createMindMapDocument, createMindMapNode } from '../map/index.js';
 import type { MindMapDocument } from '../map/index.js';
 
@@ -494,11 +494,10 @@ export function createGatewayTools(deps: {
   }
 
   if (deps.matrixRunner) {
-    const matrixRunner = deps.matrixRunner;
     tools.push({
       name: 'ptc_execute',
       label: 'PTC 执行切片',
-      description: '在 PTC MatrixRunner 上执行 8 类正交执行切片（node / python / bash），返回输出。',
+      description: '旧代码接口已停用。仅支持在 UniFlowEngine 提交获准的固定修订单元格。',
       parameters: {
         type: 'object',
         properties: {
@@ -509,36 +508,8 @@ export function createGatewayTools(deps: {
         required: ['language', 'code'],
         additionalProperties: false,
       } as JsonSchemaLike as never,
-      async execute(_toolCallId, params): Promise<AgentToolResult<unknown>> {
-        const { language, code, timeoutMs } = params as {
-          language: PtcLanguage;
-          code: string;
-          timeoutMs?: number;
-        };
-        const result = await matrixRunner.runSlice({
-          language,
-          code,
-          stateful: false,
-          batch: false,
-          blocking: true,
-          timeoutMs,
-        });
-        if (!result.ok) {
-          throw new Error(`PTC 切片执行失败: ${result.error ?? 'unknown error'}`);
-        }
-        return {
-          content: [{ type: 'text', text: result.output }],
-          details: {
-            language,
-            durationMs: result.durationMs,
-            sessionId: result.sessionId,
-            kernelKind: result.kernelKind,
-            executionCount: result.executionCount,
-            richOutputs: result.richOutputs,
-            stdout: result.stdout,
-            stderr: result.stderr,
-          },
-        };
+      async execute(): Promise<AgentToolResult<unknown>> {
+        throw new Error('请通过 UniFlowEngine 提交固定修订的代码单元格');
       },
     });
   }

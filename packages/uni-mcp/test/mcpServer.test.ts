@@ -400,7 +400,7 @@ describe('@uni/uni-mcp — 独立纯协议 MCP 前端端到端自证', () => {
             method: 'tools/call',
             params: {
               name: 'union_agents_dispatch',
-              arguments: { typeName: 'CodingWorker', objective: 'MCP E2E check' },
+              arguments: { typeName: 'UnionAgent', objective: 'MCP E2E check' },
             },
           }))!
         );
@@ -941,9 +941,8 @@ describe('@uni/uni-mcp — 独立纯协议 MCP 前端端到端自证', () => {
             },
           })
         );
-        assert.equal(ptcRes.isError, false);
-        assert.equal(ptcRes.data.ok, true);
-        assert.deepEqual(JSON.parse(ptcRes.data.output), { answer: 42 });
+        assert.equal(ptcRes.isError,true);
+        assert.match(JSON.stringify(ptcRes.data),/UniFlowEngine/);
 
         // 13. Phase 3A Quote Subengine 端到端全链路：
         //     union_quote_create_excerpt → union_quote_get_paper → union_quote_list_excerpts
@@ -1970,10 +1969,13 @@ describe('@uni/uni-mcp — 独立纯协议 MCP 前端端到端自证', () => {
             },
           }))!
         );
-        assert.equal(labExecResp.isError, false);
-        assert.equal(labExecResp.data.ok, true);
-        assert.equal(labExecResp.data.relPath, 'mcp-lab.ipynb');
-        assert.match(labExecResp.data.output, /42/);
+        assert.equal(labExecResp.isError,true);
+        assert.match(JSON.stringify(labExecResp.data),/UniFlowEngine/);
+        // An existing user-approved result can still be inspected and exported.
+        running!.gateway.services.lab!.store.recordTrace({
+          source:'notebook',toolName:'saved-cell',sessionId:'mcp-lab-session',ok:true,durationMs:1,
+          outputPreview:'42',
+        });
 
         const labTracesResp = parseToolJson<{
           traces: Array<{ source: string; toolName: string; sessionId?: string }>;

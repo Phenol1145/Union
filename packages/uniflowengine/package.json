@@ -11,7 +11,9 @@
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
-    "@uni/platform-contracts": "workspace:*"
+    "@uni/platform-contracts": "workspace:*",
+    "quickjs-emscripten-core": "0.31.0",
+    "@jitl/quickjs-singlefile-cjs-release-sync": "0.31.0"
   },
   "devDependencies": {
     "@uni/engine-host": "workspace:*"

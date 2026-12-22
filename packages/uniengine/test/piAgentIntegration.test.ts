@@ -121,7 +121,7 @@ describe('UniEngine × pi-agent-core 真实驱动集成', () => {
       run.toolCalls.map((t) => t.toolName),
       ['vault_write', 'db_query', 'ptc_execute', 'vault_read']
     );
-    assert.ok(run.toolCalls.every((t) => t.ok));
+    assert.ok(run.toolCalls.every((t) => t.ok === (t.toolName !== 'ptc_execute')));
 
     // 记忆注入：检索到预置的相关记忆
     assert.ok(run.injectedMemoryPointers.length >= 1, '应注入至少 1 条相关记忆');
@@ -136,11 +136,11 @@ describe('UniEngine × pi-agent-core 真实驱动集成', () => {
     assert.strictEqual(wrapper.document.root.text, 'pi-agent 驱动生成');
     assert.strictEqual(wrapper.document.root.children.length, 2);
 
-    // PTC 切片真实执行：转写中包含 42
+    // 旧代理工具不能绕过受管执行端
     const ptcResult = run.transcript.find(
       (m) => m.role === 'toolResult' && m.toolName === 'ptc_execute'
     );
-    assert.ok(ptcResult?.text?.includes('42'), 'PTC node 切片应输出 42');
+    assert.ok(ptcResult?.text?.includes('UniFlowEngine'));
 
     // db_query 结果进入转写
     const dbResult = run.transcript.find((m) => m.role === 'toolResult' && m.toolName === 'db_query');

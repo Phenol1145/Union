@@ -1,5 +1,6 @@
 import * as crypto from 'crypto'
 import * as vscode from 'vscode'
+import { createLabTasks } from '@uni/gateway-client'
 import type {
     LabChangeSeriesReport,
     LabKernelSpec,
@@ -12,7 +13,7 @@ import type {
 } from '@uni/gateway-client'
 import { gatewayClient, gatewayErrorMessage } from './gateway'
 import {
-    applyExecuteCellResultToNotebook,
+    pinnedCell,
     buildTraceFilter,
     createEmptyNotebook,
     normalizeNotebookDocument,
@@ -37,6 +38,7 @@ let activeTab: WorkbenchTab = 'traces'
 let activeFilter: LabTraceFilter = buildTraceFilter({})
 let activeRelPath = ''
 let activeNotebook: LabNotebookDocument | null = null
+const cellJobs = new Map<string, string>()
 let activeSessionId = 'unilab-default'
 let activeKernelId = 'python-default'
 let activeChangeSeriesDays: 7 | 14 | 30 = 14
@@ -435,52 +437,46 @@ export async function openUniLabWorkbench(options?: OpenWorkbenchOptions): Promi
                     })
                     break
                 }
+                case 'cancelCell':
+                case 'checkCell':
                 case 'executeCell': {
-                    const cellIndex = typeof msg.cellIndex === 'number' ? msg.cellIndex : 0
-                    const code = typeof msg.code === 'string' ? msg.code : ''
-                    const language = (
-                        msg.language === 'python' || msg.language === 'node' || msg.language === 'bash'
-                            ? msg.language
-                            : undefined
-                    ) as PtcLanguage | undefined
-                    const sessionId = typeof msg.sessionId === 'string' && msg.sessionId ? msg.sessionId : activeSessionId
-                    const kernelId = typeof msg.kernelId === 'string' && msg.kernelId ? msg.kernelId : activeKernelId
-                    const relPath = typeof msg.relPath === 'string' && msg.relPath ? msg.relPath : (activeRelPath || undefined)
-
-                    if (relPath && msg.notebook) {
-                        const saved = await client.lab.saveNotebook({
-                            relPath,
-                            notebook: normalizeNotebookDocument(msg.notebook as LabNotebookDocument),
-                        })
-                        activeNotebook = normalizeNotebookDocument(saved.notebook)
+                    const index = Number(msg.cellIndex)
+                    if (!Number.isSafeInteger(index) || index < 0 || msg.relPath !== activeRelPath) {
+                        throw new Error('Reload this notebook before running.')
                     }
-
-                    const res = await client.lab.executeCell({
-                        relPath,
-                        cellIndex,
-                        code,
-                        language,
-                        sessionId,
-                        kernelId,
-                    })
-                    activeSessionId = res.sessionId || sessionId
-                    if (activeNotebook) {
-                        activeNotebook = applyExecuteCellResultToNotebook(activeNotebook, cellIndex, res)
+                    const cell = activeNotebook?.cells[index]
+                    const ref = pinnedCell(cell)
+                    const {projectId, tensorId, elementId, revision} = ref
+                    const key = JSON.stringify([activeRelPath, projectId, tensorId, elementId, revision])
+                    const tasks = createLabTasks({call: ({ns, method, params}) => client.call(ns, method, params)})
+                    let operationId = cellJobs.get(key)
+                    if (!operationId && type === 'checkCell') {
+                        operationId = (await vscode.window.showInputBox({prompt:'Reconnect using the operation ID'}))?.trim()
                     }
-                    const [sessionsRes, varsRes] = await Promise.all([
-                        client.ptc.listSessions().catch(() => ({ sessions: [] as PtcSessionSummary[], activeSessionIds: [] as string[] })),
-                        client.ptc.inspectVars({ sessionId: activeSessionId }).catch(() => ({ sessionId: activeSessionId, variables: [] as PtcVariableInfo[] })),
-                    ])
-                    onMutatedCallback?.()
-                    await panel.webview.postMessage({
-                        type: 'cellExecuted',
-                        sessionId: activeSessionId,
-                        durationMs: res.durationMs,
-                        notebook: activeNotebook,
-                        sessions: sessionsRes.sessions,
-                        variables: varsRes.variables,
-                        error: res.ok ? undefined : (res.error || 'Cell execution failed'),
-                    })
+                    if (type === 'executeCell' && !operationId) {
+                        const selected = await client.call<{valueJson:string}>('abstract.tensor', 'resolve',
+                            {tensorId, elementId, revision})
+                        const medium = JSON.parse(selected.valueJson)
+                        if (medium?.type !== 'text' || medium.value !== cell?.source) {
+                            throw new Error('This code differs from the approved revision. Relink it before running.')
+                        }
+                        operationId = cellJobs.get(key) ?? crypto.randomUUID()
+                        cellJobs.set(key, operationId)
+                    }
+                    if (!operationId) throw new Error('No cell operation is attached.')
+                    const job = type === 'executeCell' ? await tasks.submit({...ref, operationId}) :
+                        type === 'cancelCell' ? await tasks.cancel(operationId) : await tasks.status(operationId)
+                    let text = job.status + (job.reason ? ' (' + job.reason + ')' : '') + ' · ' + operationId
+                    if (job.status === 'committed') {
+                        const result = await tasks.result({operationId, projectId})
+                        if (result.status !== 'committed' || result.tensorId !== tensorId ||
+                            result.elementId !== elementId || result.revision !== revision) {
+                            throw new Error('No committed result matches this revision.')
+                        }
+                        text += ' · ' + result.stdout + result.stderr
+                        cellJobs.set(key, operationId)
+                    }
+                    await panel.webview.postMessage({type:'notice', text, isError:job.status==='rejected'})
                     break
                 }
                 case 'inspectVars': {

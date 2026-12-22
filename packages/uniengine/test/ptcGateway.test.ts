@@ -58,23 +58,11 @@ describe('UniEngine Gateway — ptc.* RPC 与 dataset.read 集成测试', () => 
     assert.equal(remoteHealth.runtimes.node.available, true);
   });
 
-  it('ptc.execute 支持 node 与 bash 执行并返回标准输出', async () => {
-    const nodeRes = await remoteClient!.ptc.execute({
-      language: 'node',
-      code: 'console.log(JSON.stringify({ sum: 19 + 23 }))',
-      timeoutMs: 5000,
-    });
-    assert.equal(nodeRes.ok, true);
-    assert.deepEqual(JSON.parse(nodeRes.output), { sum: 42 });
-    assert.ok(nodeRes.durationMs >= 0);
-
-    const bashRes = await directClient!.ptc.execute({
-      language: 'bash',
-      code: 'echo "hello-ptc"',
-      timeoutMs: 5000,
-    });
-    assert.equal(bashRes.ok, true);
-    assert.equal(bashRes.output, 'hello-ptc');
+  it('ptc.execute 禁止通过旧网关执行原始代码', async () => {
+    for (const language of ['node','bash','python'] as const) {
+      await assert.rejects(remoteClient!.ptc.execute({language,code:'1 + 1'}),/UniFlowEngine/);
+      await assert.rejects(directClient!.ptc.execute({language,code:'1 + 1'}),/UniFlowEngine/);
+    }
   });
 
   it('ptc.execute 强制拦截越界 timeoutMs、非阻塞模式、未知语言与高危 bash 指令', async () => {
