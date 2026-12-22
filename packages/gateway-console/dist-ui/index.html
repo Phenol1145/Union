@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>UniGateway · 本机管理</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">跳到主内容</a>
+  <aside>
+    <div class="brand">
+      <svg width="29" height="29" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <path d="M16 3 29 10 16 17 3 10Z" fill="#9CD8B7"/>
+        <path d="M3 15 16 22 29 15M3 21 16 28 29 21" stroke="#488C75" stroke-width="3"/>
+      </svg>
+      <span>UniGateway</span>
+    </div>
+    <nav aria-label="管理功能" role="tablist"></nav>
+    <div class="connection" data-state="disconnected"><span class="dot"></span>连接中 · 仅限本地</div>
+  </aside>
+  <main id="main-content" tabindex="-1">
+    <header>
+      <h1 id="page-title">本机管理</h1>
+      <button id="refresh" type="button">刷新状态</button>
+    </header>
+    <div id="busy-bar" class="busy-bar" role="status" aria-live="polite" data-busy="false" hidden>
+      <span class="spinner" aria-hidden="true"></span>
+      <span id="busy-text"></span>
+    </div>
+    <div id="notice" role="status" aria-live="polite"></div>
+    <section id="content" aria-live="polite">正在读取本机状态…</section>
+  </main>
+  <dialog aria-labelledby="dialog-title">
+    <h2 id="dialog-title">确认操作</h2>
+    <div id="details"></div>
+    <footer>
+      <button id="cancel" type="button">取消</button>
+      <button id="accept" type="button" class="primary">确认</button>
+    </footer>
+  </dialog>
+</body>
+</html>
