@@ -3,12 +3,21 @@ export type ContractErrorCode =
   | 'UNAUTHORIZED' | 'FORBIDDEN' | 'NOT_FOUND' | 'METHOD_NOT_FOUND'
   | 'INVALID_PARAMS' | 'CONFLICT' | 'TIMEOUT' | 'INTERNAL'
 
-export class ContractError extends Error {
-  readonly code: ContractErrorCode
-  readonly path: string
-  readonly details: { path: string }
+export type ManagementWireErrorCode =
+  | 'UNSUPPORTED_API_VERSION' | 'INSTANCE_MISMATCH'
+  | 'UNAUTHORIZED' | 'FORBIDDEN' | 'LOCAL_CLI_ONLY'
+  | 'BUSINESS_RPC_FORBIDDEN' | 'SCOPE_VIOLATION'
+  | 'PLAN_EXPIRED' | 'PLAN_INVALID' | 'PLAN_CONFLICT'
+  | 'INVALID_REQUEST' | 'NOT_FOUND' | 'TIMEOUT' | 'INTERNAL'
 
-  constructor(code: ContractErrorCode, path: string, message: string) {
+export type AnyContractErrorCode = ContractErrorCode | ManagementWireErrorCode
+
+export class ContractError<C extends AnyContractErrorCode = ContractErrorCode> extends Error {
+  readonly code: C
+  readonly path: string
+  readonly details: { readonly path: string }
+
+  constructor(code: C, path: string, message: string) {
     super(message + ' (' + path + ')')
     this.name = 'ContractError'
     this.code = code
