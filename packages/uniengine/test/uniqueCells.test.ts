@@ -166,3 +166,26 @@ test('切片不混用不同的实时版本，私有路径与未解析的复合�
   assert.throws(() => publish('um', { cells: [code] }), { code: 'PRIVATE_CONTENT' })
   assert.throws(() => publish('html', { cells: [] }), { code: 'INVALID_SELECTION' })
 })
+
+test('矩阵换行与宏保留原文，公式里的 UNC、本机目录和内部锚点照常拒绝', t => {
+  const { math, access, publish } = fixture(t)
+  const row = access.resolveCell(actor, math)
+  function formulaArtifact(target, value) {
+    return publish(target, { cells: [math] }, { resolveCell: () => ({ ...row, value: { ...row.value, value } }) })
+  }
+  const matrix = String.raw`\begin{pmatrix}a&b\\c&d\end{pmatrix}`
+  const sources = [matrix, String.raw`\begin{bmatrix}1&2\\3&4\\5&6\end{bmatrix}`,
+    String.raw`\begin{aligned}a&=b\\c&=d\end{aligned}`,
+    String.raw`\gdef\f{a}\f`, String.raw`\frac{`]
+  for (const target of ['um', 'html', 'svg']) {
+    for (const value of sources) {
+      const { values } = product.openUnique(formulaArtifact(target, value))
+      assert.equal(values.at(-1)[1], value)
+    }
+    for (const path of [String.raw`\\server\private\doc`, String.raw`\\server\\private`, String.raw`C:\Users\private`,
+      '/Users/internal', 'file:///internal', 'ptr:secret', 'vault://private']) {
+      assert.throws(() => formulaArtifact(target, matrix.replace('a&b', 'a&' + path)), { code: 'PRIVATE_CONTENT' })
+      assert.throws(() => formulaArtifact(target, matrix + path), { code: 'PRIVATE_CONTENT' })
+    }
+  }
+})

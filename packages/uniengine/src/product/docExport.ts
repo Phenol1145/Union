@@ -33,6 +33,8 @@ export interface DocImage {
 export interface DocExportOptions {
   paper?: Paper;
   resources?: Readonly<Record<string, DocImage>>;
+  /** Keys of text components carrying raw formula sources, as declared by the host. */
+  formulaKeys?: readonly string[];
   confirmLosses?: readonly LossCode[];
   requiredInteractions?: readonly string[];
   /** A local host can recheck its live scope before rendering and again at publication. */
@@ -75,11 +77,24 @@ function list(input: unknown) {
   }
 }
 
-function visible(value: string) {
+function visible(value: string, formula = false) {
   check(typeof value === 'string' && !/[\x00-\x08\x0b\x0c\x0e-\x1f\uD800-\uDFFF\uFFFE\uFFFF]/u.test(value));
+  // Matrix and alignment row breaks look like UNC prefixes. Only disregard separators
+  // in closed, aligned rows with no other backslashes. Never rewrite the delivered value.
+  const shares = formula ? value.replace(
+    /\\begin\{([pbBvV]?matrix|smallmatrix|aligned)\}([^\\]*(?:\\\\[^\\]*)*)\\end\{\1\}/g,
+    (block, _name, body: string) => {
+      const rows = body.split('\\\\');
+      const width = rows[0].split('&').length;
+      const aligned = rows.every(row => row.split('&').length === width);
+      const simple = width > 1 || rows.every(row => /^\s*(?:[a-z]|[+-]?\d+(?:\.\d+)?)\s*$/i.test(row));
+      return aligned && simple ? block.replaceAll('\\\\', '\n') : block;
+    },
+  ) : value;
   if (/(?:uni[\w-]*|onelook|vault|file|vscode|material|workspace):\/\/|\bptr:|unidit:slot|@unidit:/i.test(value) ||
       /\bdata-(?:ptr|pointer-id|unidit-[\w-]+)\s*=/i.test(value) ||
-      /(?:\b[a-z]:[\\/]|\\\\[^\\]+\\|~\/|\/(?:Users|home|private|tmp|root|Volumes|var|mnt|opt|etc)\/)/i.test(value)) {
+      /\\\\[^\\]+\\/.test(shares) ||
+      /(?:\b[a-z]:[\\/]|~\/|\/(?:Users|home|private|tmp|root|Volumes|var|mnt|opt|etc)\/)/i.test(value)) {
     fail('PRIVATE_CONTENT');
   }
 }
@@ -133,8 +148,8 @@ function prepare(root: DocNode, target: Target, options: DocExportOptions) {
   function lose(node: DocNode, code: LossCode, reason: string, replacement: string) {
     losses.push({ key: node.key, code, reason, replacement, confirmed: options.confirmLosses?.includes(code) === true });
   }
-  function collect(kind: string, value: string) {
-    visible(value);
+  function collect(kind: string, value: string, formula = false) {
+    visible(value, formula);
     values.push([kind, target === 'svg' ? value.replace(/\r\n?/g, '\n') : value]);
   }
   function visit(n: DocNode, allowed?: readonly string[]) {
@@ -156,7 +171,7 @@ function prepare(root: DocNode, target: Target, options: DocExportOptions) {
     switch (n.kind) {
       case 'text':
         exact(n.attrs, 'text');
-        collect('text', n.attrs.text);
+        collect('text', n.attrs.text, options.formulaKeys?.includes(n.key));
         break;
       case 'angle': {
         exact(n.attrs, 'hundredths', 'unit');

@@ -77,6 +77,7 @@ export function compileUnique(request: UniqueRequest, host: UniqueHost) {
   let content: Buffer
   try {
     const artifact = bake(doc, target === 'um' ? 'html' : target, {
+      formulaKeys: selection.selected.flatMap(({ data }, i) => 'math' in data ? ['c' + i] : []),
       confirmLosses: confirmed.filter(code => code !== 'formula.source'), authorize: selection.recheck,
     })
     losses.push(...artifact.losses)
