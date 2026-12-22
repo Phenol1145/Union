@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "unigateway.onboarding-launcher",
+  "name": "UniGateway GUI First-Launch Onboarding",
+  "kind": "onboarding-launcher",
+  "version": "2.1.0",
+  "entrypoint": "index.html",
+  "requiresManagementUi": false,
+  "contractRef": "packages/platform-contracts/src/onboarding.ts",
+  "runtimeRequirements": {
+    "requiresSourceTree": false,
+    "requiresDevServer": false,
+    "requiresVsCode": false,
+    "requiresNetworkCdn": false,
+    "requiresManagementUi": false,
+    "supportedBrowsers": "ES2022+"
+  },
+  "thirdPartyNotices": {
+    "file": "THIRD_PARTY_NOTICES.md",
+    "licenseFile": "LICENSE",
+    "license": "MIT",
+    "bundledExternalPackages": []
+  },
+  "assets": [
+    {
+      "path": "index.html",
+      "size": 1082,
+      "sha256": "ba7ac423dff5833044364f0607eeb1f731d9f56c54a5d2ef00395c96156a3b90",
+      "contentType": "text/html; charset=utf-8"
+    },
+    {
+      "path": "app.js",
+      "size": 48637,
+      "sha256": "1eb36550d50f31041d8be7df784a59d4951193daaa682d47b7032b771b20da11",
+      "contentType": "text/javascript; charset=utf-8"
+    },
+    {
+      "path": "style.css",
+      "size": 7593,
+      "sha256": "04d5c46664d625963f853f200408bbcd77237186fd937df6674d2b165fbc69b4",
+      "contentType": "text/css; charset=utf-8"
+    },
+    {
+      "path": "LICENSE",
+      "size": 1101,
+      "sha256": "b01f97e16c093dbb7ead1cd989be52f2d6bef1eee204f73b2701dd17df888ca3",
+      "contentType": "text/plain; charset=utf-8"
+    },
+    {
+      "path": "THIRD_PARTY_NOTICES.md",
+      "size": 434,
+      "sha256": "bec5136180a2cceecc32582067b7fc3f9ddaf43cb8e305bbf512413374d11579",
+      "contentType": "text/markdown; charset=utf-8"
+    }
+  ],
+  "bundleDigest": "7c7e4c7dad8ff85a0eb175147256aaa56067991eb85b27e6c5794ed0f4f482d2"
+}
