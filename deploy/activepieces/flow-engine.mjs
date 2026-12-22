@@ -10,6 +10,7 @@ import { build } from 'esbuild'
 import { provisionForms } from './flow-api.mjs'
 
 const execute = promisify(execFile)
+const transfer = process.argv.includes('--transfer')
 const cwd = import.meta.dirname
 const project = 'union-flow-' + randomUUID()
 const socket = createServer()
@@ -39,10 +40,10 @@ console.log('Checking isolated services for',project)
 try {
   await compose('up','--pull','never','-d','--wait','activepieces')
   const {ids,completed} = await provisionForms('http://127.0.0.1:' + port,
-    'flow-' + randomUUID() + '@example.invalid','U1a!' + randomBytes(24).toString('hex'),{issues:true})
+    'flow-' + randomUUID() + '@example.invalid','U1a!' + randomBytes(24).toString('hex'),{issues:!transfer})
   for (const [key,value] of Object.entries(ids)) env[key.toUpperCase() + '_FLOW'] = value
   await build({
-    absWorkingDir:cwd,entryPoints:['flow-worker.mjs'],outfile:env.FLOW_BUNDLE,bundle:true,
+    absWorkingDir:cwd,entryPoints:[transfer ? 'transfer-worker.mjs' : 'flow-worker.mjs'],outfile:env.FLOW_BUNDLE,bundle:true,
     platform:'node',mainFields:['module','main'],format:'esm',target:'node24',
     banner:{js:`
       import { createRequire as nodeRequire } from 'node:module'
@@ -61,7 +62,7 @@ try {
     }
     if (!log.includes('FLOW PASS complete')) throw new Error('Flow integration check did not complete')
   }
-  for (const key of Object.keys(ids)) await completed(key,key==='produce' ? 2 : 1)
+  for (const key of Object.keys(ids)) await completed(key,key==='produce' ? (transfer ? 4 : 2) : 1)
   console.log('Verified completed CE runs and checked their payloads.')
 } finally {
   await compose('down','--volumes')

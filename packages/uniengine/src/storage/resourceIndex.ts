@@ -72,6 +72,11 @@ export class ResourceIndex {
     })
   }
 
+  /** A transfer and its resource receipt must commit on the same connection. */
+  uses(db: IDbKernel, workspace: string) {
+    return this.db === db && this.workspace === workspace
+  }
+
   private allowed(actor: ResourceActor, request: Omit<ResourceAccess, keyof ResourceActor>) {
     if (actor.workspaceId !== this.workspace || !actor.userId?.trim()) throw forbidden()
     return this.authorize({ ...request, userId: actor.userId, workspaceId: this.workspace, taskId: actor.taskId }) === true
