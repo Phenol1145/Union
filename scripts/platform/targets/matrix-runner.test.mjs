@@ -184,6 +184,62 @@ test('negative anti-spoofing tests: rejects spoofing macos-arm64 as macos-x64, f
     err => err instanceof PlatformContractError && err.code === 'FALSE_GREEN_STATUS',
   )
 
+  // 2b. Gate 2 regression: arm64 host claiming nativeIntelHardware='real-tested' to pass macos-x64 must reject
+  const spoofArm64RealTested = makeValidBaselineReport()
+  spoofArm64RealTested.targets['macos-x64:desktop'] = {
+    ...spoofArm64RealTested.targets['macos-x64:desktop'],
+    status: 'passed',
+    passed: true,
+    nativeIntelHardware: 'real-tested',
+    observedHost: { os: 'darwin', arch: 'arm64' },
+    provenance: { executableFormat: 'Mach-O-x86_64' },
+  }
+  assert.throws(
+    () => validateMatrixReportSemantics(spoofArm64RealTested),
+    err => err instanceof PlatformContractError && err.code === 'FALSE_GREEN_STATUS',
+  )
+
+  // 2c. Non-darwin host or missing Mach-O-x86_64 provenance when macos-x64 claims passed must reject; real darwin x64 passes
+  const spoofLinuxAsMacX64 = makeValidBaselineReport()
+  spoofLinuxAsMacX64.targets['macos-x64:desktop'] = {
+    ...spoofLinuxAsMacX64.targets['macos-x64:desktop'],
+    status: 'passed',
+    passed: true,
+    nativeIntelHardware: 'real-tested',
+    observedHost: { os: 'linux', arch: 'x64' },
+    provenance: { executableFormat: 'Mach-O-x86_64' },
+  }
+  assert.throws(
+    () => validateMatrixReportSemantics(spoofLinuxAsMacX64),
+    err => err instanceof PlatformContractError && err.code === 'FALSE_GREEN_STATUS',
+  )
+
+  const missingProvenanceMacX64 = makeValidBaselineReport()
+  missingProvenanceMacX64.targets['macos-x64:desktop'] = {
+    ...missingProvenanceMacX64.targets['macos-x64:desktop'],
+    status: 'passed',
+    passed: true,
+    nativeIntelHardware: 'real-tested',
+    observedHost: { os: 'darwin', arch: 'x64' },
+    provenance: {},
+  }
+  assert.throws(
+    () => validateMatrixReportSemantics(missingProvenanceMacX64),
+    err => err instanceof PlatformContractError && err.code === 'ARCH_MISMATCH',
+  )
+
+  const realIntelPass = makeValidBaselineReport()
+  realIntelPass.targets['macos-x64:desktop'] = {
+    ...realIntelPass.targets['macos-x64:desktop'],
+    coverageClassification: 'tested',
+    status: 'passed',
+    passed: true,
+    nativeIntelHardware: 'real-tested',
+    observedHost: { os: 'darwin', arch: 'x64' },
+    provenance: { executableFormat: 'Mach-O-x86_64' },
+  }
+  assert.equal(validateMatrixReportSemantics(realIntelPass).candidateSha, '9'.repeat(40))
+
   // 3. Matrix report: unverified linux-x64:desktop marked passed=true must reject
   const fakeLinuxDesktop = makeValidBaselineReport()
   fakeLinuxDesktop.targets['linux-x64:desktop'].status = 'passed'
