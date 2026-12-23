@@ -329,7 +329,7 @@ const inputEv = () => new h.FakeEvent('input', { bubbles: true })
 h.dispatch(cell, spaceEv())
 check('Space 进入编辑态（readOnly=false + editing 类）', cell.readOnly === false && cell.classList.contains('editing'))
 
-// --- 捕获层 Shift+Enter：提交编辑 + 上插行 + 阻断传播 + 清选区 ---
+// --- 捕获层 Shift+Enter：提交编辑并停留原格（不新建行） + 阻断传播 + 清选区 ---
 cell.value = 'shift-enter-commit'
 h.dispatch(cell, inputEv())
 let markerRan = false
@@ -340,13 +340,13 @@ check('Shift+Enter 捕获层 preventDefault', shiftEnter.defaultPrevented === tr
 check('Shift+Enter 捕获层 stopPropagation（target 处理器未运行）', markerRan === false && shiftEnter._stopped === true)
 const origCellAfterShiftEnter = body.querySelector('input.cell[data-r="r1"][data-c="c1"]')
 check('Shift+Enter 提交草稿并退出编辑态', origCellAfterShiftEnter.readOnly === true && !origCellAfterShiftEnter.classList.contains('editing') && origCellAfterShiftEnter.value === 'shift-enter-commit')
-check('Shift+Enter 上插行并聚焦新行', !!h.dom.activeElement && h.dom.activeElement !== origCellAfterShiftEnter && h.dom.activeElement.getAttribute('data-c') === 'c1')
+check('Shift+Enter 结束编辑不新建行且焦点留在原格', h.dom.activeElement === origCellAfterShiftEnter)
 check('Shift+Enter 清空文本选区', h.selection.removeAllCalls >= 1)
 
-// --- 保存：draft 与上插行真正落库 ---
+// --- 保存：draft 真正落库且未误插新行 ---
 h.dispatch(h.byId.saveBtn, new h.FakeEvent('click', { bubbles: true }))
 const saveMsg = h.posted.find(m => m.type === 'save')
-check('保存载荷包含已提交草稿与上插新行', !!saveMsg && saveMsg.data.rows.length === 2 && saveMsg.data.rows[1].id === 'r1' && saveMsg.data.rows[1].cells.c1 === 'shift-enter-commit')
+check('保存载荷包含已提交草稿且未新建行', !!saveMsg && saveMsg.data.rows.length === 1 && saveMsg.data.rows[0].id === 'r1' && saveMsg.data.rows[0].cells.c1 === 'shift-enter-commit')
 // 模拟宿主保存成功回执（复位 saving 标志，允许再次保存）
 h.dispatch(h.win, new h.FakeEvent('message', { data: { type: 'save-result', ok: true } }))
 
@@ -357,7 +357,7 @@ h.dispatch(cell, new h.FakeEvent('keydown', { key: 'Enter', keyCode: 13, bubbles
 cell = body.querySelector('input.cell[data-r="r1"][data-c="c1"]')
 h.dispatch(h.byId.saveBtn, new h.FakeEvent('click', { bubbles: true }))
 const saveMsg2 = [...h.posted].reverse().find(m => m.type === 'save')
-check('退出编辑态后 Enter 回归布局语义（下插行）', saveMsg2.data.rows.length === 3)
+check('退出编辑态后 Enter 回归布局语义（下插行）', saveMsg2.data.rows.length === 2)
 h.dispatch(h.win, new h.FakeEvent('message', { data: { type: 'save-result', ok: true } }))
 
 // --- Tab / Shift+Tab 左右插列 ---

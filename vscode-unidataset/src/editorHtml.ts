@@ -5,7 +5,7 @@
  * - 表格编辑（DatasetEditorPanel.vue）：双模式键盘状态机
  *   （浏览态 Tab 右插列 · Shift+Tab 左插列 · Enter 下插行 · Shift+Enter 上插行 · hjkl/方向键移动 ·
  *    Space/F2/双击编辑 · Delete/Backspace 清空 · Alt+Enter 下插行 · Alt+Tab/Alt+Shift+Enter 右插列；
- *    编辑态 Enter / Tab 先提交再插行 / 列，Shift 反向 · Esc 放弃草稿退回同格浏览态）
+ *    编辑态 Enter / Shift+Enter 提交并退出编辑（不插行），Tab / Shift+Tab 先提交再右 / 左插列 · Esc 放弃草稿退回同格浏览态）
  *    + 格内 $LaTeX$ 公式渲染 + 右下角实时预览 + 列移动/删除 + 只读 A/B/C 列标
  *    + 浏览态或对应行列首 Shift+左右交换整列、Shift+上下交换整行，焦点跟随原数据
  *    + 行/列首键盘可达焦点（k 上出数据区到列首 · h 左出到行首）· Space 轮换行列对齐
@@ -635,6 +635,7 @@ export function buildEditorHtml(kind: EditorKind, category: string, categoryLabe
     if (editingCell) {
       commitEdit(true);
       clearSelection();
+      if (enterKey) return;
     }
     // 保留浏览态 Alt+Enter 下插行、Alt+Tab / Alt+Shift+Enter 右插列。
     var column = tabKey || (e.altKey && e.shiftKey);
@@ -1411,7 +1412,7 @@ ${rendererJs}
     keyHint.appendChild(el('span', null, 'Enter 下插行 · Shift+Enter 上插行'));
     keyHint.appendChild(el('span', null, 'Tab 右插列 · Shift+Tab 左插列'));
     keyHint.appendChild(el('span', null, '方向键移动 · Shift+方向键交换行列'));
-    keyHint.title = 'Enter 下插行 · Shift+Enter 上插行 · Tab 右插列 · Shift+Tab 左插列 ｜ 方向键 / hjkl 移动 · Shift+←/→ 交换列 · Shift+↑/↓ 交换行 ｜ 行列首：Space 轮换对齐 ｜ Space / F2 / 双击编辑 · 插入前提交 · Esc 放弃 ｜ 支持 $LaTeX$';
+    keyHint.title = '浏览态 Enter 下插行 · Shift+Enter 上插行 · Tab 右插列 · Shift+Tab 左插列 ｜ 方向键 / hjkl 移动 · Shift+←/→ 交换列 · Shift+↑/↓ 交换行 ｜ 行列首：Space 轮换对齐 ｜ Space / F2 / 双击编辑 · 编辑态 Enter 提交退出编辑 · Esc 放弃 ｜ 支持 $LaTeX$';
     footer.appendChild(keyHint);
     mathPreview = el('aside', 'ds-math-preview');
     mathPreview.hidden = true;

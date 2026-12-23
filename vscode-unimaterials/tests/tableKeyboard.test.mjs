@@ -120,9 +120,9 @@ test('formula cells accept unwrapped matrices and match the offline preview', ()
   assert.equal(grid.find('.ds-preview-body').innerHTML, rendered)
   grid.press('Enter', false)
   const { rows } = grid.save()
+  assert.equal(rows.length, 1)
   assert.equal(rows[0].cells.a, source)
   assert.deepEqual(rows[0].cellTypes, { a: { kind: 'formula' } })
-  assert.ok(!rows[1].cellTypes)
 })
 
 test('code cell type, language and source follow IDs through swaps; no formula parsing in code', () => {
@@ -183,17 +183,30 @@ for (const [left, edit] of [[true, true], [false, true], [true, false], [false, 
   })
 }
 
-for (const [above, edit] of [[true, true], [false, true], [true, false], [false, false]]) {
+for (const above of [true, false]) {
   for (const row of ['x', 'y']) {
-    test(`${above ? 'Shift+Enter' : 'Enter'} inserts a blank row at ${row} while ${edit ? 'editing' : 'browsing'}`, () => {
+    test(`${above ? 'Shift+Enter' : 'Enter'} commits edit at ${row} without inserting a new row`, () => {
       const grid = table()
       const cell = grid.find(`input.cell[data-r="${row}"][data-c="b"]`)
       cell.focus()
-      if (edit) {
-        grid.press('F2', false)
-        cell.value = 'edited'
-        cell.oninput()
-      }
+      grid.press('F2', false)
+      cell.value = 'edited'
+      cell.oninput()
+      grid.press('Enter', above)
+      assert.ok(grid.focused === cell, 'focus stays on the edited cell')
+      assert.equal(grid.focused.readOnly, true)
+      const { columns, rows } = grid.save()
+      assert.deepEqual(columns.map(c => c.id), ['a', 'b'])
+      const expected = [{ id: 'x', cells: { a: '1', b: '2' } }, { id: 'y', cells: { a: '3', b: '4' } }]
+      const index = row === 'x' ? 0 : 1
+      expected[index].cells.b = 'edited'
+      assert.deepEqual(rows, expected)
+    })
+
+    test(`${above ? 'Shift+Enter' : 'Enter'} inserts a blank row at ${row} while browsing`, () => {
+      const grid = table()
+      const cell = grid.find(`input.cell[data-r="${row}"][data-c="b"]`)
+      cell.focus()
       grid.press('Enter', above)
       const inserted = grid.focused.getAttribute('data-r')
       assert.ok(inserted && !['x', 'y'].includes(inserted), 'focus moves to the new row')
@@ -203,7 +216,6 @@ for (const [above, edit] of [[true, true], [false, true], [true, false], [false,
       assert.deepEqual(columns.map(c => c.id), ['a', 'b'])
       const expected = [{ id: 'x', cells: { a: '1', b: '2' } }, { id: 'y', cells: { a: '3', b: '4' } }]
       const index = row === 'x' ? 0 : 1
-      if (edit) expected[index].cells.b = 'edited'
       expected.splice(above ? index : index + 1, 0, { id: inserted, cells: { a: '', b: '' } })
       assert.deepEqual(rows, expected)
     })
