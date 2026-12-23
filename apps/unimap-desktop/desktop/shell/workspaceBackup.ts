@@ -16,7 +16,24 @@ const slotKey = (workspace: string, slot: string) =>
   `union:workbench:data:v1:${encodeURIComponent(workspace)}:${slot}`
 export const backupLimit = 32 * 1024 * 1024
 
-interface WorkspaceCopy {
+export const WORKSPACE_BACKUP_BOUNDARY = Object.freeze({
+  format: 'union.local-workspace.v1' as const,
+  encoding: 'plaintext-json' as const,
+  encrypted: false as const,
+  maxBytes: backupLimit,
+  maxMiB: 32 as const,
+  includedCollections: Object.freeze([...collections]),
+  includedSlots: Object.freeze([...slots]),
+  excluded: Object.freeze([
+    'drafts',
+    'active-sessions',
+    'auth-and-credentials',
+    'gateway-config',
+    'other-module-caches',
+  ] as const),
+})
+
+export interface WorkspaceCopy {
   format: 'union.local-workspace.v1'
   name: string
   records: IndexedDbDataSnapshot
@@ -37,8 +54,8 @@ function validateTree(value: unknown, depth = 0) {
   if (typeof value === 'number') check(Number.isFinite(value))
   if (!value || typeof value !== 'object') return
   for (const [key, target] of Object.entries(value)) {
-    // Reject misplaced connection metadata even when nested inside a document.
-    check(!/^(?:__proto__|constructor|prototype)$|(?:token|password|credential|secret|api[-_]?key|authorization|gatewayUrl|connectionString|privateKey|grants?)s?$/i.test(key))
+    // Reject misplaced connection metadata or credentials even when nested inside a document.
+    check(!/^(?:__proto__|constructor|prototype)$|(?:token|password|credential|secret|api[-_]?key|authorization|auth[-_]?header|bearer|cookie|gatewayUrl|connectionString|privateKey|grants?)s?$/i.test(key))
     validateTree(target, depth + 1)
   }
 }
@@ -154,7 +171,9 @@ function validate(copy: WorkspaceCopy) {
 }
 
 export function parseBackup(text: string): WorkspaceCopy {
-  check(new Blob([text]).size <= backupLimit)
+  if (new Blob([text]).size > backupLimit) {
+    throw new Error('BACKUP_SIZE_EXCEEDED · 备份超过 32 MiB 上限，已拒绝解析。')
+  }
   const envelope = JSON.parse(text)
   exactKeys(envelope, ['payload', 'digest'])
   validate(envelope.payload)
@@ -178,13 +197,29 @@ export async function exportWorkspace(workspace: WorkspaceEntry) {
     format: 'union.local-workspace.v1', name: workspace.name, records, table: read('table'), type: read('type'),
   }
   validate(payload)
-  const archive = new Blob([JSON.stringify({ payload, digest: sha256Hex(JSON.stringify(payload)) })], { type: 'application/json' })
-  if (archive.size > backupLimit) throw new Error('备份超过 32 MiB，未导出。')
+  const serialized = JSON.stringify({ payload, digest: sha256Hex(JSON.stringify(payload)) })
+  const archive = new Blob([serialized], { type: 'application/json' })
+  if (archive.size > backupLimit) throw new Error('BACKUP_SIZE_EXCEEDED · 备份超过 32 MiB，未导出。')
   return archive
 }
 
-export async function importWorkspace(copy: WorkspaceCopy, session: WorkbenchSessionState) {
+export interface ImportWorkspaceOptions {
+  signal?: AbortSignal
+}
+
+export async function importWorkspace(
+  copy: WorkspaceCopy,
+  session: WorkbenchSessionState,
+  options?: ImportWorkspaceOptions,
+) {
+  if (options?.signal?.aborted) {
+    throw new Error('BACKUP_RESTORE_CANCELLED · 工作区恢复已取消，未写入任何数据。')
+  }
+  validate(copy)
   await waitForWorkbenchWrites()
+  if (options?.signal?.aborted) {
+    throw new Error('BACKUP_RESTORE_CANCELLED · 工作区恢复已取消，未写入任何数据。')
+  }
   const before = localStorage.getItem(WORKBENCH_SESSION_STORAGE_KEY)
   const next: WorkbenchSessionState = JSON.parse(before ?? JSON.stringify(session))
   const recent = copy.records.documents.filter(doc => !doc.type || doc.type === 'mindmap')
@@ -213,6 +248,9 @@ export async function importWorkspace(copy: WorkspaceCopy, session: WorkbenchSes
         localStorage.setItem(key, JSON.stringify(copy[slot]))
         added.push(key)
       }
+    }
+    if (options?.signal?.aborted) {
+      throw new Error('BACKUP_RESTORE_CANCELLED · 工作区恢复已取消，未写入任何数据。')
     }
     // Only publish the workspace after every indexed record and typed value
     // has succeeded. An intervening update to the directory aborts the import.
