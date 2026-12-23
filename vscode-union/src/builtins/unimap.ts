@@ -230,6 +230,7 @@ interface MountedCellState {
 
 interface WritebackPreviewState {
   readonly operationId: string
+  readonly idempotencyKey?: string
   readonly docId: string
   readonly nodeId: string
   readonly docKey: string
@@ -242,6 +243,14 @@ interface WritebackPreviewState {
   readonly currentValue: string
   readonly proposedValue: string
   readonly createdAt: number
+}
+
+interface CommittedWritebackReceipt {
+  readonly operationId: string
+  readonly idempotencyKey?: string
+  readonly newRevision: number
+  readonly value: string
+  readonly committedAt: number
 }
 
 interface DatasetPayloadLike {
@@ -429,6 +438,9 @@ export async function setup(api: SubpluginApi): Promise<void> {
   const mapDocs = new Map<string, MindMapDocument>()
   const mountedCells = new Map<string, Map<string, MountedCellState>>()
   const writebackPreviews = new Map<string, WritebackPreviewState>()
+  const committedWritebacks = new Map<string, CommittedWritebackReceipt>()
+  const cancelledWritebacks = new Set<string>()
+  const inFlightWritebacks = new Map<string, Promise<unknown>>()
   let writebackSeq = 0
 
   const resolveServerUrl = (explicitUrl?: string): string => {
@@ -622,6 +634,9 @@ export async function setup(api: SubpluginApi): Promise<void> {
     mapDocs.clear()
     mountedCells.clear()
     writebackPreviews.clear()
+    committedWritebacks.clear()
+    cancelledWritebacks.clear()
+    inFlightWritebacks.clear()
   })
 
   const refreshCatalog = async (typeId?: string): Promise<TypeCatalogSnapshot> => {
@@ -1728,13 +1743,59 @@ export async function setup(api: SubpluginApi): Promise<void> {
         }
         const nodeId = String(req.nodeId ?? '')
         const proposedValue = String(req.editedText ?? '')
+        const idempotencyKey =
+          typeof req.idempotencyKey === 'string' && req.idempotencyKey.trim()
+            ? req.idempotencyKey.trim()
+            : undefined
+        if (idempotencyKey && cancelledWritebacks.has(idempotencyKey)) {
+          return {
+            ok: false,
+            code: 'CANCELLED',
+            cancelled: true,
+            idempotencyKey,
+            targetUnchanged: true,
+            writesPerformed: 0,
+            message: `写回操作 ${idempotencyKey} 已取消，拒绝重新入队`,
+          }
+        }
+        if (idempotencyKey) {
+          const priorCommit = committedWritebacks.get(`idem:${idempotencyKey}`)
+          if (priorCommit) {
+            return {
+              ok: true,
+              deduplicated: true,
+              alreadyCommitted: true,
+              operationId: priorCommit.operationId,
+              idempotencyKey,
+              newRevision: priorCommit.newRevision,
+              value: priorCommit.value,
+              writesPerformed: 0,
+            }
+          }
+          const existingPreview = [...writebackPreviews.values()].find(
+            (p) => p.idempotencyKey === idempotencyKey,
+          )
+          if (existingPreview) {
+            return {
+              ok: true,
+              deduplicated: true,
+              preview: existingPreview,
+            }
+          }
+        }
         const st = getDocMountedMap(docId).get(nodeId)
         if (!st) {
           return { ok: false, code: 'NOT_FOUND', message: `未找到已挂载节点: ${nodeId}` }
         }
         const dsRes = await readDatasetWithTensor(st.datasetId, serverUrl)
         if (!dsRes.ok) {
-          return { ok: false, code: 'MISSING_SOURCE', message: dsRes.message, targetUnchanged: true }
+          return {
+            ok: false,
+            code: dsRes.code === 'GATEWAY_ERROR' ? 'OFFLINE_RETRYABLE' : 'MISSING_SOURCE',
+            retryable: dsRes.code === 'GATEWAY_ERROR',
+            message: dsRes.message,
+            targetUnchanged: true,
+          }
         }
         const ds = dsRes.dataset
         const row = ds.rows.find(r => r.id === st.rowId)
@@ -1765,6 +1826,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
         const operationId = `wb_${++writebackSeq}_${createHash('sha256').update(`${docId}:${nodeId}:${proposedValue}`).digest('hex').slice(0, 8)}`
         const preview: WritebackPreviewState = {
           operationId,
+          ...(idempotencyKey ? { idempotencyKey } : {}),
           docId,
           nodeId,
           docKey: docSnap.docKey,
@@ -1788,11 +1850,28 @@ export async function setup(api: SubpluginApi): Promise<void> {
 
       case 'cancelWriteback': {
         const operationId = String(req.operationId ?? '')
-        const preview = writebackPreviews.get(operationId)
+        const idempotencyKey =
+          typeof req.idempotencyKey === 'string' && req.idempotencyKey.trim()
+            ? req.idempotencyKey.trim()
+            : undefined
+        const preview =
+          writebackPreviews.get(operationId) ??
+          (idempotencyKey
+            ? [...writebackPreviews.values()].find((p) => p.idempotencyKey === idempotencyKey)
+            : undefined)
         if (!preview) {
-          return { ok: false, code: 'NOT_FOUND', message: `未找到待写回预览: ${operationId}` }
+          if (operationId) cancelledWritebacks.add(operationId)
+          if (idempotencyKey) cancelledWritebacks.add(idempotencyKey)
+          return {
+            ok: false,
+            code: 'NOT_FOUND',
+            message: `未找到待写回预览: ${operationId || idempotencyKey || ''}`,
+          }
         }
-        writebackPreviews.delete(operationId)
+        writebackPreviews.delete(preview.operationId)
+        cancelledWritebacks.add(preview.operationId)
+        if (preview.idempotencyKey) cancelledWritebacks.add(preview.idempotencyKey)
+        if (idempotencyKey) cancelledWritebacks.add(idempotencyKey)
         const recovered = documents.recoverDraft<{ content: string }>({
           workspaceId: preview.workspaceId,
           docKey: preview.docKey,
@@ -1802,8 +1881,10 @@ export async function setup(api: SubpluginApi): Promise<void> {
         return {
           ok: true,
           cancelled: true,
-          operationId,
+          operationId: preview.operationId,
+          ...(preview.idempotencyKey ? { idempotencyKey: preview.idempotencyKey } : {}),
           targetUnchanged: true,
+          writesPerformed: 0,
           draftPreserved: Boolean(recovered),
           preservedContent: recovered?.payload?.content,
         }
@@ -1816,81 +1897,219 @@ export async function setup(api: SubpluginApi): Promise<void> {
             fallback: true,
             reason: 'UNISTORAGE_DISABLED',
             targetUnchanged: true,
+            writesPerformed: 0,
           }
         }
         const operationId = String(req.operationId ?? '')
-        const preview = writebackPreviews.get(operationId)
+        const idempotencyKey =
+          typeof req.idempotencyKey === 'string' && req.idempotencyKey.trim()
+            ? req.idempotencyKey.trim()
+            : undefined
+
+        if (
+          (operationId && cancelledWritebacks.has(operationId)) ||
+          (idempotencyKey && cancelledWritebacks.has(idempotencyKey))
+        ) {
+          return {
+            ok: false,
+            code: 'CANCELLED',
+            cancelled: true,
+            operationId: operationId || undefined,
+            ...(idempotencyKey ? { idempotencyKey } : {}),
+            targetUnchanged: true,
+            writesPerformed: 0,
+            message: '该写回操作已取消，离线重试不会执行写入',
+          }
+        }
+
+        const existingReceipt =
+          (operationId ? committedWritebacks.get(`op:${operationId}`) : undefined) ??
+          (idempotencyKey ? committedWritebacks.get(`idem:${idempotencyKey}`) : undefined)
+        if (existingReceipt) {
+          return {
+            ok: true,
+            committed: true,
+            deduplicated: true,
+            operationId: existingReceipt.operationId,
+            ...(existingReceipt.idempotencyKey ? { idempotencyKey: existingReceipt.idempotencyKey } : {}),
+            newRevision: existingReceipt.newRevision,
+            value: existingReceipt.value,
+            writesPerformed: 0,
+          }
+        }
+
+        const preview =
+          writebackPreviews.get(operationId) ??
+          (idempotencyKey
+            ? [...writebackPreviews.values()].find((p) => p.idempotencyKey === idempotencyKey)
+            : undefined)
         if (!preview) {
-          return { ok: false, code: 'NOT_FOUND', message: `未找到待写回预览: ${operationId}` }
-        }
-        const dsRes = await readDatasetWithTensor(preview.datasetId, serverUrl)
-        if (!dsRes.ok) {
-          return { ok: false, code: 'MISSING_SOURCE', message: dsRes.message, targetUnchanged: true, draftPreserved: true }
-        }
-        const ds = dsRes.dataset
-        const currentRevision = ds.tensorBinding?.revision ?? 1
-        const bound = ds.tensorBinding?.elements.find(
-          e => e.rowId === preview.rowId && e.columnId === preview.columnId,
-        )
-        if (!bound || bound.elementId !== preview.elementId) {
           return {
             ok: false,
-            code: 'MISSING_SOURCE',
-            message: '目标元素已不存在或变更，拒绝写回',
-            targetUnchanged: true,
-            draftPreserved: true,
-          }
-        }
-        const expectedRevision = typeof req.expectedRevision === 'number' ? req.expectedRevision : preview.baseRevision
-        if (currentRevision !== expectedRevision) {
-          return {
-            ok: false,
-            code: 'CONFLICT',
-            baseRevision: expectedRevision,
-            currentRevision,
-            message: `写回冲突（预期 @rev:${expectedRevision}，当前 @rev:${currentRevision}），已保留本地草稿`,
-            targetUnchanged: true,
-            draftPreserved: true,
+            code: 'NOT_FOUND',
+            writesPerformed: 0,
+            message: `未找到待写回预览: ${operationId || idempotencyKey || ''}`,
           }
         }
 
-        const nextRows = ds.rows.map(r =>
-          r.id === preview.rowId
-            ? { ...r, cells: { ...r.cells, [preview.columnId]: preview.proposedValue } }
-            : r,
-        )
-        const client = getGatewayClient(serverUrl)
-        const saveRes = await client.call<{ tensorBinding?: TensorBindingModel }>('dataset', 'save', {
-          category: 'tables',
-          id: preview.datasetId,
-          data: {
-            ...ds,
-            id: preview.datasetId,
-            rows: nextRows,
-            updatedAt: Date.now(),
-          },
-          includeTensor: true,
-        })
-        const newRevision = saveRes?.tensorBinding?.revision ?? currentRevision + 1
-        await documents.saveDocument({
-          moduleId: api.id,
-          docKey: preview.docKey,
-          persist: async () => ({ revision: String(newRevision) }),
-        })
-        writebackPreviews.delete(operationId)
-
-        const st = getDocMountedMap(preview.docId).get(preview.nodeId)
-        if (st && st.mode === 'live') {
-          st.cachedValue = preview.proposedValue
-          st.sourceRevision = newRevision
-          st.renderedHtml = renderCellPreviewHtml(preview.proposedValue, st.cachedCellType)
+        const effectiveIdem = idempotencyKey ?? preview.idempotencyKey
+        if (
+          cancelledWritebacks.has(preview.operationId) ||
+          (effectiveIdem && cancelledWritebacks.has(effectiveIdem))
+        ) {
+          return {
+            ok: false,
+            code: 'CANCELLED',
+            cancelled: true,
+            operationId: preview.operationId,
+            ...(effectiveIdem ? { idempotencyKey: effectiveIdem } : {}),
+            targetUnchanged: true,
+            writesPerformed: 0,
+            message: '该写回操作已取消，离线重试不会执行写入',
+          }
         }
-        return {
-          ok: true,
-          committed: true,
-          operationId,
-          newRevision,
-          value: preview.proposedValue,
+
+        const flightKey = effectiveIdem ? `idem:${effectiveIdem}` : `op:${preview.operationId}`
+        const activeFlight = inFlightWritebacks.get(flightKey)
+        if (activeFlight) {
+          return activeFlight
+        }
+
+        const runCommit = (async () => {
+          const dsRes = await readDatasetWithTensor(preview.datasetId, serverUrl)
+          if (!dsRes.ok) {
+            return {
+              ok: false,
+              code: dsRes.code === 'GATEWAY_ERROR' ? 'OFFLINE_RETRYABLE' : 'MISSING_SOURCE',
+              retryable: dsRes.code === 'GATEWAY_ERROR',
+              queuedForRetry: dsRes.code === 'GATEWAY_ERROR',
+              message: dsRes.message,
+              targetUnchanged: true,
+              draftPreserved: true,
+              writesPerformed: 0,
+            }
+          }
+          const ds = dsRes.dataset
+          const currentRevision = ds.tensorBinding?.revision ?? 1
+          const bound = ds.tensorBinding?.elements.find(
+            e => e.rowId === preview.rowId && e.columnId === preview.columnId,
+          )
+          if (!bound || bound.elementId !== preview.elementId) {
+            return {
+              ok: false,
+              code: 'MISSING_SOURCE',
+              message: '目标元素已不存在或变更，拒绝写回',
+              targetUnchanged: true,
+              draftPreserved: true,
+              writesPerformed: 0,
+            }
+          }
+          const expectedRevision = typeof req.expectedRevision === 'number' ? req.expectedRevision : preview.baseRevision
+          if (currentRevision !== expectedRevision) {
+            return {
+              ok: false,
+              code: 'CONFLICT',
+              baseRevision: expectedRevision,
+              currentRevision,
+              message: `写回冲突（预期 @rev:${expectedRevision}，当前 @rev:${currentRevision}），已保留本地草稿`,
+              targetUnchanged: true,
+              draftPreserved: true,
+              writesPerformed: 0,
+            }
+          }
+
+          if (
+            cancelledWritebacks.has(preview.operationId) ||
+            (effectiveIdem && cancelledWritebacks.has(effectiveIdem))
+          ) {
+            return {
+              ok: false,
+              code: 'CANCELLED',
+              cancelled: true,
+              operationId: preview.operationId,
+              ...(effectiveIdem ? { idempotencyKey: effectiveIdem } : {}),
+              targetUnchanged: true,
+              writesPerformed: 0,
+              message: '该写回操作已取消，拒绝提交写入',
+            }
+          }
+
+          const nextRows = ds.rows.map(r =>
+            r.id === preview.rowId
+              ? { ...r, cells: { ...r.cells, [preview.columnId]: preview.proposedValue } }
+              : r,
+          )
+          const client = getGatewayClient(serverUrl)
+          let saveRes: { tensorBinding?: TensorBindingModel } | undefined
+          try {
+            saveRes = await client.call<{ tensorBinding?: TensorBindingModel }>('dataset', 'save', {
+              category: 'tables',
+              id: preview.datasetId,
+              data: {
+                ...ds,
+                id: preview.datasetId,
+                rows: nextRows,
+                updatedAt: Date.now(),
+              },
+              includeTensor: true,
+            })
+          } catch (err) {
+            return {
+              ok: false,
+              code: 'OFFLINE_RETRYABLE',
+              retryable: true,
+              queuedForRetry: true,
+              operationId: preview.operationId,
+              ...(effectiveIdem ? { idempotencyKey: effectiveIdem } : {}),
+              message: err instanceof Error ? err.message : String(err),
+              targetUnchanged: true,
+              draftPreserved: true,
+              writesPerformed: 0,
+            }
+          }
+          const newRevision = saveRes?.tensorBinding?.revision ?? currentRevision + 1
+          await documents.saveDocument({
+            moduleId: api.id,
+            docKey: preview.docKey,
+            persist: async () => ({ revision: String(newRevision) }),
+          })
+          writebackPreviews.delete(preview.operationId)
+
+          const receipt: CommittedWritebackReceipt = {
+            operationId: preview.operationId,
+            ...(effectiveIdem ? { idempotencyKey: effectiveIdem } : {}),
+            newRevision,
+            value: preview.proposedValue,
+            committedAt: Date.now(),
+          }
+          committedWritebacks.set(`op:${preview.operationId}`, receipt)
+          if (effectiveIdem) {
+            committedWritebacks.set(`idem:${effectiveIdem}`, receipt)
+          }
+
+          const st = getDocMountedMap(preview.docId).get(preview.nodeId)
+          if (st && st.mode === 'live') {
+            st.cachedValue = preview.proposedValue
+            st.sourceRevision = newRevision
+            st.renderedHtml = renderCellPreviewHtml(preview.proposedValue, st.cachedCellType)
+          }
+          return {
+            ok: true,
+            committed: true,
+            deduplicated: false,
+            operationId: preview.operationId,
+            ...(effectiveIdem ? { idempotencyKey: effectiveIdem } : {}),
+            newRevision,
+            value: preview.proposedValue,
+            writesPerformed: 1,
+          }
+        })()
+
+        inFlightWritebacks.set(flightKey, runCommit)
+        try {
+          return await runCommit
+        } finally {
+          inFlightWritebacks.delete(flightKey)
         }
       }
 

@@ -67,6 +67,20 @@ const DEFAULT_ROTATION: readonly number[] = [
   -0.5, -0.433, 0.75,
 ]
 
+export const UNICHEM_TRANSIENT_CAMERA_NOTICE =
+  '3D 相机视角（旋转/缩放/平移/投影样式）仅在当前会话生效，窗口重启后将重置为默认视角，不会修改晶体源文件。'
+
+export interface UniChemCameraState {
+  readonly rotationMatrix: readonly number[]
+  readonly zoom: number
+  readonly panX: number
+  readonly panY: number
+  readonly displayStyle: UniChemDisplayStyle
+  readonly persisted: false
+  readonly modifiedInSession: boolean
+  readonly notice: string
+}
+
 interface VscodeUiHostFacade {
   getModuleMetadata(moduleId: string): {
     readonly registry: ManifestModuleRegistryEntry
@@ -168,6 +182,8 @@ export interface UniChemStateSnapshot {
   readonly displayAtomCount: number
   readonly bondCount: number
   readonly rotationMatrix: readonly number[]
+  readonly cameraState: UniChemCameraState
+  readonly transientStateNotice: string
   readonly selectedIndices: readonly number[]
   readonly measurement: UniChemMeasurementResult | null
   readonly measurementHistory: readonly UniChemMeasurementResult[]
@@ -194,6 +210,10 @@ interface IncomingViewerMessage {
   viewport?: UniChemViewport
   deltaYawRad?: number
   deltaPitchRad?: number
+  zoom?: number
+  panX?: number
+  panY?: number
+  displayStyle?: UniChemDisplayStyle
   query?: string
 }
 
@@ -682,6 +702,11 @@ export class UniChemRuntimeController {
   private bondFactor = DEFAULT_BOND_FACTOR
   private planes: ChemLatticePlaneSpec[] = []
   private rotationMatrix: number[] = [...DEFAULT_ROTATION]
+  private cameraZoom = 1
+  private cameraPanX = 0
+  private cameraPanY = 0
+  private cameraDisplayStyle: UniChemDisplayStyle = 'ball-stick'
+  private cameraModifiedInSession = false
   private center: Vec3 = [0, 0, 0]
   private boundingRadius = 5
   private selectedIndices: number[] = []
@@ -891,6 +916,7 @@ export class UniChemRuntimeController {
     }
     const r = mulMat3(rotX(deltaPitchRad), rotY(deltaYawRad))
     this.rotationMatrix = mulMat3(r, this.rotationMatrix)
+    this.cameraModifiedInSession = true
     return Object.freeze([...this.rotationMatrix])
   }
 
@@ -900,7 +926,68 @@ export class UniChemRuntimeController {
       throw new Error('旋转矩阵必须包含 9 个有限数值')
     }
     this.rotationMatrix = [...matrix]
+    this.cameraModifiedInSession = true
     return Object.freeze([...this.rotationMatrix])
+  }
+
+  public updateCameraView(input: {
+    readonly deltaYawRad?: number
+    readonly deltaPitchRad?: number
+    readonly zoom?: number
+    readonly panX?: number
+    readonly panY?: number
+    readonly displayStyle?: UniChemDisplayStyle
+  }): UniChemCameraState {
+    this.assertActive()
+    if (input.deltaYawRad !== undefined || input.deltaPitchRad !== undefined) {
+      this.rotateView(input.deltaYawRad ?? 0, input.deltaPitchRad ?? 0)
+    }
+    if (input.zoom !== undefined) {
+      if (!Number.isFinite(input.zoom) || input.zoom <= 0) {
+        throw new Error('相机缩放比例必须为正有限数值')
+      }
+      this.cameraZoom = input.zoom
+      this.cameraModifiedInSession = true
+    }
+    if (input.panX !== undefined) {
+      if (!Number.isFinite(input.panX)) throw new Error('相机平移 X 必须为有限数值')
+      this.cameraPanX = input.panX
+      this.cameraModifiedInSession = true
+    }
+    if (input.panY !== undefined) {
+      if (!Number.isFinite(input.panY)) throw new Error('相机平移 Y 必须为有限数值')
+      this.cameraPanY = input.panY
+      this.cameraModifiedInSession = true
+    }
+    if (input.displayStyle !== undefined) {
+      this.cameraDisplayStyle = input.displayStyle
+      this.cameraModifiedInSession = true
+    }
+    return this.getCameraState()
+  }
+
+  public resetCameraView(): UniChemCameraState {
+    this.assertActive()
+    this.rotationMatrix = [...DEFAULT_ROTATION]
+    this.cameraZoom = 1
+    this.cameraPanX = 0
+    this.cameraPanY = 0
+    this.cameraDisplayStyle = 'ball-stick'
+    this.cameraModifiedInSession = false
+    return this.getCameraState()
+  }
+
+  public getCameraState(): UniChemCameraState {
+    return Object.freeze({
+      rotationMatrix: Object.freeze([...this.rotationMatrix]),
+      zoom: this.cameraZoom,
+      panX: this.cameraPanX,
+      panY: this.cameraPanY,
+      displayStyle: this.cameraDisplayStyle,
+      persisted: false as const,
+      modifiedInSession: this.cameraModifiedInSession,
+      notice: UNICHEM_TRANSIENT_CAMERA_NOTICE,
+    })
   }
 
   public projectAtoms(
@@ -1182,6 +1269,8 @@ export class UniChemRuntimeController {
       displayAtomCount: this.analysis?.displayAtoms.length ?? 0,
       bondCount: this.analysis?.bonds.length ?? 0,
       rotationMatrix: Object.freeze([...this.rotationMatrix]),
+      cameraState: this.getCameraState(),
+      transientStateNotice: UNICHEM_TRANSIENT_CAMERA_NOTICE,
       selectedIndices: Object.freeze([...this.selectedIndices]),
       measurement: this.measurement,
       measurementHistory: Object.freeze([...this.measurementHistory]),
@@ -1196,6 +1285,12 @@ export class UniChemRuntimeController {
     this.sceneInitialized = false
     this.structure = null
     this.analysis = null
+    this.rotationMatrix = [...DEFAULT_ROTATION]
+    this.cameraZoom = 1
+    this.cameraPanX = 0
+    this.cameraPanY = 0
+    this.cameraDisplayStyle = 'ball-stick'
+    this.cameraModifiedInSession = false
     this.selectedIndices = []
     this.measurement = null
     this.measurementHistory = []
@@ -1431,7 +1526,12 @@ export async function setup(api: SubpluginApi): Promise<void> {
       try {
         switch (msg.type) {
           case 'ready': {
-            await wv.postMessage?.({ type: 'state', state: options.getState() })
+            await wv.postMessage?.({
+              type: 'state',
+              state: options.getState(),
+              cameraState: controller.getCameraState(),
+              transientStateNotice: UNICHEM_TRANSIENT_CAMERA_NOTICE,
+            })
             return
           }
           case 'analyze': {
@@ -1515,7 +1615,37 @@ export async function setup(api: SubpluginApi): Promise<void> {
               Number(msg.deltaYawRad ?? 0),
               Number(msg.deltaPitchRad ?? 0),
             )
-            await wv.postMessage?.({ type: 'rotation', rotationMatrix: matrix })
+            await wv.postMessage?.({
+              type: 'rotation',
+              rotationMatrix: matrix,
+              cameraState: controller.getCameraState(),
+              transientStateNotice: UNICHEM_TRANSIENT_CAMERA_NOTICE,
+            })
+            return
+          }
+          case 'updateCamera': {
+            const cameraState = controller.updateCameraView({
+              deltaYawRad: msg.deltaYawRad,
+              deltaPitchRad: msg.deltaPitchRad,
+              zoom: msg.zoom,
+              panX: msg.panX,
+              panY: msg.panY,
+              displayStyle: msg.displayStyle,
+            })
+            await wv.postMessage?.({
+              type: 'cameraState',
+              cameraState,
+              transientStateNotice: UNICHEM_TRANSIENT_CAMERA_NOTICE,
+            })
+            return
+          }
+          case 'resetCamera': {
+            const cameraState = controller.resetCameraView()
+            await wv.postMessage?.({
+              type: 'cameraState',
+              cameraState,
+              transientStateNotice: UNICHEM_TRANSIENT_CAMERA_NOTICE,
+            })
             return
           }
           case 'listFallbackAtoms': {
@@ -1585,8 +1715,12 @@ export async function setup(api: SubpluginApi): Promise<void> {
     )
     panelCleanupDisposables.set(panel, disposables)
 
-    // Render full VESTA-style 3D Crystal Studio HTML
-    panel.webview.html = renderViewerHtml(options.getState())
+    // Render full VESTA-style 3D Crystal Studio HTML with explicit non-persistent camera notice
+    const baseHtml = renderViewerHtml(options.getState())
+    const noticeBanner = `<div id="unichem-transient-camera-notice" data-union-transient-notice="unichem-camera" data-persisted="false" style="padding:6px 12px;font-size:12px;background:#263238;color:#eceff1;border-bottom:1px solid #455a64;">${UNICHEM_TRANSIENT_CAMERA_NOTICE}</div>`
+    panel.webview.html = baseHtml.includes('<body')
+      ? baseHtml.replace(/<body([^>]*)>/, `<body$1>\n${noticeBanner}`)
+      : `${noticeBanner}\n${baseHtml}`
   }
 
   const openWorkbenchWithState = (state: ViewerStatePayload): VscodeWebviewPanelLike => {
@@ -2114,6 +2248,10 @@ export async function setup(api: SubpluginApi): Promise<void> {
       readonly matrix?: readonly number[]
       readonly deltaYawRad?: number
       readonly deltaPitchRad?: number
+      readonly zoom?: number
+      readonly panX?: number
+      readonly panY?: number
+      readonly displayStyle?: UniChemDisplayStyle
       readonly sx?: number
       readonly sy?: number
       readonly viewport?: UniChemViewport
@@ -2137,6 +2275,19 @@ export async function setup(api: SubpluginApi): Promise<void> {
         return controller.setRotationMatrix(req.matrix ?? DEFAULT_ROTATION)
       case 'rotate':
         return controller.rotateView(req.deltaYawRad ?? 0, req.deltaPitchRad ?? 0)
+      case 'updateCamera':
+        return controller.updateCameraView({
+          deltaYawRad: req.deltaYawRad,
+          deltaPitchRad: req.deltaPitchRad,
+          zoom: req.zoom,
+          panX: req.panX,
+          panY: req.panY,
+          displayStyle: req.displayStyle,
+        })
+      case 'resetCamera':
+        return controller.resetCameraView()
+      case 'getCameraState':
+        return controller.getCameraState()
       case 'projectAtoms':
         return controller.projectAtoms(req.viewport)
       case 'pickAtScreen':

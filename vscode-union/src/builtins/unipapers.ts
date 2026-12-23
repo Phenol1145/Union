@@ -23,6 +23,9 @@ export const moduleId = 'unipapers'
 export const canonicalId = 'union.unipapers'
 export const PDF_VIEWER_VIEW_TYPE = 'unipapers.pdfViewer'
 
+export const UNIPAPERS_TRANSIENT_DRAFT_NOTICE =
+  '未保存的会话内批注草稿/临时覆盖层仅保留在当前阅读窗口，窗口重启或关闭后将丢失；已保存批注会持久化保留且不会修改原始 PDF 文件。'
+
 const STATE_URI = 'union-state:///unipapers/store.json'
 const STATE_MODULE_SCOPE = 'union.unipapers:state'
 
@@ -136,6 +139,7 @@ export interface PaperSelectionProvenance {
 export interface PaperAnnotationRecord {
   readonly id: string
   readonly dedupKey: string
+  readonly idempotencyKey?: string
   readonly docId: string
   readonly title: string
   readonly fsPath: string
@@ -147,6 +151,17 @@ export interface PaperAnnotationRecord {
   readonly note: string
   readonly color: string
   readonly createdAt: number
+  readonly updatedAt: number
+}
+
+export interface TransientAnnotationOverlay {
+  readonly docId: string
+  readonly page: number
+  readonly note: string
+  readonly startOffset?: number
+  readonly endOffset?: number
+  readonly persisted: false
+  readonly notice: string
   readonly updatedAt: number
 }
 
@@ -355,6 +370,7 @@ function renderPdfViewerHtml(options: {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}' ${source}; style-src 'unsafe-inline'; worker-src blob: ${source}; connect-src ${source}; font-src data: ${source}; img-src data: blob:">
 <title>${escapeHtml(options.paper.title)} · p.${options.page}</title></head>
 <body data-page="${options.page}" style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; padding: 16px;">
+  <div id="transient-state-notice" data-union-transient-notice="unipapers-draft" data-persisted="false" style="padding:8px 12px;margin-bottom:12px;border:1px solid #d4a72c;border-radius:6px;background:#fff8c5;color:#4d2d00;font-size:12px;">${escapeHtml(UNIPAPERS_TRANSIENT_DRAFT_NOTICE)}${draft ? '（当前页存在未保存临时草稿）' : ''}</div>
   <h2>${escapeHtml(options.paper.title)}</h2>
   <p>DocId: <code>${escapeHtml(options.paper.docId)}</code> | Page: <strong>${options.page} / ${options.paper.pages.length}</strong> | Path: <code>${escapeHtml(options.paper.fsPath)}</code></p>
   ${options.activeSelection && options.activeSelection.docId === options.paper.docId ? `<p>Active Selection: <code>${escapeHtml(options.activeSelection.anchor)}</code> — "${escapeHtml(options.activeSelection.selectedText)}"</p>` : ''}
@@ -387,6 +403,10 @@ export async function setup(api: SubpluginApi): Promise<void> {
   // A custom editor and a command panel can read the same PDF concurrently.
   // Unsaved notes belong only to the live panel, never to the persisted library.
   const readers = new Map<VscodeWebviewPanelLike, ReaderSession>()
+  // Session-only transient annotation overlays (non-persistent across restart).
+  const transientOverlays = new Map<string, TransientAnnotationOverlay>()
+  // Cancelled idempotency keys (strictly 0 writes if retried after cancel).
+  const cancelledIdempotencyKeys = new Set<string>()
   let storageAuthorized = true
   let customStorageFetcher:
     | (() => Promise<{
@@ -747,7 +767,17 @@ export async function setup(api: SubpluginApi): Promise<void> {
     readonly selection: PaperSelectionProvenance
     readonly note: string
     readonly color?: string
+    readonly idempotencyKey?: string
   }, refresh = true): { readonly annotation: PaperAnnotationRecord; readonly deduplicated: boolean } => {
+    const idempotencyKey = typeof input.idempotencyKey === 'string' && input.idempotencyKey.trim()
+      ? input.idempotencyKey.trim()
+      : undefined
+    if (idempotencyKey && cancelledIdempotencyKeys.has(idempotencyKey)) {
+      throw new UniPapersRuntimeError('CANCELLED', `批注操作 ${idempotencyKey} 已取消，拒绝重复写入`, {
+        idempotencyKey,
+        writesPerformed: 0,
+      })
+    }
     const cleanNote = typeof input.note === 'string' ? input.note.trim() : ''
     if (!cleanNote) {
       throw new UniPapersRuntimeError('INVALID_INPUT', '批注内容不能为空')
@@ -765,7 +795,9 @@ export async function setup(api: SubpluginApi): Promise<void> {
 
     const wsId = getWorkspaceId()
     const state = readStore(wsId)
-    const existing = state.annotations.find((a) => a.dedupKey === dedupKey)
+    const existing = state.annotations.find(
+      (a) => a.dedupKey === dedupKey || (idempotencyKey !== undefined && a.idempotencyKey === idempotencyKey),
+    )
     if (existing) {
       return { annotation: existing, deduplicated: true }
     }
@@ -774,6 +806,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
     const annotation: PaperAnnotationRecord = {
       id: `ann_${dedupKey.slice(0, 12)}`,
       dedupKey,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
       docId: paper.docId,
       title: paper.title,
       fsPath: paper.fsPath,
@@ -919,6 +952,8 @@ export async function setup(api: SubpluginApi): Promise<void> {
       }
     }
     readers.clear()
+    transientOverlays.clear()
+    cancelledIdempotencyKeys.clear()
   })
 
   function bindReader(panel: VscodeWebviewPanelLike, paper: PaperDocumentRecord) {
@@ -1380,8 +1415,45 @@ export async function setup(api: SubpluginApi): Promise<void> {
       case 'checkUniStorage': {
         return checkUniStorageAvailability()
       }
+      case 'setTransientOverlay': {
+        const docId = String(req.docId ?? state.activeDocId ?? '')
+        const page = Number(req.page ?? state.activePage ?? 1)
+        const note = typeof req.note === 'string' ? req.note : ''
+        if (!docId) throw new UniPapersRuntimeError('INVALID_INPUT', '缺少 docId')
+        const key = `${wsId}:${docId}:p${page}`
+        const overlay: TransientAnnotationOverlay = Object.freeze({
+          docId,
+          page,
+          note,
+          ...(typeof req.startOffset === 'number' ? { startOffset: req.startOffset } : {}),
+          ...(typeof req.endOffset === 'number' ? { endOffset: req.endOffset } : {}),
+          persisted: false as const,
+          notice: UNIPAPERS_TRANSIENT_DRAFT_NOTICE,
+          updatedAt: Date.now(),
+        })
+        transientOverlays.set(key, overlay)
+        return overlay
+      }
+      case 'getTransientOverlays': {
+        const docFilter = typeof req.docId === 'string' ? req.docId : undefined
+        const items = [...transientOverlays.entries()]
+          .filter(([k, v]) => k.startsWith(`${wsId}:`) && (!docFilter || v.docId === docFilter))
+          .map(([, v]) => v)
+        return {
+          persisted: false as const,
+          notice: UNIPAPERS_TRANSIENT_DRAFT_NOTICE,
+          items,
+        }
+      }
+      case 'cancelAnnotationOp': {
+        const key = typeof req.idempotencyKey === 'string' ? req.idempotencyKey.trim() : ''
+        if (!key) throw new UniPapersRuntimeError('INVALID_INPUT', '缺少 idempotencyKey')
+        cancelledIdempotencyKeys.add(key)
+        return { ok: true, cancelled: true, idempotencyKey: key, writesPerformed: 0 }
+      }
       case 'getSnapshot':
       default: {
+        const activeTransientCount = [...transientOverlays.keys()].filter((k) => k.startsWith(`${wsId}:`)).length
         return {
           moduleId,
           workspaceId: wsId,
@@ -1393,6 +1465,8 @@ export async function setup(api: SubpluginApi): Promise<void> {
           workingDir: state.workingDir,
           mountsCount: state.mounts.length,
           openPanelCount: [...readers.values()].filter(reader => reader.workspace === wsId).length,
+          transientOverlayCount: activeTransientCount,
+          transientStateNotice: UNIPAPERS_TRANSIENT_DRAFT_NOTICE,
         }
       }
     }

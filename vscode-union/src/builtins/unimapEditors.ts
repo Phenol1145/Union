@@ -192,10 +192,12 @@ export class UniMapEditors {
     const message = { __onelookCommand: true, action, payload }
     if (!editor.ready) {
       editor.pending.push(message)
-      return { ok: true, queued: true }
+      return { ok: true, queued: true, targetUri: editor.uri, targetId: editor.id }
     }
     const delivered = await editor.panel.webview.postMessage?.(message)
-    return delivered ? { ok: true, posted: true } : { ok: false, reason: 'WEBVIEW_UNAVAILABLE' }
+    return delivered
+      ? { ok: true, posted: true, targetUri: editor.uri, targetId: editor.id }
+      : { ok: false, reason: 'WEBVIEW_UNAVAILABLE' }
   }
 
   updateCatalog(typeCatalog: readonly unknown[]) {
@@ -240,8 +242,15 @@ export class UniMapEditors {
     })
     subscriptions.push(panel.onDidDispose(cleanup))
     const focus = () => {
-      if (panel.active !== false) this.#active = mermaid ? undefined : editor
-      else if (this.#active === editor) this.#active = undefined
+      if (panel.active !== false) {
+        if (this.#active && this.#active !== editor) {
+          this.#active.pending.length = 0
+        }
+        this.#active = mermaid ? undefined : editor
+      } else {
+        editor.pending.length = 0
+        if (this.#active === editor) this.#active = undefined
+      }
       this.#syncFocus()
     }
     if (!mermaid) this.#maps.add(editor)

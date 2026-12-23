@@ -47,6 +47,9 @@ import type {
 export const moduleId = 'unikeys'
 export const canonicalId = 'union.unikeys'
 
+export const UNIKEYS_TRANSIENT_STATE_NOTICE =
+  'UniKeys 当前编辑模式（Normal/Insert）、按键序列缓冲与 Hint 跳转覆盖层均为会话内临时状态，窗口重启后将重置为默认状态；已保存的快捷键方案文件保持不变。'
+
 interface VscodeUiHostFacade {
   forwardNavigation(id: string): Promise<unknown>
   getModuleMetadata(moduleId: string): {
@@ -123,7 +126,15 @@ export async function setup(api: SubpluginApi): Promise<void> {
   let vectorState: VectorState = { ...INITIAL_VECTOR_STATE }
   let hintActive = false
   let hintMachine: HintStateMachine | null = null
-  let lastAction: { readonly command: string; readonly key?: string; readonly at: number } | null = null
+  let activeFocusSnapshot: FocusSnapshot = bus.getActiveFocus()
+  let lastAction: {
+    readonly command: string
+    readonly key?: string
+    readonly focusTarget?: string
+    readonly targetPanelId?: string
+    readonly targetDocKey?: string
+    readonly at: number
+  } | null = null
 
   const ws = bus.getActiveWorkspace()
   const workspaceId = ws?.workspaceId || 'empty-window'
@@ -173,9 +184,16 @@ export async function setup(api: SubpluginApi): Promise<void> {
         when: (ctx) =>
           ctx.unikeysMode === 'normal' &&
           (ctx.focusTarget === 'editor' || ctx.focusTarget === 'webview-canvas'),
-        handler: () => {
+        handler: (ctx) => {
           setEditorMode('insert')
-          lastAction = { command: 'unikeys.enterInsertMode', key: 'i', at: Date.now() }
+          lastAction = {
+            command: 'unikeys.enterInsertMode',
+            key: 'i',
+            focusTarget: ctx.focusTarget,
+            targetPanelId: ctx.panelId ?? activeFocusSnapshot.panelId,
+            targetDocKey: ctx.docKey ?? activeFocusSnapshot.docKey,
+            at: Date.now(),
+          }
           return true
         },
       },
@@ -190,9 +208,16 @@ export async function setup(api: SubpluginApi): Promise<void> {
         when: (ctx) =>
           ctx.unikeysMode === 'insert' &&
           (ctx.focusTarget === 'editor' || ctx.focusTarget === 'webview-canvas'),
-        handler: () => {
+        handler: (ctx) => {
           setEditorMode('normal')
-          lastAction = { command: 'unikeys.enterNormalMode', key: 'escape', at: Date.now() }
+          lastAction = {
+            command: 'unikeys.enterNormalMode',
+            key: 'escape',
+            focusTarget: ctx.focusTarget,
+            targetPanelId: ctx.panelId ?? activeFocusSnapshot.panelId,
+            targetDocKey: ctx.docKey ?? activeFocusSnapshot.docKey,
+            at: Date.now(),
+          }
           return true
         },
       },
@@ -209,7 +234,14 @@ export async function setup(api: SubpluginApi): Promise<void> {
           (ctx.focusTarget === 'editor' || ctx.focusTarget === 'sidebar'),
         handler: (ctx) => {
           const cmd = ctx.focusTarget === 'sidebar' ? 'unikeys.sidebarNavDown' : 'unikeys.browse.down'
-          lastAction = { command: cmd, key: 'j', at: Date.now() }
+          lastAction = {
+            command: cmd,
+            key: 'j',
+            focusTarget: ctx.focusTarget,
+            targetPanelId: ctx.panelId ?? activeFocusSnapshot.panelId,
+            targetDocKey: ctx.docKey ?? activeFocusSnapshot.docKey,
+            at: Date.now(),
+          }
           return true
         },
       },
@@ -226,7 +258,14 @@ export async function setup(api: SubpluginApi): Promise<void> {
           (ctx.focusTarget === 'editor' || ctx.focusTarget === 'sidebar'),
         handler: (ctx) => {
           const cmd = ctx.focusTarget === 'sidebar' ? 'unikeys.sidebarNavUp' : 'unikeys.browse.up'
-          lastAction = { command: cmd, key: 'k', at: Date.now() }
+          lastAction = {
+            command: cmd,
+            key: 'k',
+            focusTarget: ctx.focusTarget,
+            targetPanelId: ctx.panelId ?? activeFocusSnapshot.panelId,
+            targetDocKey: ctx.docKey ?? activeFocusSnapshot.docKey,
+            at: Date.now(),
+          }
           return true
         },
       },
@@ -241,8 +280,15 @@ export async function setup(api: SubpluginApi): Promise<void> {
         when: (ctx) =>
           ctx.unikeysMode === 'normal' &&
           (ctx.focusTarget === 'editor' || ctx.focusTarget === 'sidebar'),
-        handler: () => {
-          lastAction = { command: 'unikeys.browse.left', key: 'h', at: Date.now() }
+        handler: (ctx) => {
+          lastAction = {
+            command: 'unikeys.browse.left',
+            key: 'h',
+            focusTarget: ctx.focusTarget,
+            targetPanelId: ctx.panelId ?? activeFocusSnapshot.panelId,
+            targetDocKey: ctx.docKey ?? activeFocusSnapshot.docKey,
+            at: Date.now(),
+          }
           return true
         },
       },
@@ -257,8 +303,15 @@ export async function setup(api: SubpluginApi): Promise<void> {
         when: (ctx) =>
           ctx.unikeysMode === 'normal' &&
           (ctx.focusTarget === 'editor' || ctx.focusTarget === 'sidebar'),
-        handler: () => {
-          lastAction = { command: 'unikeys.browse.right', key: 'l', at: Date.now() }
+        handler: (ctx) => {
+          lastAction = {
+            command: 'unikeys.browse.right',
+            key: 'l',
+            focusTarget: ctx.focusTarget,
+            targetPanelId: ctx.panelId ?? activeFocusSnapshot.panelId,
+            targetDocKey: ctx.docKey ?? activeFocusSnapshot.docKey,
+            at: Date.now(),
+          }
           return true
         },
       },
@@ -271,9 +324,16 @@ export async function setup(api: SubpluginApi): Promise<void> {
         allowInTableEditing: false,
         commandId: 'unikeys.hintJump',
         when: (ctx) => ctx.unikeysMode !== 'disabled' && ctx.focusTarget === 'editor',
-        handler: () => {
+        handler: (ctx) => {
           hintActive = true
-          lastAction = { command: 'unikeys.hintJump', key: 'alt+j', at: Date.now() }
+          lastAction = {
+            command: 'unikeys.hintJump',
+            key: 'alt+j',
+            focusTarget: ctx.focusTarget,
+            targetPanelId: ctx.panelId ?? activeFocusSnapshot.panelId,
+            targetDocKey: ctx.docKey ?? activeFocusSnapshot.docKey,
+            at: Date.now(),
+          }
           return true
         },
       },
@@ -288,8 +348,15 @@ export async function setup(api: SubpluginApi): Promise<void> {
         when: (ctx) =>
           ctx.unikeysMode !== 'disabled' &&
           (ctx.focusTarget === 'editor' || ctx.focusTarget === 'webview-canvas'),
-        handler: () => {
-          lastAction = { command: 'unikeys.leader', key: 'alt+u', at: Date.now() }
+        handler: (ctx) => {
+          lastAction = {
+            command: 'unikeys.leader',
+            key: 'alt+u',
+            focusTarget: ctx.focusTarget,
+            targetPanelId: ctx.panelId ?? activeFocusSnapshot.panelId,
+            targetDocKey: ctx.docKey ?? activeFocusSnapshot.docKey,
+            at: Date.now(),
+          }
           return true
         },
       },
@@ -314,6 +381,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
 
   disposables.push(
     bus.subscribeFocus(api.id, (focus) => {
+      activeFocusSnapshot = focus
       if (focus.unikeysMode === 'normal' || focus.unikeysMode === 'insert') {
         editorMode = focus.unikeysMode
       }
@@ -359,10 +427,14 @@ export async function setup(api: SubpluginApi): Promise<void> {
   }
 
   const renderStudioHtml = (): string => {
+    const noticeBanner = `<div id="unikeys-transient-notice" data-union-transient-notice="unikeys-session" data-persisted="false" style="padding:8px 12px;margin:8px 12px;border:1px solid #d4a72c;border-radius:6px;background:#fff8c5;color:#4d2d00;font-size:12px;">${escapeHtml(UNIKEYS_TRANSIENT_STATE_NOTICE)}</div>`
     try {
       const editorHtmlPath = resolveConfinedMedia('media/editor.html')
       if (fs.existsSync(editorHtmlPath)) {
-        return fs.readFileSync(editorHtmlPath, 'utf8')
+        const raw = fs.readFileSync(editorHtmlPath, 'utf8')
+        return raw.includes('<body')
+          ? raw.replace(/<body([^>]*)>/, `<body$1>\n${noticeBanner}`)
+          : `${noticeBanner}\n${raw}`
       }
     } catch {
       // Fall back to safe inline studio summary if media/editor.html is not staged in synthetic test root.
@@ -379,6 +451,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
 </head>
 <body style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; padding: 16px;">
   <h2>UniKeys Shortcuts Studio</h2>
+  ${noticeBanner}
   <p>Isolated keybindings config: <code>${escapeHtml(currentKeybindingsPath)}</code></p>
   <p>Mode: <strong>${escapeHtml(editorMode)}</strong></p>
   <ul>${presetItems}</ul>
@@ -719,15 +792,19 @@ export async function setup(api: SubpluginApi): Promise<void> {
     switch (req.action) {
       case 'resolveResource':
         return resolveConfinedMedia(req.relPath ?? 'media/editor.html')
-      case 'resolveKeyPress':
+      case 'resolveKeyPress': {
+        const liveFocus = bus.getActiveFocus()
         return keybindingsSvc.resolveKeyPress(
           req.ctx ?? {
-            focusTarget: bus.getActiveFocus().target,
-            isComposing: bus.getActiveFocus().isComposing,
+            focusTarget: liveFocus.target,
+            isComposing: liveFocus.isComposing,
             unikeysMode: editorMode,
+            panelId: liveFocus.panelId,
+            docKey: liveFocus.docKey,
           },
           req.press ?? { key: 'i' },
         )
+      }
       case 'detectConflicts': {
         const profile = req.profile ?? BUILTIN_PRESETS[req.preset ?? 'vim-navigation']!
         return detectKeybindingConflicts(req.existingJsonc ?? '[]', profile.keybindings)
@@ -744,6 +821,16 @@ export async function setup(api: SubpluginApi): Promise<void> {
           disposed,
           mode: editorMode,
           hintActive,
+          capturing: sequenceEngine.capturing,
+          activeFocus: activeFocusSnapshot,
+          transientStateNotice: UNIKEYS_TRANSIENT_STATE_NOTICE,
+          transientState: {
+            persisted: false as const,
+            mode: editorMode,
+            hintActive,
+            capturing: sequenceEngine.capturing,
+            notice: UNIKEYS_TRANSIENT_STATE_NOTICE,
+          },
           keybindingsPath: currentKeybindingsPath,
           lastAction,
           registeredBindingsCount: keybindingHandles.length,
