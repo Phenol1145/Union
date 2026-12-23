@@ -257,8 +257,12 @@ function sanitizeDiagnostic(text) {
   if (typeof text !== 'string') return ''
   return text
     .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/(https?:\/\/)([^:@/\s]+):([^@/\s]+)@/gi, '$1[REDACTED]:[REDACTED]@')
+    .replace(/(\/#)[A-Za-z0-9._~-]{12,}/g, '$1[REDACTED]')
     .replace(/(#[A-Za-z0-9_-]{20,})/g, '#[REDACTED]')
-    .replace(/("(?:secret|token|authorization|password)"\s*:\s*)"[^"]*"/gi, '$1"[REDACTED]"')
+    .replace(/([?&](?:token|access_token|secret|password|auth|api_key|apiKey|key|nonce)=)[^&\s"'#]+/gi, '$1[REDACTED]')
+    .replace(/("(?:secret|token|authorization|password|remoteToken|apiKey|accessToken)"\s*:\s*)"[^"]*"/gi, '$1"[REDACTED]"')
+    .replace(/\b(token|secret|password|remoteToken|api_key|apiKey|access_token)=([^\s"',;}\]]+)/gi, '$1=[REDACTED]')
 }
 
 function recoveryHint(code) {
@@ -307,6 +311,17 @@ function recoveryHint(code) {
       return "Graphical display or browser is unavailable. Run './unigateway quickstart --cli' or './unigateway quickstart --wizard' for terminal onboarding."
     case 'MISSING_CONFIRMATION':
       return 'No changes were applied. Re-run with --yes (or --dry-run to preview) to proceed.'
+    case 'DISK_SPACE_INSUFFICIENT':
+    case 'ENOSPC':
+      return 'Insufficient disk space or quota limit reached. Free space or select another --state-dir and retry.'
+    case 'REMOTE_UNREACHABLE':
+      return 'Remote UniGateway endpoint is unreachable or returned an error. Verify endpoint health/network and retry.'
+    case 'NETWORK_UNAVAILABLE':
+      return 'Network source is unavailable. Restore connectivity or provide a verified offline bundle via --bundle.'
+    case 'INSTALL_INTERRUPTED':
+      return 'Onboarding was interrupted; inspect checkpoint state and re-run with --resume --yes to continue.'
+    case 'RESUME_CONFLICT':
+      return 'Onboarding checkpoint is missing, tampered, or mismatched. Start fresh in a new --state-dir or inspect state.'
     default:
       return undefined
   }
@@ -967,6 +982,7 @@ async function runQuickstart({ stateDir, configFile, port, rpcPort, withUi, uiIn
       daemon: daemonResult ?? {
         running: true,
         instanceId: currentStatus.instanceId,
+        pid: currentStatus.pid,
         mode: currentStatus.mode,
         uiAttached: currentStatus.uiAttached,
         origin: currentStatus.origin,

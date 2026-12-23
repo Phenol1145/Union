@@ -717,7 +717,10 @@ export async function startGuiOnboardingServer({
       }
 
       if (pathname === '/api/probe-remote') {
-        const verified = await verifyRemoteEndpoint(body.remoteTarget, { fetchImpl: hooks.fetchImpl })
+        const verified = await verifyRemoteEndpoint(body.remoteTarget, {
+          fetchImpl: hooks.fetchImpl,
+          timeoutMs: hooks.remoteTimeoutMs,
+        })
         return sendJson(res, 200, { ok: true, remoteTarget: verified })
       }
 
@@ -796,7 +799,10 @@ export async function startGuiOnboardingServer({
 
         let verifiedRemoteTarget
         if (body.journey === 'remote-attach' && body.remoteTarget) {
-          verifiedRemoteTarget = await verifyRemoteEndpoint(body.remoteTarget, { fetchImpl: hooks.fetchImpl })
+          verifiedRemoteTarget = await verifyRemoteEndpoint(body.remoteTarget, {
+            fetchImpl: hooks.fetchImpl,
+            timeoutMs: hooks.remoteTimeoutMs,
+          })
         }
 
         const selectionBase = resolveProfileAndCombination({
@@ -1009,6 +1015,7 @@ export async function startGuiOnboardingServer({
           activeSession = transitionOnboardingState(activeSession, 'cancel', {}, now())
         }
         pendingPlans.clear()
+        stagedBundles.clear()
         return sendJson(res, 200, {
           ok: true,
           cancelled: true,
@@ -1092,6 +1099,9 @@ export async function startGuiOnboardingServer({
       return st.running ? await getDaemonStatus(activeStateDir) : null
     },
     async close({ stopWorkbench = true } = {}) {
+      stagedBundles.clear()
+      pendingPlans.clear()
+      sessions.clear()
       if (stopWorkbench && activeWorkbenchServer) {
         await activeWorkbenchServer.close()
         activeWorkbenchServer = null

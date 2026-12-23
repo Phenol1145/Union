@@ -34,6 +34,7 @@ import {
   ensurePrivateDir,
   getDaemonStatus,
   startDaemon,
+  stopDaemon,
   writePrivateJsonAtomic,
 } from './daemon.mjs'
 import { requestConsole } from './server.mjs'
@@ -68,8 +69,12 @@ export function sanitizeText(text) {
   if (typeof text !== 'string') return ''
   return text
     .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/(https?:\/\/)([^:@/\s]+):([^@/\s]+)@/gi, '$1[REDACTED]:[REDACTED]@')
+    .replace(/(\/#)[A-Za-z0-9._~-]{12,}/g, '$1[REDACTED]')
     .replace(/(#[A-Za-z0-9_-]{20,})/g, '#[REDACTED]')
-    .replace(/("(?:secret|token|authorization|password|remoteToken)"\s*:\s*)"[^"]*"/gi, '$1"[REDACTED]"')
+    .replace(/([?&](?:token|access_token|secret|password|auth|api_key|apiKey|key|nonce)=)[^&\s"'#]+/gi, '$1[REDACTED]')
+    .replace(/("(?:secret|token|authorization|password|remoteToken|apiKey|accessToken)"\s*:\s*)"[^"]*"/gi, '$1"[REDACTED]"')
+    .replace(/\b(token|secret|password|remoteToken|api_key|apiKey|access_token)=([^\s"',;}\]]+)/gi, '$1=[REDACTED]')
 }
 
 export function resolveHomePath(rawPath) {
@@ -125,6 +130,21 @@ function writePrivateOnboardingJson(filePath, payload) {
   writePrivateJsonAtomic(filePath, payload)
   if (process.platform !== 'win32') {
     chmodSync(filePath, 0o600)
+  }
+}
+
+function cleanupTempStagingFiles(rootDir) {
+  for (const dir of [rootDir, join(rootDir, 'packages')]) {
+    if (!existsSync(dir)) continue
+    try {
+      for (const entry of readdirSync(dir)) {
+        if (entry.startsWith('.tmp-')) {
+          removeIfPresent(join(dir, entry))
+        }
+      }
+    } catch {
+      /* ignore cleanup errors */
+    }
   }
 }
 
@@ -237,13 +257,31 @@ function hasBinaryOnPath(binName, env = process.env) {
 }
 
 export function mapErrorToOnboardingError(error, defaultCode = 'INSTALL_INTERRUPTED', path = 'onboarding') {
-  if (error instanceof OnboardingContractError) return error
-  const rawCode = error?.code
+  if (error instanceof OnboardingContractError) {
+    const cleanMsg = sanitizeText(error.message)
+    if (cleanMsg !== error.message) {
+      return new OnboardingContractError(error.code, error.path || path, cleanMsg)
+    }
+    return error
+  }
+  const rawCode = error?.code ?? error?.cause?.code
+  const errorName = error?.name
+  if (rawCode === 'CANCELLED') {
+    return Object.assign(new Error(sanitizeText(error?.message || '已取消安装，未保留半成品状态')), {
+      code: 'CANCELLED',
+      cancelled: true,
+      path,
+    })
+  }
   if (rawCode === 'ENOENT' && path.includes('bundle')) {
     return new OnboardingContractError('UNVERIFIED_ARTIFACT', path, '离线包或目标文件不存在')
   }
-  if (rawCode === 'ENOSPC' || rawCode === 'DISK_SPACE_INSUFFICIENT') {
-    return new OnboardingContractError('DISK_SPACE_INSUFFICIENT', path)
+  if (rawCode === 'ENOSPC' || rawCode === 'EDQUOT' || rawCode === 'DISK_SPACE_INSUFFICIENT') {
+    return new OnboardingContractError(
+      'DISK_SPACE_INSUFFICIENT',
+      path,
+      '磁盘空间或配额不足 (ENOSPC): 请释放可用空间或更换更大容量的状态目录后重试',
+    )
   }
   if (rawCode === 'EACCES' || rawCode === 'EPERM' || rawCode === 'UNSAFE_STATE') {
     return new OnboardingContractError('PERMISSION_DENIED', path, sanitizeText(error?.message))
@@ -270,9 +308,22 @@ export function mapErrorToOnboardingError(error, defaultCode = 'INSTALL_INTERRUP
   if (rawCode === 'SOURCE_FAILED' || rawCode === 'ENOTFOUND' || rawCode === 'NETWORK_UNAVAILABLE') {
     return new OnboardingContractError('NETWORK_UNAVAILABLE', path, sanitizeText(error?.message))
   }
-  if (rawCode === 'ECONNREFUSED' || rawCode === 'ETIMEDOUT' || rawCode === 'UNREACHABLE' || rawCode === 'REMOTE_UNREACHABLE') {
+  if (
+    rawCode === 'ECONNREFUSED' ||
+    rawCode === 'ECONNRESET' ||
+    rawCode === 'EPIPE' ||
+    rawCode === 'ETIMEDOUT' ||
+    rawCode === 'UND_ERR_SOCKET' ||
+    rawCode === 'UND_ERR_CLOSED' ||
+    rawCode === 'UND_ERR_HEADERS_TIMEOUT' ||
+    rawCode === 'UND_ERR_BODY_TIMEOUT' ||
+    rawCode === 'UNREACHABLE' ||
+    rawCode === 'REMOTE_UNREACHABLE' ||
+    errorName === 'TimeoutError' ||
+    errorName === 'AbortError'
+  ) {
     return new OnboardingContractError(
-      path.includes('remote') ? 'REMOTE_UNREACHABLE' : defaultCode,
+      path.includes('remote') ? 'REMOTE_UNREACHABLE' : 'NETWORK_UNAVAILABLE',
       path,
       sanitizeText(error?.message),
     )
@@ -748,7 +799,7 @@ export async function detectOnboardingEnvironment({
   }
 }
 
-export async function verifyRemoteEndpoint(remoteTarget, { fetchImpl = fetch } = {}) {
+export async function verifyRemoteEndpoint(remoteTarget, { fetchImpl = fetch, timeoutMs = 3000 } = {}) {
   if (!remoteTarget || typeof remoteTarget !== 'object') {
     throw new OnboardingContractError('INVALID_ONBOARDING_INPUT', 'remoteTarget', '缺少远端连接配置')
   }
@@ -762,24 +813,40 @@ export async function verifyRemoteEndpoint(remoteTarget, { fetchImpl = fetch } =
   } catch {
     throw new OnboardingContractError('INVALID_ONBOARDING_INPUT', 'remoteTarget.endpointUrl', '远端 URL 非法')
   }
+  if (parsedUrl.username || parsedUrl.password) {
+    throw new OnboardingContractError('INVALID_ONBOARDING_INPUT', 'remoteTarget.endpointUrl', '远端 URL 不允许包含明文凭据')
+  }
   const isLoopback = ['127.0.0.1', 'localhost', '[::1]'].includes(parsedUrl.hostname)
   if (parsedUrl.protocol !== 'https:' && !(parsedUrl.protocol === 'http:' && isLoopback)) {
     throw new OnboardingContractError('UNVERIFIED_ARTIFACT', 'remoteTarget.endpointUrl', '非本机回环地址必须使用 HTTPS')
   }
+  const normalizedUrl = `${parsedUrl.origin}${parsedUrl.pathname}`.replace(/\/$/, '')
 
   try {
-    const res = await fetchImpl(new URL('/health', parsedUrl).toString(), {
+    const res = await fetchImpl(new URL('/health', parsedUrl.origin).toString(), {
       method: 'GET',
       redirect: 'error',
-      signal: AbortSignal.timeout(3000),
+      signal: AbortSignal.timeout(timeoutMs),
     })
     if (!res.ok) {
       throw new OnboardingContractError('REMOTE_UNREACHABLE', 'remoteTarget.endpointUrl', `远端健康检查返回 HTTP ${res.status}`)
     }
-    const data = await res.json()
+    let data
+    try {
+      data = await res.json()
+    } catch (parseErr) {
+      throw new OnboardingContractError(
+        'REMOTE_UNREACHABLE',
+        'remoteTarget.endpointUrl',
+        `远端健康检查响应中断或 JSON 无效: ${sanitizeText(parseErr?.message)}`,
+      )
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data) || data.ok === false || data.status === 'error') {
+      throw new OnboardingContractError('REMOTE_UNREACHABLE', 'remoteTarget.endpointUrl', '远端健康检查返回异常载荷')
+    }
     return {
       remoteId,
-      endpointUrl: parsedUrl.toString().replace(/\/$/, ''),
+      endpointUrl: normalizedUrl,
       reachable: true,
       tlsVerified: parsedUrl.protocol === 'https:' ? (remoteTarget.tlsVerified !== false) : true,
       apiVersion: data?.apiVersion ?? 1,
@@ -869,15 +936,24 @@ export async function applyOnboardingPlan({
   const paths = onboardingPaths(plan.installPath)
   const executedSteps = []
   const skippedSteps = []
+  const writeJson = typeof hooks.writeJson === 'function' ? hooks.writeJson : writePrivateOnboardingJson
+  let startedDaemonThisRun = false
+  let createdRuntimeConfigThisRun = false
+
+  const assertNotCancelled = step => {
+    if (hooks.signal?.aborted) {
+      throw Object.assign(new Error(`引导已在步骤 ${step} 前取消`), { code: 'CANCELLED' })
+    }
+  }
 
   const saveCheckpoint = (sess) => {
     // Only write checkpoint once prepare-dirs has created the private directory or if stateDir already exists
     if (existsSync(paths.root)) {
       const cp = createOnboardingCheckpoint(sess, now())
-      writePrivateOnboardingJson(paths.checkpointFile, cp)
+      writeJson(paths.checkpointFile, cp)
       if (context.resumePayload) {
         // Persist sanitized resume metadata without any secrets or tokens
-        writePrivateOnboardingJson(paths.resumeContextFile, {
+        writeJson(paths.resumeContextFile, {
           schemaVersion: ONBOARDING_SCHEMA_VERSION,
           plan,
           bundlePath: context.bundlePath ? resolve(context.bundlePath) : undefined,
@@ -911,15 +987,20 @@ export async function applyOnboardingPlan({
         continue
       }
 
+      assertNotCancelled(step)
+
       if (hooks.faultBeforeStep === step) {
         throw new OnboardingContractError('INSTALL_INTERRUPTED', `apply.${step}`, `模拟在步骤 ${step} 前发生中断`)
       }
 
-      hooks.onStepStart?.(step, STEP_LABELS[step])
+      await hooks.onStepStart?.(step, STEP_LABELS[step])
 
       if (step === 'verify-source') {
         if (plan.journey === 'remote-attach' && context.remoteTarget) {
-          remoteProbeResult = await verifyRemoteEndpoint(context.remoteTarget, { fetchImpl: hooks.fetchImpl })
+          remoteProbeResult = await verifyRemoteEndpoint(context.remoteTarget, {
+            fetchImpl: hooks.fetchImpl,
+            timeoutMs: hooks.remoteTimeoutMs,
+          })
         }
         if (engineIds.length > 0 && context.bundlePath) {
           await verifyBundleArtifacts(context.bundlePath, context.config?.keys ?? {}, engineIds)
@@ -983,7 +1064,8 @@ export async function applyOnboardingPlan({
                   bundlePath: context.bundlePath,
                   remoteTarget: context.remoteTarget,
                 })
-                writePrivateOnboardingJson(paths.runtimeConfigFile, sanitizedCfg)
+                writeJson(paths.runtimeConfigFile, sanitizedCfg)
+                createdRuntimeConfigThisRun = true
                 effectiveConfigFile = paths.runtimeConfigFile
               }
               daemonInfo = await startDaemon({
@@ -994,6 +1076,7 @@ export async function applyOnboardingPlan({
                 rpcPort: context.rpcPort,
                 ...(context.daemonEntrypoint ? { entrypoint: context.daemonEntrypoint } : {}),
               })
+              startedDaemonThisRun = true
             } else {
               daemonInfo = await getDaemonStatus(paths.root)
             }
@@ -1049,7 +1132,7 @@ export async function applyOnboardingPlan({
             }
           }
         }
-        writePrivateOnboardingJson(paths.stateFile, {
+        writeJson(paths.stateFile, {
           schemaVersion: ONBOARDING_SCHEMA_VERSION,
           completed: false,
           instanceId: daemonInfo?.instanceId ?? plan.instanceId,
@@ -1064,7 +1147,10 @@ export async function applyOnboardingPlan({
         })
       } else if (step === 'probe-health') {
         if (plan.journey === 'remote-attach' && context.remoteTarget && !daemonInfo) {
-          remoteProbeResult = await verifyRemoteEndpoint(context.remoteTarget, { fetchImpl: hooks.fetchImpl })
+          remoteProbeResult = await verifyRemoteEndpoint(context.remoteTarget, {
+            fetchImpl: hooks.fetchImpl,
+            timeoutMs: hooks.remoteTimeoutMs,
+          })
           healthResult = {
             status: 'ready',
             serviceOnline: true,
@@ -1100,7 +1186,7 @@ export async function applyOnboardingPlan({
       executedSteps.push(step)
       current = transitionOnboardingState(current, 'step-progress', { step }, now())
       saveCheckpoint(current)
-      hooks.onStepComplete?.(step)
+      await hooks.onStepComplete?.(step)
 
       if (hooks.faultAfterStep === step) {
         throw new OnboardingContractError('INSTALL_INTERRUPTED', `apply.${step}`, `模拟在步骤 ${step} 后发生崩溃中断`)
@@ -1122,9 +1208,33 @@ export async function applyOnboardingPlan({
     }
   } catch (error) {
     const mapped = mapErrorToOnboardingError(error, 'INSTALL_INTERRUPTED', 'apply')
+    if (mapped.code === 'CANCELLED' || mapped.code === 'DISK_SPACE_INSUFFICIENT') {
+      cleanupTempStagingFiles(paths.root)
+      if (startedDaemonThisRun) {
+        try {
+          await stopDaemon(paths.root)
+        } catch {
+          /* ignore stop errors during fault/cancel cleanup */
+        }
+      }
+      if (mapped.code === 'CANCELLED') {
+        removeIfPresent(paths.checkpointFile)
+        removeIfPresent(paths.resumeContextFile)
+        if (createdRuntimeConfigThisRun) {
+          removeIfPresent(paths.runtimeConfigFile)
+        }
+      }
+    }
     if (current.state === 'applying') {
-      current = transitionOnboardingState(current, 'fail', { errorCode: mapped.code }, now())
-      saveCheckpoint(current)
+      const failCode = mapped.code === 'CANCELLED' ? 'INSTALL_INTERRUPTED' : mapped.code
+      current = transitionOnboardingState(current, 'fail', { errorCode: failCode }, now())
+      if (mapped.code !== 'CANCELLED') {
+        try {
+          saveCheckpoint(current)
+        } catch {
+          /* disk may be full (ENOSPC); never mask the primary onboarding error */
+        }
+      }
     }
     mapped.onboardingSession = current
     mapped.executedSteps = executedSteps
@@ -1260,7 +1370,10 @@ export async function verifyFirstResult({
     }
 
     if (plan.journey === 'remote-attach' && context.remoteTarget && !daemonState.running) {
-      const remoteRes = await verifyRemoteEndpoint(context.remoteTarget, { fetchImpl: hooks.fetchImpl })
+      const remoteRes = await verifyRemoteEndpoint(context.remoteTarget, {
+        fetchImpl: hooks.fetchImpl,
+        timeoutMs: hooks.remoteTimeoutMs,
+      })
       serviceOnline = Boolean(remoteRes.reachable)
       sampleOperation = {
         executed: true,
@@ -2136,7 +2249,10 @@ export async function runNonInteractiveOnboarding({
   let journey = 'fresh-install'
   if (remoteTarget) {
     journey = 'remote-attach'
-    verifiedRemoteTarget = await verifyRemoteEndpoint(remoteTarget, { fetchImpl: hooks.fetchImpl })
+    verifiedRemoteTarget = await verifyRemoteEndpoint(remoteTarget, {
+      fetchImpl: hooks.fetchImpl,
+      timeoutMs: hooks.remoteTimeoutMs,
+    })
   } else if (attachExisting) {
     journey = 'attach-existing'
   } else if (detection.snapshot.existingGatewayRunning || detection.snapshot.installedComponentIds.length > 0) {
