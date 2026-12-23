@@ -1,8 +1,95 @@
 import * as vscode from 'vscode'
+import {
+  getActiveDynamicGatewayProcessCount,
+  shutdownDynamicGateway,
+} from './host/dynamicGateway.js'
 import { SingleHostKernel } from './host/kernel.js'
 import type { SingleHostPublicApi, VscodeHostAdapter } from './host/types.js'
 
+export { getActiveDynamicGatewayProcessCount }
+export const DEFAULT_DEACTIVATE_TIMEOUT_MS = 3_500
+const MIN_DEACTIVATE_TIMEOUT_MS = 50
+const MAX_DEACTIVATE_TIMEOUT_MS = 10_000
+
 let activeKernel: SingleHostKernel | undefined
+let activeTeardown: Promise<void> | undefined
+
+function safeDispose(disposable: { dispose(): unknown } | undefined): void {
+  if (!disposable) return
+  try {
+    disposable.dispose()
+  } catch {
+    // Never allow a single VS Code listener disposal error to abort teardown.
+  }
+}
+
+function clampDeactivateTimeout(timeoutMs?: number): number {
+  const raw = typeof timeoutMs === 'number' && Number.isFinite(timeoutMs)
+    ? timeoutMs
+    : DEFAULT_DEACTIVATE_TIMEOUT_MS
+  return Math.min(MAX_DEACTIVATE_TIMEOUT_MS, Math.max(MIN_DEACTIVATE_TIMEOUT_MS, Math.trunc(raw)))
+}
+
+function flushDirtyDocumentDrafts(kernel: SingleHostKernel): number {
+  let flushed = 0
+  try {
+    const { bus, drafts } = kernel.getPublicApi().frontendServices
+    for (const doc of bus.listDocuments()) {
+      if (!doc.dirty) continue
+      try {
+        const scope = {
+          workspaceId: doc.workspaceId,
+          docKey: doc.docKey,
+          moduleId: doc.ownerModuleId || 'union.host',
+          kind: 'document' as const,
+        }
+        const existing = drafts.readDraft<{ readonly content?: string }>(scope)
+        if (
+          !existing ||
+          existing.payload?.content !== doc.content ||
+          existing.baseDocVersion !== doc.version
+        ) {
+          drafts.saveDraft(
+            scope,
+            { content: doc.content, uri: doc.uri },
+            { baseDocVersion: doc.version, baseRevision: doc.revision },
+          )
+          flushed += 1
+        }
+      } catch {
+        // Best-effort draft preservation per document; never block host exit.
+      }
+    }
+  } catch {
+    // Kernel or frontendServices may already be partially torn down.
+  }
+  return flushed
+}
+
+async function withBoundedTimeout(work: Promise<void>, timeoutMs: number): Promise<void> {
+  const settledWork = work.catch(() => {})
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      settledWork,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs)
+      }),
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+async function teardownKernel(kernel: SingleHostKernel, timeoutMs: number): Promise<void> {
+  flushDirtyDocumentDrafts(kernel)
+  const gatewayGraceMs = Math.min(500, timeoutMs)
+  const work = Promise.allSettled([
+    shutdownDynamicGateway({ timeoutMs: gatewayGraceMs }),
+    kernel.dispose(),
+  ]).then(() => undefined)
+  await withBoundedTimeout(work, timeoutMs)
+}
 
 function createRealVscodeAdapter(context: vscode.ExtensionContext): VscodeHostAdapter {
   const pkgJson = (context.extension.packageJSON ?? {}) as { readonly version?: string }
@@ -74,7 +161,12 @@ function createRealVscodeAdapter(context: vscode.ExtensionContext): VscodeHostAd
     onDidChangeDocument(listener) {
       const update = vscode.workspace.onDidChangeTextDocument?.(({ document }) => listener(document))
       const save = vscode.workspace.onDidSaveTextDocument?.(listener)
-      return { dispose() { update?.dispose(); save?.dispose() } }
+      return {
+        dispose() {
+          safeDispose(update)
+          safeDispose(save)
+        },
+      }
     },
     onDidCloseDocument(listener) {
       return vscode.workspace.onDidCloseTextDocument?.(listener) ?? { dispose() {} }
@@ -104,26 +196,57 @@ function createRealVscodeAdapter(context: vscode.ExtensionContext): VscodeHostAd
 }
 
 export async function activate(context: vscode.ExtensionContext): Promise<SingleHostPublicApi> {
+  if (activeKernel || activeTeardown) {
+    await deactivate()
+  }
+
   const adapter = createRealVscodeAdapter(context)
   // The kernel derives the default from globalStoragePath and only opens an
   // existing registry. Passing it explicitly would create SQLite on activation.
   const kernel = new SingleHostKernel({ adapter })
   activeKernel = kernel
 
-  await kernel.start()
+  try {
+    await kernel.start()
+  } catch (err) {
+    if (activeKernel === kernel) {
+      await deactivate()
+    }
+    throw err
+  }
+
   context.subscriptions.push({
     dispose: () => {
-      void kernel.dispose()
+      if (activeKernel === kernel) {
+        void deactivate().catch(() => {})
+      }
     },
   })
 
   return kernel.getPublicApi()
 }
 
-export async function deactivate(): Promise<void> {
-  if (activeKernel) {
-    const kernel = activeKernel
-    activeKernel = undefined
-    await kernel.dispose()
+export async function deactivate(options?: { readonly timeoutMs?: number }): Promise<void> {
+  if (activeTeardown) {
+    return activeTeardown
   }
+
+  const timeoutMs = clampDeactivateTimeout(options?.timeoutMs)
+  if (!activeKernel) {
+    await withBoundedTimeout(
+      shutdownDynamicGateway({ timeoutMs: Math.min(500, timeoutMs) }),
+      timeoutMs,
+    )
+    return
+  }
+
+  const kernel = activeKernel
+  activeKernel = undefined
+  const teardown = teardownKernel(kernel, timeoutMs).finally(() => {
+    if (activeTeardown === teardown) {
+      activeTeardown = undefined
+    }
+  })
+  activeTeardown = teardown
+  return teardown
 }

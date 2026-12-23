@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -21,6 +21,104 @@ function error(code: string, detail = '') {
 
 function requireSafe(ok: unknown): asserts ok {
   if (!ok) throw error('DYNAMIC_RUNTIME_UNAVAILABLE', hint)
+}
+
+const DEFAULT_SHUTDOWN_GRACE_MS = 500
+const MIN_SHUTDOWN_GRACE_MS = 50
+const MAX_SHUTDOWN_GRACE_MS = 5_000
+
+const activeChildren = new Set<ChildProcess>()
+const activeControllers = new Set<AbortController>()
+let shutdownGeneration = 0
+
+function isChildAlive(child: ChildProcess): boolean {
+  return child.exitCode === null && child.signalCode === null
+}
+
+function destroyChildStreams(child: ChildProcess): void {
+  for (const stream of [child.stdin, child.stdout, child.stderr]) {
+    try {
+      stream?.destroy()
+    } catch {
+      // Ignore stream teardown errors during host exit.
+    }
+  }
+}
+
+export function getActiveDynamicGatewayProcessCount(): number {
+  return activeChildren.size
+}
+
+export async function shutdownDynamicGateway(options: { readonly timeoutMs?: number } = {}): Promise<void> {
+  shutdownGeneration += 1
+  for (const controller of [...activeControllers]) {
+    try {
+      controller.abort()
+    } catch {
+      // Ignore abort listener errors during shutdown.
+    }
+  }
+  activeControllers.clear()
+
+  const children = [...activeChildren]
+  if (children.length === 0) return
+
+  const rawTimeout = options.timeoutMs ?? DEFAULT_SHUTDOWN_GRACE_MS
+  const graceMs = Math.min(MAX_SHUTDOWN_GRACE_MS, Math.max(MIN_SHUTDOWN_GRACE_MS, Math.trunc(rawTimeout)))
+
+  const waitForAll = Promise.all(
+    children.map(
+      (child) =>
+        new Promise<void>((resolve) => {
+          if (!isChildAlive(child)) {
+            activeChildren.delete(child)
+            resolve()
+            return
+          }
+          const done = () => {
+            child.off('exit', done)
+            child.off('close', done)
+            child.off('error', done)
+            activeChildren.delete(child)
+            resolve()
+          }
+          child.once('exit', done)
+          child.once('close', done)
+          child.once('error', done)
+          destroyChildStreams(child)
+          try {
+            child.kill('SIGTERM')
+          } catch {
+            done()
+          }
+        }),
+    ),
+  ).then(() => undefined)
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      waitForAll,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          for (const child of children) {
+            if (isChildAlive(child)) {
+              destroyChildStreams(child)
+              try {
+                child.kill('SIGKILL')
+              } catch {
+                // Process may have exited between check and SIGKILL.
+              }
+            }
+            activeChildren.delete(child)
+          }
+          resolve()
+        }, graceMs)
+      }),
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
 }
 
 // Cache by file identity, not by path alone. Never search PATH or read workspace settings.
@@ -68,24 +166,60 @@ async function resolveWorker() {
 
 export async function callDynamicGateway(root: string, request: Record<string,unknown>, signal?: AbortSignal): Promise<Response> {
   if (signal?.aborted) throw error('CANCELLED')
+  const generation = shutdownGeneration
   const {node, worker} = await resolveWorker()
-  if (signal?.aborted) throw error('CANCELLED')
+  if (signal?.aborted || generation !== shutdownGeneration) throw error('CANCELLED')
   const input = JSON.stringify({...request,root,protocol:1})
   const env: NodeJS.ProcessEnv = {ELECTRON_RUN_AS_NODE:'1'}
   if (process.platform === 'win32') env.SystemRoot = process.env.SystemRoot
+
+  const callController = new AbortController()
+  activeControllers.add(callController)
+  const onCallerAbort = () => callController.abort()
+  signal?.addEventListener('abort', onCallerAbort, {once:true})
+
   return new Promise((resolve,reject) => {
+    let settled = false
+    const cleanup = (child?: ChildProcess) => {
+      activeControllers.delete(callController)
+      signal?.removeEventListener('abort', onCallerAbort)
+      if (child) activeChildren.delete(child)
+    }
+    const finishReject = (err: Error, child?: ChildProcess) => {
+      if (settled) return
+      settled = true
+      cleanup(child)
+      reject(err)
+    }
+    const finishResolve = (reply: Response, child?: ChildProcess) => {
+      if (settled) return
+      settled = true
+      cleanup(child)
+      resolve(reply)
+    }
+
     const child = execFile(node,[worker],{
-      cwd:dirname(worker), env, windowsHide:true, signal, timeout:60_000, maxBuffer:16 * 1024 ** 2,
+      cwd:dirname(worker), env, windowsHide:true, signal:callController.signal, timeout:60_000, maxBuffer:16 * 1024 ** 2,
     }, (failure,stdout) => {
-      if (failure) return reject(signal?.aborted ? error('CANCELLED') : error('DYNAMIC_RUNTIME_UNAVAILABLE',hint))
+      if (failure) {
+        const cancelled = Boolean(signal?.aborted || callController.signal.aborted)
+        return finishReject(cancelled ? error('CANCELLED') : error('DYNAMIC_RUNTIME_UNAVAILABLE',hint), child)
+      }
       try {
         const reply: Response = JSON.parse(stdout)
         if (reply.protocol !== 1) throw error('INVALID_RESPONSE')
-        if (reply.ok !== true) return reject(error(reply.error || 'INVALID_RESPONSE'))
+        if (reply.ok !== true) return finishReject(error(reply.error || 'INVALID_RESPONSE'), child)
         if (!Array.isArray(reply.entries)) throw error('INVALID_RESPONSE')
-        resolve(reply)
-      } catch { reject(error('INVALID_RESPONSE')) }
+        finishResolve(reply, child)
+      } catch {
+        finishReject(error('INVALID_RESPONSE'), child)
+      }
     })
+    activeChildren.add(child)
+    const onChildEnded = () => { activeChildren.delete(child) }
+    child.once('exit', onChildEnded)
+    child.once('close', onChildEnded)
+    child.on('error', () => { activeChildren.delete(child) })
     // The exit callback owns errors, including a worker closing stdin early.
     child.stdin?.on('error', () => {})
     child.stdin?.end(input)
