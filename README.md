@@ -9,11 +9,13 @@ Union 把资料检索、表格、思维导图、文献批注、间隔复习和�
 
 **项目哲学**　让思考和工作尽可能简单。一条公式在表格里写一次，就能从导图引用。交给别人时，把内容一起放进文件里，收件人无需连接你的资料库。
 
-[下载 2.0.0](https://github.com/Phenol1145/Union/releases/tag/v2.0.0) · [架构与功能](https://github.com/Phenol1145/Union/wiki/Architecture-and-Features) · [使用指南 Wiki](https://github.com/Phenol1145/Union/wiki) · [反馈问题或建议](https://github.com/Phenol1145/Union/issues/new/choose) · [协作守则](COLLABORATION.md)
+[下载稳定版 2.0.0（Latest）](https://github.com/Phenol1145/Union/releases/tag/v2.0.0) · [架构与功能](https://github.com/Phenol1145/Union/wiki/Architecture-and-Features) · [使用指南 Wiki](https://github.com/Phenol1145/Union/wiki) · [反馈问题或建议](https://github.com/Phenol1145/Union/issues/new/choose) · [协作守则](COLLABORATION.md)
+
+**独立试用 [2.1.0-rc.1](https://github.com/Phenol1145/Union/releases/tag/v2.1.0-rc.1)**　仅限 Apple Silicon Mac（macOS arm64）。请按[试用与回退指南](https://github.com/Phenol1145/Union/wiki/RC-2.1.0-rc.1)使用单独的配置目录和文档副本，保留现有安装。下方安装及构建步骤仍适用于稳定版 2.0.0。
 
 **写在前面**　我是个大学生，Union 是我和 AI 一起做的。平时靠课余时间慢慢改，写代码也还在摸索，所以请别期待频繁的更新或特别精巧的代码。[聊聊我和 AI 是怎么开发 Union 的](https://github.com/Phenol1145/Union/wiki/How-Union-Is-Built)。
 
-> **选择源码版本**　`release/union-2` 是集成分支。复现发行版时请使用 [v2.0.0 标签](https://github.com/Phenol1145/Union/tree/v2.0.0)。
+> **选择源码版本**　`release/union-2` 是集成分支。复现稳定版时请使用 [v2.0.0 标签](https://github.com/Phenol1145/Union/tree/v2.0.0)。
 
 ## 安装 Union 2.0.0
 
@@ -33,9 +35,11 @@ UniGateway 在本机管理两个可分别安装的后端。UniDataEngine 负责�
 
 **[Union 2.1 里程碑](https://github.com/Phenol1145/Union/milestone/2)**　进度见[实现总览 #63](https://github.com/Phenol1145/Union/issues/63)、[独立验收 #64](https://github.com/Phenol1145/Union/issues/64)及 [Wiki 路线图](https://github.com/Phenol1145/Union/wiki/Roadmap)。
 
-- 用户将能在 [UniGateway 首次引导](https://github.com/Phenol1145/Union/issues/112)中选择[纯命令行](https://github.com/Phenol1145/Union/issues/98)、[网关管理 UI](https://github.com/Phenol1145/Union/issues/99)、[Union 独立工作台](https://github.com/Phenol1145/Union/issues/110)或同时安装两个界面。管理界面负责软件包、授权和健康检查。工作台延续 OneLook 的独立应用定位，让用户无需 VS Code 或管理界面也能编辑文档、使用各个模块。
-- 在 **VS Code** 中，计划用一个 Union 扩展按需加载 18 个子插件，保留原有工作区和用户的启用选择。
-- [平台适配](https://github.com/Phenol1145/Union/issues/113)计划覆盖 macOS、Windows 和 Linux。[GitHub Actions](https://github.com/Phenol1145/Union/issues/114) 先建立基本功能测试，分为引擎本体与插件两个子组，随后接入性能和安全测试。
+- 在 [UniGateway 首次引导](https://github.com/Phenol1145/Union/issues/112)中可选择[纯命令行](https://github.com/Phenol1145/Union/issues/98)、[网关管理 UI](https://github.com/Phenol1145/Union/issues/99)、[Union 独立工作台](https://github.com/Phenol1145/Union/issues/110)或同时安装两个界面。管理界面负责软件包、授权和健康检查。工作台延续 OneLook 的独立应用定位，让用户无需 VS Code 或管理界面也能编辑文档、使用各个模块。
+- 在 **VS Code** 中，候选版用一个 Union 扩展按需加载 18 个子插件。试用时请使用单独的配置和扩展目录。
+- [平台适配](https://github.com/Phenol1145/Union/issues/113)按平台分别验收。Intel Mac、Windows 和 Linux 桌面不在本次 RC 试用范围内。[GitHub Actions](https://github.com/Phenol1145/Union/issues/114) 按引擎本体、插件、性能和安全分组记录结果。
+
+**[2.1.1 维护版](https://github.com/Phenol1145/Union/milestone/5)**　跟踪非阻断问题及其复验。按[发行规则](docs/guide/release-policy.md)，RC 发布后继续验收 2.1 正式版。
 
 **[Union 2.2 里程碑](https://github.com/Phenol1145/Union/milestone/1)**　2.1 交付并通过验收后，计划推进下列工作，发布日期待定。
 
@@ -46,6 +50,8 @@ UniGateway 在本机管理两个可分别安装的后端。UniDataEngine 负责�
 **[Union 2.3 里程碑](https://github.com/Phenol1145/Union/milestone/3)**　2.2 交付并通过验收后，计划推进[便携主库与证明内核](https://github.com/Phenol1145/Union/wiki/Portable-Library)。在个人云盘、移动硬盘或 U 盘上先读索引，再按需取回 GraphDB、TensorDB 和证明分片。用户可扩展 Lean 规则，也可为每个库选择独立的默认内核。进度见[实现 #195](https://github.com/Phenol1145/Union/issues/195)和[验收 #196](https://github.com/Phenol1145/Union/issues/196)。
 
 **[Union 2.4 里程碑](https://github.com/Phenol1145/Union/milestone/4)**　2.3 交付并通过验收后，计划推进[分布式工作流与计算资源管理](https://github.com/Phenol1145/Union/wiki/Distributed-Workflows)。先打通本地与 SSH 工作站的计算和写回，再接入远端 UniFlowEngine 和 Slurm。受理、计算完成和入库分别确认，断线后不自动重跑。[Gemini 实现 #228](https://github.com/Phenol1145/Union/issues/228) · [GPT 独立验收 #229](https://github.com/Phenol1145/Union/issues/229)。
+
+Gemini 负责快速开发和首轮自测，GPT / Codex 负责独立验收、修复与复测。维护者决定发行范围和时间。
 
 欢迎[提交 Issue](https://github.com/Phenol1145/Union/issues/new/choose) 反馈故障和需求，也可在[已有议题](https://github.com/Phenol1145/Union/issues)补充复现方法。**目前仅仓库协作者可提交 Pull Request，暂不接受外部 PR。** 反馈前请移除私人文档、令牌和一次性登录链接。详见[反馈指南](CONTRIBUTING.md)。
 
