@@ -12,7 +12,7 @@
 
 > **v2.0.0 19-VSIX 基线与 v2.1 单宿主/独立工作台的边界**：
 > - `vscode-union/package.json` 在 v2.0.0 基线中作为 `extensionPack` 聚合 13 个成员模块（另有 5 个独立模块 `unichem`、`unidata`、`uniidentity`、`uniskills`、`unitime`），共 18 个功能模块 + 1 个聚合包（19 VSIX）。
-> - `plugin-integration.test.mjs` 对照 `scripts/platform/single-host/v2-inventory.json` 校验该 18+1 基线、352+ 声明命令无重复及各模块多入口覆盖；`#65` 单宿主合并（`#79`/`#80`）与 `#110` 独立工作台 18 模块全迁移（`#125`–`#133`）将按波次渐进接入本门禁。
+> - `plugin-integration.test.mjs` 对照 `scripts/platform/single-host/v2-inventory.json` 核对该 18+1 基线与各模块入口。v2.0.0 记录 352 条声明命令。当前构建移除了 UniData 的旧索引重建命令，测试逐项检查其余 351 条命令归属原模块、没有重复注册，并确认已移除的命令未重新出现。
 
 ## 18 个功能模块与多入口映射矩阵
 

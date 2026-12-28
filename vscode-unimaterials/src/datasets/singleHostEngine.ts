@@ -6,6 +6,7 @@ import {
     CATEGORY_CONFIG, DATASET_CATEGORIES, PRIMARY_DB_CATEGORIES, deriveUniqueDatasetName,
     extractDatasetId, isDatasetCategory, newDatasetPayload, type DatasetCategory,
 } from './datasetModel'
+import { listVisibleDatasets } from './legacyVaultIndex.js'
 import { buildDynamicsHtml } from './dynamicsHtml'
 import { buildEditorHtml, editorKindOf } from './editorHtml'
 import { buildQueryConsoleHtml } from './queryConsoleHtml'
@@ -646,9 +647,7 @@ export class DatasetRuntimeController {
             if (!window?.showQuickPick) return reject('NO_DATASET_SELECTED')
             const items = []
             for (const group of category ? [category] : DATASET_CATEGORIES) {
-                for (const value of await client.dataset.list({ category: group })) {
-                    if (!value || typeof value !== 'object') continue
-                    const item = value as Record<string, unknown>
+                for (const item of await listVisibleDatasets(client.dataset, group)) {
                     const key = extractDatasetId(item)
                     if (key) items.push({ id: key, category: group,
                         label: String(item.name || item.title || key), description: group + '/' + key })
@@ -685,9 +684,7 @@ export class DatasetRuntimeController {
             if (current && create) return reject('DATASET_EXISTS')
             if (!current && rename) return reject('DATASET_NOT_FOUND')
             const taken = new Set<string>()
-            for (const value of await client.dataset.list({ category })) {
-                if (!value || typeof value !== 'object') continue
-                const item = value as Record<string, unknown>
+            for (const item of await listVisibleDatasets(client.dataset, category)) {
                 if (extractDatasetId(item) !== id) taken.add(String(item.name || item.title || ''))
             }
             name = deriveUniqueDatasetName(desired.trim(), taken)

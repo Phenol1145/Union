@@ -8,6 +8,8 @@ All rehearsals run in isolated temporary directories (`0o700`, isolated `HOME`, 
 
 ## 1. Candidate Build & Provenance
 
+This section records the original candidate and its measurements. For a new build, the [current manifest](single-host-manifest.md) has 351 commands, 338 source menu items and 327 generated command palette entries.
+
 | Artifact / Metadata | Value / Digest |
 | --- | --- |
 | Candidate VSIX | `vscode-union/dist/union.union-2.1.0.vsix` (`2,124,537` bytes, `vsce 3.9.2` offline `--no-dependencies`) |

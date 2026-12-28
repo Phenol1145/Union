@@ -1,4 +1,5 @@
 import * as crypto from 'crypto'
+import { listVisibleDatasets, listVisibleFolders } from './legacyVaultIndex.js'
 import * as vscode from 'vscode'
 import { GatewayClientError } from '@uni/gateway-client'
 import { gatewayClient } from '../gateway'
@@ -16,7 +17,7 @@ import {
  * （Phase 5 唯一权威真相源：KernelDatasetStore = <vaultRoot>/.unimap/kernels.db +
  * Pointer Kernel `unidataset://<category>/<id>` / `unidataset://folder/<folderId>`；
  * 单项打开/刷新优先走 O(1) `dataset.read`，旧版本服务端平滑降级 `dataset.list` 过滤）。
- * 顶部渲染虚拟文件夹（系统 .sort 索引库 + 用户自建分组），其下为分类节点。
+ * 顶部渲染用户虚拟分组，其下为分类节点。
  */
 
 import {
@@ -27,9 +28,7 @@ export * from './datasetModel'
 
 /** 列出分类下全部数据集（dataset.list 返回完整 JSON 载荷） */
 export async function listDatasets(category: DatasetCategory): Promise<Array<Record<string, unknown>>> {
-    const items = await gatewayClient().dataset.list({ category })
-    if (!Array.isArray(items)) return []
-    return items.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
+    return listVisibleDatasets(gatewayClient().dataset, category)
 }
 
 /** 最小单项读取与列表接口（便于单元测试注入验证 O(1) read 与旧版服务端降级） */
@@ -176,7 +175,7 @@ export interface LegacyArchiveGroupNode {
     items: DatasetItemNode[]
 }
 
-/** 虚拟文件夹节点（系统 .sort 或用户自建） */
+/** 虚拟文件夹节点 */
 export interface VirtualFolderNode {
     kind: 'virtualFolder'
     id: string
@@ -261,7 +260,7 @@ export interface SidebarRootDeps {
 
 /**
  * 收集侧边栏根节点（纯函数可注入依赖，便于单元测试）：
- * 1. 虚拟文件夹 / 视图分组（.sort 索引 & 用户自建 DB 分组）
+ * 1. 用户自建的虚拟文件夹 / 视图分组
  * 2. 主数据库分类（TableDB + GraphDB）
  * 3. 旧非数据库桶（literature / web / materials / docs / code / mixed）：
  *    不作为顶层同级分类展示；仅当至少存在 1 条旧桶数据时，在底部追加单个折叠节点
@@ -315,7 +314,7 @@ export async function collectSidebarRootNodes(deps?: SidebarRootDeps): Promise<D
 
 /**
  * 侧边栏「UniData (TableDB & GraphDB)」树视图 Provider：
- * 根层级 = 虚拟文件夹（.sort 索引库 + 用户自建分组）+ TableDB + GraphDB +（按需）折叠旧桶归档。
+ * 根层级 = 用户虚拟分组+ TableDB + GraphDB +（按需）折叠旧桶归档。
  */
 export class DatasetsView implements vscode.TreeDataProvider<DatasetNode> {
     private readonly _onDidChange = new vscode.EventEmitter<void>()
@@ -365,12 +364,10 @@ export class DatasetsView implements vscode.TreeDataProvider<DatasetNode> {
                     ? vscode.TreeItemCollapsibleState.Expanded
                     : vscode.TreeItemCollapsibleState.Collapsed,
             )
-            item.iconPath = new vscode.ThemeIcon(element.system ? 'archive' : 'symbol-folder')
-            item.description = element.system ? 'Vault 索引库' : element.count > 0 ? `(${element.count})` : ''
-            item.contextValue = element.system ? 'unidataset.sortFolder' : 'unidataset.virtualFolder'
-            item.tooltip = element.system
-                ? `${element.name}（系统虚拟文件夹：与 Vault 同名的 TableDB + GraphDB 索引，共 ${element.count} 项）`
-                : `${element.name}（虚拟文件夹，共 ${element.count} 项）`
+            item.iconPath = new vscode.ThemeIcon('symbol-folder')
+            item.description = element.count > 0 ? `(${element.count})` : ''
+            item.contextValue = 'unidataset.virtualFolder'
+            item.tooltip = `${element.name}（虚拟文件夹，共 ${element.count} 项）`
             return item
         }
 
@@ -507,8 +504,7 @@ export interface RemoteVirtualFolder {
 export async function listVirtualFolderNodes(): Promise<VirtualFolderNode[]> {
     let folders: RemoteVirtualFolder[]
     try {
-        const res = await gatewayClient().dataset.listVirtualFolders({})
-        folders = Array.isArray(res?.folders) ? res.folders : []
+        folders = await listVisibleFolders(gatewayClient().dataset)
     } catch {
         return []
     }
@@ -519,7 +515,6 @@ export async function listVirtualFolderNodes(): Promise<VirtualFolderNode[]> {
         system: f.system === true,
         count: Array.isArray(f.items) ? f.items.length : 0,
     }))
-    // .sort 系统文件夹始终排最前，用户文件夹按名称排序
     nodes.sort((a, b) => Number(b.system) - Number(a.system) || a.name.localeCompare(b.name))
     return nodes
 }
@@ -528,8 +523,8 @@ export async function listVirtualFolderNodes(): Promise<VirtualFolderNode[]> {
 export async function listVirtualFolderItems(folder: VirtualFolderNode): Promise<VirtualFolderItemNode[]> {
     let target: RemoteVirtualFolder | undefined
     try {
-        const res = await gatewayClient().dataset.listVirtualFolders({})
-        target = (Array.isArray(res?.folders) ? res.folders : []).find(f => f.id === folder.id)
+        const folders = await listVisibleFolders(gatewayClient().dataset)
+        target = folders.find(f => f.id === folder.id)
     } catch {
         return []
     }
@@ -673,7 +668,6 @@ export async function createVirtualFolderDialog(): Promise<RemoteVirtualFolder |
         validateInput: val => {
             const trimmed = val.trim()
             if (!trimmed) return '虚拟文件夹名称不能为空'
-            if (trimmed === '.sort') return '.sort 为系统保留文件夹'
             if (/[/\\:\0]/.test(trimmed)) return '名称包含非法字符'
             return undefined
         },
@@ -698,8 +692,7 @@ export async function assignVirtualFolderDialog(node?: AssignableItemNode): Prom
 
     let folders: RemoteVirtualFolder[]
     try {
-        const res = await gatewayClient().dataset.listVirtualFolders({})
-        folders = Array.isArray(res?.folders) ? res.folders : []
+        folders = await listVisibleFolders(gatewayClient().dataset)
     } catch (err) {
         void vscode.window.showWarningMessage(`UniData：读取虚拟文件夹失败——${err instanceof Error ? err.message : String(err)}`)
         return false

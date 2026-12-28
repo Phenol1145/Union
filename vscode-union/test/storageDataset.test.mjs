@@ -300,7 +300,7 @@ test('1. single-module vs co-enabled vs runtime toggle command ownership (10 sha
   assert.deepEqual(ownershipCo.exclusiveAliases, ['unidataset.newDataset'])
   assert.equal(ownershipCo.declaredCommandsCount, 41)
 
-  // Activate UniData: zero duplicate registration, UniData owns all 20 unidataset.* commands
+  // Activate UniData: zero duplicate registration, UniData owns all 19 unidataset.* commands
   const udRefresh = await adapter1.executeCommand('unidataset.refresh')
   assert.equal(udRefresh.ok, true)
   assert.equal(udRefresh.moduleId, 'unidata')
@@ -962,4 +962,55 @@ test('#73: dataset actions ask the live webview for edits, persist typed cells a
   assert.deepEqual(reopened.value.snapshot.rows[0].cellTypes, data.rows[0].cellTypes)
   const conflict = await adapter.executeCommand('unistorage.newDataset', { ...options, id, name: 'no overwrite' })
   assert.equal(conflict.value.ok, false)
+})
+
+test('dataset pickers omit only owned legacy indices and keep user names, ordering and both system tables', async () => {
+  const { outputFiles } = await esbuild.build({
+    entryPoints: [path.join(repoRoot, 'vscode-unimaterials/src/datasets/singleHostEngine.ts')],
+    write: false, bundle: true, platform: 'node', format: 'cjs', external: ['vscode'],
+  })
+  const picks = []
+  const vscode = { window: { showQuickPick: async entries => { picks.push(entries); return undefined } } }
+  const mod = { exports: {} }
+  vm.compileFunction(outputFiles[0].text, ['module', 'require'])(mod, id => id === 'vscode' ? vscode : req(id))
+  const { DatasetRuntimeController } = mod.exports
+  for (const shortId of ['unidata', 'unistorage']) {
+    const controller = new DatasetRuntimeController({
+      shortId, api: { id: 'union.' + shortId, hostService: () => ({ getModule: () => null }) },
+    })
+    for (const category of ['tables', 'graphs']) {
+      const prefix = category === 'tables' ? 'sort_table_' : 'sort_graph_'
+      const retired = { id: prefix + 'demo', name: 'Demo', virtualFolder: '.sort' }
+      const users = [
+        { id: 'custom', name: '.sort' },
+        { id: prefix + 'notes', name: 'Notes', virtualFolder: '.sort' },
+        { id: prefix + 'other', name: 'Other' },
+        { id: 'vault_files', name: 'Files' },
+        { id: 'vault_plugin_mounts', name: 'Mounts' },
+      ]
+      const values = [users[0], retired, ...users.slice(1)]
+      const folders = [{ id: '.sort', system: true, items: [retired, users[2]].map(({ id }) => ({ id, category })) }]
+      let unavailable = false
+      const data = {
+        list: async () => values,
+        listVirtualFolders: async () => {
+          if (unavailable) throw new Error('METHOD_NOT_FOUND')
+          return { folders }
+        },
+        read: async () => ({ id: 'rename', name: 'Before' }),
+        save: async () => {},
+      }
+      controller.getGatewayClient = () => ({ dataset: data })
+      const command = shortId === 'unidata' ? 'unidataset' : 'unistorage'
+      await controller.editorCommand(command + '.openDataset', { category })
+      assert.deepEqual(picks.pop().map(item => item.id), users.map(item => item.id))
+      const rename = await controller.editorCommand(command + '.renameDatasetItem', {
+        category, id: 'rename', newName: 'Demo',
+      })
+      assert.equal(rename.name, 'Demo', 'hidden system indices should not reserve user-facing names')
+      unavailable = true
+      await controller.editorCommand(command + '.openDataset', { category })
+      assert.deepEqual(picks.pop().map(item => item.id), values.map(item => item.id), 'missing evidence must preserve visible user data')
+    }
+  }
 })

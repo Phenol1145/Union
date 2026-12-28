@@ -13,7 +13,7 @@ UniData（`union.unidata` v0.3.1）是 Union 统一生产力操作系统中面�
 - **UniOffice 伴侣桥接**：TableDB 编辑器内嵌协议徽标（`unidataset://tables/<id>`），支持一键复制 **`:::live-table`** 活块引用粘贴至 `.udoc` / `.md`，以及一键生成标准 OOXML `.xlsx` 文件落盘 `productRoot` 并直接在 UniOffice 中打开；
 - **GraphDB（有向箭图与动力学网络）**：固定列表格数据库编辑器（`[节点表] | [边表] | [类型定义]`）与独立动力学模拟视图（`unidataset.openDynamics`）；
 - **SQL / openCypher 查询控制台**：`unidata.queryConsole` 面板支持只读 SQL（`SELECT` / `WITH` / `EXPLAIN`）与 openCypher（`MATCH ... RETURN ...`）双模式切换、快捷示例查询、结果表呈现，以及一键将查询结果存为 TableDB 或复制 UniOffice 活块引用；
-- **聚焦侧边栏与旧桶安全迁出**：侧边栏仅展示虚拟文件夹（`.sort` 索引及用户 DB 分组）、`TableDB` 与 `GraphDB`；仅当旧桶（`literature` / `web` / `materials` / `docs` / `code` / `mixed`）仍存在存量数据时在底部显示单个折叠节点「旧桶归档（已迁至 UniMaterials）」，可只读检视或一键迁移至 UniMaterials；
+- **聚焦侧边栏与旧桶安全迁出**：侧边栏仅展示用户虚拟分组、`TableDB` 与 `GraphDB`；仅当旧桶（`literature` / `web` / `materials` / `docs` / `code` / `mixed`）仍存在存量数据时在底部显示单个折叠节点「旧桶归档（已迁至 UniMaterials）」，可只读检视或一键迁移至 UniMaterials；
 - **实时双向同步与零配置连接**：`autoSync` 防抖自动同步 + 跨客户端 WS 热刷新；经 `@uni/gateway-client` 自动发现活跃 UniEngine Server。
 
 ---

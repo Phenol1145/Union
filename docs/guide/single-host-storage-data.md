@@ -15,11 +15,13 @@ Instead of probing `vscode.extensions.getExtension('union.unidata')` (which fail
 | UniStorage / UniMaterials | 41 `unistorage.*` & `unimaterials.*` commands | `unistorage` | `unistorage` | Disabled (`MODULE_DISABLED`) |
 | Exclusive runtime alias | `unidataset.newDataset` -> `unistorage.newDataset` | `unistorage` | `unistorage` | Disabled (`unistorage` exclusive) |
 | 10 shared `unidataset.*` commands | `openDataset`, `openQueryConsole`, `createDatasetItem`, `refresh`, `openDynamics`, `renameDatasetItem`, `deleteDatasetItem`, `saveDatasetItem`, `reloadDatasetItem`, `exportTableToUniOffice` | `unidata` | `unistorage` (forwards to `unistorage.*`) | `unidata` |
-| 10 UniData-exclusive commands | `migrateToUniMaterials`, `checkServer`, `setServerUrl`, `syncZotero`, `importFolderAsVault`, `createVirtualFolder`, `rebuildVaultIndex`, `assignVirtualFolder`, `queryPointer`, `decomposePointer` | `unidata` | Disabled | `unidata` |
+| 9 UniData-exclusive commands | `migrateToUniMaterials`, `checkServer`, `setServerUrl`, `syncZotero`, `importFolderAsVault`, `createVirtualFolder`, `assignVirtualFolder`, `queryPointer`, `decomposePointer` | `unidata` | Disabled | `unidata` |
 
 - **Zero Duplicate Registration**: When both modules are enabled, `unistorage` yields all 10 shared `unidataset.*` slots in `union.commands` before `unidata` registers them.
 - **Runtime Toggle**: Disabling `unidata` disposes its `union.commands` registrations first and notifies the per-host coordinator so an active `unistorage` immediately reclaims the 10 shared commands; re-enabling `unidata` triggers `unistorage` to yield them cleanly.
 - **Standalone Compatibility**: `vscode-unimaterials/src/datasetAliases.ts` checks `union.union`'s single-host capability API first when present and falls back to `vscode.extensions.getExtension('union.unidata')` in standalone multi-extension mode.
+
+UniStorage lists two system tables, `vault_files` and `vault_plugin_mounts`. The host still shows user-created tables and graphs in their existing order. Both modules omit legacy generated indices from dataset pickers and name checks only when the payload marker, the exact generated ID and the system folder membership agree. If the gateway cannot confirm ownership, the item stays visible. Filtering does not edit or delete stored data.
 
 ## 3. TableDB Editing, KaTeX, Code Cells & Stable Cell References
 

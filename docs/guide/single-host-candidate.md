@@ -2,7 +2,7 @@
 
 Covers issue [**#96**](https://github.com/Phenol1145/Union/issues/96) (parent epic [#70](https://github.com/Phenol1145/Union/issues/70), independent acceptance [#76](https://github.com/Phenol1145/Union/issues/76)), building the single offline `union.union` (`2.1.0`) candidate VSIX bundling all 18 real migrated built-in subplugins (`#84–#91`, `#93–#95`).
 
-## 1. Build Provenance, Inventory Parity & Archive Hygiene
+## 1. Build Provenance, Inventory Reconciliation & Archive Hygiene
 
 - **Builder**: `vscode-union/scripts/build-vsix.mjs` (invokes `scripts/platform/single-host/synthesize-manifest.mjs`, `esbuild 0.25.12`, and locked `@vscode/vsce 3.9.2` in an isolated staging directory; preserves `vscode-union/package.json` and `scripts/platform/vsix/pack.py` intact for the legacy `basic/plugins` `test_pack.py` contract).
 - **Toolchain & Lockfile**:
@@ -10,9 +10,9 @@ Covers issue [**#96**](https://github.com/Phenol1145/Union/issues/96) (parent ep
   - `pnpm`: `11.23.0` (`pnpm-lock.yaml` SHA-256: `dcd4031d6ad52fd53e35b517ca6eda04dba85d5f8c998d1731810ba22cac3f62`, recorded as provenance in `vsix-build-report.json` and never bundled inside the `.vsix`)
   - `vsce`: `3.9.2` (offline `--no-dependencies`)
   - `v2-inventory.json`: `payloadSha256 = a031e09927b226def651f0b065bb7839c6a3175c6e66f6e60c2e3ee7aeac2c34` (`v2.0.0` @ `eb591d9d827809bdcde2fe52616fee65a1194c87`)
-- **`v2-inventory.json` Parity (`deltas === 0` across all 11 dimensions)**:
+- **Current build**. The [manifest reconciliation](single-host-manifest.md) accounts for the retired UniData index command and its two menus. All 11 adjusted count deltas must be zero.
   - `18` real migrated builtin modules (`13` former pack members + `5` former standalone modules, zero `_skeleton` stubs)
-  - `352` commands, `340` source menu items (+ `328` synthesized `commandPalette` enablement gates), `86` keybindings, `33` views, `23` viewContainers, `8` customEditors, `61` configuration properties, `14` languages, `11` grammars (`10` unique `scopeName`s), `1` submenu
+  - `351` commands, `338` source menu items (+ `327` synthesized `commandPalette` enablement gates), `86` keybindings, `33` views, `23` viewContainers, `8` customEditors, `61` configuration properties, `14` languages, `11` grammars (`10` unique `scopeName`s), `1` submenu
 - **Notices, Licenses & Runtime Assets Included Inside VSIX**:
   - `extension/LICENSE` (`MIT License`, Uni- Family Authors)
   - `extension/THIRD_PARTY_NOTICES.md`
@@ -29,6 +29,8 @@ In `vscode-union/src/host/kernel.ts` (`SingleHostKernel.setModuleEnabled`), disa
 `setModuleEnabled` now transitions every disabled target in `frontendServices.modules` via `disableModule(..., { cascade })` when its state is not already `'disabled'`, ensuring `union.capabilities.getModule(canonicalId)` immediately returns `{ state: 'disabled', enabled: false }` and `hasCapability(...)` returns `false` without loading the module (`loadCount === 0`).
 
 ## 3. Isolated VS Code 1.151.1 E2E & All-18 Activation Matrix
+
+The following historical run predates the removal of the index command. New runs check for 351 commands.
 
 Executed in isolated `VS Code 1.151.1` (`macOS arm64`, fresh `--user-data-dir`, `--extensions-dir`, `HOME`, `TMPDIR`, `--use-inmemory-secretstorage`, `--use-mock-keychain`, `--proxy-server=http://127.0.0.1:1`):
 

@@ -4,16 +4,12 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
-  SORT_FOLDER_ID,
   VIRTUAL_FOLDERS_FILE,
-  ensureVaultSortIndex,
   importFolderAsVault,
   readVirtualFolders,
   scanVaultStructure,
-  sortGraphId,
-  sortTableId,
-  vaultSlug,
 } from '../dist/dataset/vaultIndex.js';
+import { syncDatasetDbFiles } from '../dist/dataset/dbFiles.js';
 import { CANONICAL_PLUGIN_ZONES } from '../dist/storage/zones.js';
 import { KernelDatasetStore } from '../dist/dataset/store.js';
 import { createEngineKernels } from '../dist/kernels/index.js';
@@ -47,21 +43,7 @@ async function seedVault(root: string): Promise<void> {
   );
 }
 
-describe('vaultIndex：slug 与 id 派生', () => {
-  it('vaultSlug 保留中日韩与字母数字，折叠分隔符', () => {
-    assert.equal(vaultSlug('My Vault'), 'my_vault');
-    assert.equal(vaultSlug('知识库 2026'), '知识库_2026');
-    assert.equal(vaultSlug('!!!'), 'vault');
-  });
-
-  it('sortTableId / sortGraphId 确定性派生', () => {
-    assert.equal(sortTableId('My Vault'), 'sort_table_my_vault');
-    assert.equal(sortGraphId('My Vault'), 'sort_graph_my_vault');
-    assert.equal(sortTableId('知识库'), sortTableId('知识库'));
-  });
-});
-
-describe('vaultIndex：扫描与 .sort 索引', () => {
+describe('vaultIndex：扫描与旧目录兼容', () => {
   let root = '';
 
   before(async () => {
@@ -87,93 +69,76 @@ describe('vaultIndex：扫描与 .sort 索引', () => {
     assert.equal(dbs[0]!.name, 'Zotero 文献库');
   });
 
-  it('ensureVaultSortIndex：建立 .sort + 同名 TableDB + GraphDB 并互相链接', async () => {
-    const result = await ensureVaultSortIndex(root, '测试库');
-    assert.equal(result.vaultName, '测试库');
-    assert.equal(result.tableId, sortTableId('测试库'));
-    assert.equal(result.graphId, sortGraphId('测试库'));
-    // folder(3) + map(2) + db(1) = 6 项
-    assert.equal(result.indexedItems, 6);
-
-    const { folders } = await readVirtualFolders(root);
-    const sort = folders.find(f => f.id === SORT_FOLDER_ID);
-    assert.ok(sort, '应存在 .sort 系统虚拟文件夹');
-    assert.equal(sort!.system, true);
-    assert.ok(sort!.items.some(it => it.category === 'tables' && it.id === result.tableId));
-    assert.ok(sort!.items.some(it => it.category === 'graphs' && it.id === result.graphId));
-
+  it('旧派生表和图只从目录退役，原件、按 ID 与指针引用、用户分组仍可用', async () => {
     const kernels = createEngineKernels({
-      dbPath: path.join(root, '.unimap', 'kernels.db'),
-      vaultRoot: root,
+      dbPath: path.join(root, '.unimap', 'kernels.db'), vaultRoot: root,
     });
     try {
       const store = new KernelDatasetStore(kernels);
-      const table = store.read('tables', result.tableId) as Record<string, any>;
-      assert.ok(table, 'TableDB 应保存在 DB Kernel');
-      assert.equal(table.name, '测试库');
-      assert.equal(table.virtualFolder, '.sort');
-      assert.deepEqual(
-        table.columns.map((c: any) => c.name),
-        ['名称', '类型', '路径', '分类', '更新时间']
-      );
-      assert.equal(table.rows.length, 6);
-      const rowOf = (p: string) => table.rows.find((r: any) => r.cells.path === p);
-      assert.equal(rowOf('项目')!.cells.kind, 'folder');
-      assert.equal(rowOf('总览.um')!.cells.kind, 'map');
-      assert.equal(rowOf('unidataset://literature/papers')!.cells.kind, 'db');
-      assert.equal(rowOf('unidataset://literature/papers')!.cells.category, 'literature');
+      const table = { id: 'sort_table_old_vault', name: 'Old Vault', virtualFolder: '.sort',
+        columns: [{ id: 'name', name: '名称' }], rows: [{ id: 'r1', cells: { name: '手工保留' } }] };
+      const graph = { id: 'sort_graph_old_vault', name: 'Old Vault', virtualFolder: '.sort',
+        nodes: [{ id: 'vault', label: 'Old Vault' }], edges: [] };
+      const refs = [{ category: 'tables', id: table.id }, { category: 'graphs', id: graph.id }];
+      const oldId = store.save('tables', table.id, table, { skipFileMirror: true }).pointerId;
+      store.save('graphs', graph.id, graph, { skipFileMirror: true });
+      store.upsertVirtualFolder({
+        id: '.sort', name: '.sort', system: true, createdAt: 1, updatedAt: 1,
+        items: [...refs, { category: 'tables', id: 'sort_table_user' }, { category: 'graphs', id: 'manual' }],
+      });
 
-      const graph = store.read('graphs', result.graphId) as Record<string, any>;
-      assert.ok(graph, 'GraphDB 应保存在 DB Kernel');
-      assert.equal(graph.name, '测试库');
-      assert.equal(graph.virtualFolder, '.sort');
-      assert.deepEqual(
-        graph.nodeTypes.map((t: any) => t.name).sort(),
-        ['DB', 'Folder', 'Map', 'Vault']
-      );
-      const containsEdge = graph.edgeTypes.find((t: any) => t.id === 'contains');
-      assert.equal(containsEdge.directed, true);
-      // Vault 根节点 → 顶层条目；嵌套目录由父 Folder contains
-      assert.equal(graph.nodes.length, 7);
-      assert.equal(graph.edges.length, 6);
-      const edgeToProject = graph.edges.find((e: any) => e.to === 'folder:项目');
-      assert.equal(edgeToProject.from, 'vault');
-      const edgeToNested = graph.edges.find((e: any) => e.to === 'folder:项目/子目录');
-      assert.equal(edgeToNested.from, 'folder:项目');
+      // Same name, same prefix, same generated ID without ownership, or arbitrary user membership are insufficient.
+      const userTable = { id: 'sort_table_user', name: 'User', columns: [], rows: [] };
+      const userGraph = { id: 'sort_graph_user', name: 'User', virtualFolder: '.sort', nodes: [], edges: [] };
+      const manual = { id: 'manual', name: 'Old Vault', virtualFolder: '.sort', nodes: [], edges: [] };
+      store.save('tables', userTable.id, userTable);
+      store.save('graphs', userGraph.id, userGraph);
+      store.save('graphs', manual.id, manual);
+      const folder = store.createVirtualFolder('分组');
+      // A user group may also contain the old generated index. It must not reappear
+      // as a dangling ID, and writing the visible list back must preserve its stored link.
+      store.upsertVirtualFolder({ ...folder, items: [refs[0]] });
+      const visible = store.assignVirtualFolder(folder.id, 'tables', userTable.id);
+      assert.deepEqual(visible[0].items, [{ category: 'tables', id: userTable.id }]);
+      assert.deepEqual(store.listVirtualFolders(), visible);
+      assert.deepEqual(visible.map(f => f.id), [folder.id]);
+      assert.deepEqual(store.list('tables'), [userTable]);
+      assert.deepEqual(store.list('graphs'), [manual, userGraph]);
+      const entries = await scanVaultStructure(root, 'User', { datasetStore: store });
+      assert.deepEqual(entries.filter(e => e.kind === 'db').map(e => e.path).sort(), [
+        'unidataset://graphs/manual', 'unidataset://graphs/sort_graph_user',
+        'unidataset://literature/papers', 'unidataset://tables/sort_table_user',
+      ]);
+      const mirrored = syncDatasetDbFiles(store);
+      assert.equal(mirrored.tablesWritten, 1);
+      assert.equal(mirrored.graphsWritten, 2);
 
-      // Pointer Kernel 对齐：.sort 虚拟文件夹 compose 包含同名 TableDB + GraphDB
-      const decomp = kernels.pointer.decompose('unidataset://folder/.sort');
-      assert.equal(decomp.root.kind, 'dataset.folder');
-      assert.equal(decomp.members.length, 2);
+      // A normal list → replace cycle must not delete hidden records or old pointer membership.
+      store.replaceVirtualFolders(visible);
+      assert.equal(store.getVirtualFolder('.sort')?.items.length, 4);
+      assert.ok(kernels.pointer.resolve('unidataset://folder/.sort'));
+      assert.equal(store.getPointerId('tables', table.id), oldId);
+      assert.deepEqual(store.read('tables', table.id), table);
+      assert.deepEqual(store.read('graphs', graph.id), graph);
+      const remaining = store.removeFromVirtualFolder(folder.id, 'tables', userTable.id);
+      assert.deepEqual(remaining[0].items, []);
+      assert.deepEqual(store.getVirtualFolder(folder.id)?.items, [refs[0]]);
     } finally {
       kernels.dispose();
     }
   });
 
-  it('routine ensure 不覆盖用户编辑行，rebuild 全量重建', async () => {
-    const first = await ensureVaultSortIndex(root, '测试库');
-    const kernels = createEngineKernels({
-      dbPath: path.join(root, '.unimap', 'kernels.db'),
-      vaultRoot: root,
-    });
+  it('虚拟文件夹名称相同或 ID 为 .sort 但未标记 system 时仍保留用户条目', async () => {
+    const kernels = createEngineKernels({ dbPath: ':memory:', vaultRoot: root });
     try {
       const store = new KernelDatasetStore(kernels);
-      const edited = store.read('tables', first.tableId) as Record<string, any>;
-      edited.rows[0].cells.name = '用户改过的行';
-      edited.rows = edited.rows.slice(0, 1);
-      store.save('tables', first.tableId, edited);
-
-      // routine ensure：记录存在 → 不重建（用户编辑保留）
-      await ensureVaultSortIndex(root, '测试库', { datasetStore: store });
-      const afterEnsure = store.read('tables', first.tableId) as Record<string, any>;
-      assert.equal(afterEnsure.rows.length, 1);
-      assert.equal(afterEnsure.rows[0].cells.name, '用户改过的行');
-
-      // rebuild：全量重建行数据
-      const rebuilt = await ensureVaultSortIndex(root, '测试库', { rebuild: true, datasetStore: store });
-      assert.equal(rebuilt.indexedItems, 6);
-      const afterRebuild = store.read('tables', first.tableId) as Record<string, any>;
-      assert.equal(afterRebuild.rows.length, 6);
+      const row = { id: 'sort_table_abc', name: 'abc', virtualFolder: '.sort', rows: [], columns: [] };
+      store.save('tables', row.id, row, { skipFileMirror: true });
+      store.upsertVirtualFolder({ id: '.sort', name: '收藏', system: false, createdAt: 1, updatedAt: 1,
+        items: [{ category: 'tables', id: row.id }] });
+      store.upsertVirtualFolder({ id: 'user', name: '.sort', createdAt: 2, updatedAt: 2, items: [] });
+      assert.deepEqual(store.listVirtualFolders().map(f => [f.id, f.system]), [['.sort', false], ['user', false]]);
+      assert.deepEqual(store.list('tables'), [row]);
     } finally {
       kernels.dispose();
     }
@@ -181,7 +146,7 @@ describe('vaultIndex：扫描与 .sort 索引', () => {
 });
 
 describe('vaultIndex：文件夹导入为 Vault', () => {
-  it('初始化元数据 / 创建根概览导图 / rebuild 索引', async () => {
+  it('初始化元数据和根概览，统计扫描项，不创建派生库', async () => {
     const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'uniengine-import-folder-'));
     try {
       await fs.mkdir(path.join(folder, 'docs'), { recursive: true });
@@ -191,8 +156,8 @@ describe('vaultIndex：文件夹导入为 Vault', () => {
       assert.equal(result.vaultName, '我的导入库');
       assert.equal(result.createdRootMap, true);
       assert.equal(result.mapCount, 1);
-      assert.ok(result.tableId.startsWith('sort_table_'));
-      assert.ok(result.graphId.startsWith('sort_graph_'));
+      assert.equal('tableId' in result, false);
+      assert.equal('graphId' in result, false);
       // folder(docs) + map(我的导入库.um) = 2 项
       assert.equal(result.indexedItems, 2);
 
@@ -203,10 +168,7 @@ describe('vaultIndex：文件夹导入为 Vault', () => {
       assert.equal(meta.name, '我的导入库');
       await fs.access(path.join(folder, '我的导入库.um'));
 
-      // .sort 链接就绪
-      const { folders } = await readVirtualFolders(folder);
-      const sort = folders.find(f => f.id === SORT_FOLDER_ID)!;
-      assert.equal(sort.items.length, 2);
+      assert.deepEqual((await readVirtualFolders(folder)).folders, []);
     } finally {
       await fs.rm(folder, { recursive: true, force: true });
     }
@@ -276,25 +238,15 @@ describe('gateway：vault.importFolder / 虚拟文件夹 RPC / vault-switched �
     await fs.rm(baseVaultRoot, { recursive: true, force: true });
   });
 
-  it('dataset.listVirtualFolders 自动确保 .sort 与同名 TableDB + GraphDB', async () => {
+  it('挂载和读取目录不会写入 .sort 派生对象，两个系统表继续提供服务', async () => {
     const res = await client!.dataset.listVirtualFolders({});
     assert.equal(res.vaultName, path.basename(baseVaultRoot));
-    const sort = res.folders.find(f => f.id === SORT_FOLDER_ID);
-    assert.ok(sort, '.sort 应已自动建立');
-    assert.equal(sort!.system, true);
-    assert.equal(sort!.items.length, 2);
-    assert.ok(sort!.items.some(it => it.category === 'tables'));
-    assert.ok(sort!.items.some(it => it.category === 'graphs'));
-
-    // 同名 TableDB / GraphDB 均落盘且归属 .sort
-    const tables = (await client!.dataset.list({ category: 'tables' })) as Array<Record<string, any>>;
-    const sortTable = tables.find(t => t.id === sort!.items.find(i => i.category === 'tables')!.id);
-    assert.ok(sortTable, '同名 TableDB 应存在');
-    assert.equal(sortTable!.name, res.vaultName);
-    assert.equal(sortTable!.virtualFolder, '.sort');
-    const graphs = (await client!.dataset.list({ category: 'graphs' })) as Array<Record<string, any>>;
-    const sortGraph = graphs.find(g => g.id === sort!.items.find(i => i.category === 'graphs')!.id);
-    assert.equal(sortGraph!.virtualFolder, '.sort');
+    assert.deepEqual(res.folders, []);
+    assert.deepEqual(await client!.dataset.list({ category: 'tables' }), []);
+    assert.deepEqual(await client!.dataset.list({ category: 'graphs' }), []);
+    assert.equal(gateway!.services.kernels!.db.sqlQuery('SELECT id FROM datasets').length, 0);
+    const sys = await client!.storage.systemTables.list();
+    assert.deepEqual(sys.tables.map(t => t.id).sort(), ['vault_files', 'vault_plugin_mounts']);
   });
 
   it('createVirtualFolder 拒绝空名 / .sort / 重名；assign/remove 全生命周期', async () => {
@@ -344,19 +296,18 @@ describe('gateway：vault.importFolder / 虚拟文件夹 RPC / vault-switched �
     assert.deepEqual(removed.folders.find(f => f.id === created.folder.id)!.items, []);
   });
 
-  it('rebuildVaultIndex 返回同名索引库与条目数', async () => {
-    await client!.dataset.save({ category: 'docs', id: 'doc1', data: { id: 'doc1', name: '文档一' } });
-    const res = await client!.dataset.rebuildVaultIndex({});
-    assert.equal(res.vaultName, path.basename(baseVaultRoot));
-    assert.ok(res.tableId.startsWith('sort_table_'));
-    assert.ok(res.graphId.startsWith('sort_graph_'));
+  it('旧 rebuildVaultIndex 明确返回废弃错误，不重写用户表或图', async () => {
+    const rows = await client!.dataset.list({});
+    await assert.rejects(() => client!.call('dataset', 'rebuildVaultIndex', {}),
+      (e: any) => e.code === 'METHOD_NOT_FOUND' && /已废弃.*storage.systemTables.query/.test(e.message));
+    assert.deepEqual(await client!.dataset.list({}), rows);
     const expected = [...CANONICAL_PLUGIN_ZONES.map(zone => zone.name),
       'UniTime', 'UniTime/plans', 'UniTime/issues', 'unidataset://docs/doc1'];
-    const entries = await scanVaultStructure(baseVaultRoot, res.vaultName, {
+    const entries = await scanVaultStructure(baseVaultRoot, path.basename(baseVaultRoot), {
       datasetStore: new KernelDatasetStore(gateway!.services.kernels!),
     });
     assert.deepEqual(entries.map(row => row.path).sort(), expected.sort());
-    assert.equal(res.indexedItems, expected.length);
+
   });
 
   it('vault.importFolder：导入并切换活跃 Vault（含 WS vault-switched 广播）', async () => {
@@ -392,6 +343,9 @@ describe('gateway：vault.importFolder / 虚拟文件夹 RPC / vault-switched �
       // 网关活跃 Vault 已切换：listVirtualFolders 反映新库
       const vf = await client!.dataset.listVirtualFolders({});
       assert.equal(vf.vaultName, path.basename(folder));
+      assert.deepEqual(vf.folders, []);
+      assert.deepEqual(await client!.dataset.list({}), []);
+      assert.equal('tableId' in imported || 'graphId' in imported, false);
 
       // switchTo: false 不切换
       const stayRoot = (await client!.vault.info()).root;
@@ -417,6 +371,6 @@ describe('gateway：vault.importFolder / 虚拟文件夹 RPC / vault-switched �
     await fs.access(path.join(baseVaultRoot, '.unimap', 'kernels.db'));
     await assert.rejects(() => fs.access(path.join(baseVaultRoot, VIRTUAL_FOLDERS_FILE)), /ENOENT/);
     const sortNode = gateway!.services.kernels!.pointer.resolve('unidataset://folder/.sort');
-    assert.ok(sortNode && sortNode.kind === 'dataset.folder');
+    assert.ok(!sortNode);
   });
 });

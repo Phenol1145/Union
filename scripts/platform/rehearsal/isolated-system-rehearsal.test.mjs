@@ -32,7 +32,7 @@ test('1. candidate VSIX archive hygiene, SHA-256 checksums, and 18-module single
   assert.equal(info.vsixBytes > 0, true)
   assert.match(info.vsixSha256, /^[0-9a-f]{64}$/)
   assert.equal(info.inspection.moduleCount, 18)
-  assert.equal(info.inspection.commands, 352)
+  assert.equal(info.inspection.commands, 351)
   assert.equal(info.inspection.customEditors, 8)
   assert.equal(info.inspection.views, 33)
   assert.equal(info.inspection.noticesCount, 10)

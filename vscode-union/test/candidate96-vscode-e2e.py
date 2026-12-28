@@ -7,7 +7,7 @@ Verifies:
    (`--user-data-dir`, `--extensions-dir`, `--proxy-server=http://127.0.0.1:1`,
    `code --list-extensions` == `['union.union@2.1.0']`).
 2. Empty-window startup loads 0/18 functional modules (`totalLoadCount === 0`,
-   `startupSecretProbeCount === 0`) and registers all 352 declared commands.
+   `startupSecretProbeCount === 0`) and registers all 351 declared commands.
 3. Pre-activation `setModuleEnabled(id, false)` fix (`#89`/`#90`/`#91`): disabling
    a still-'registered' module immediately sets `frontendServices.modules`
    `enabled: false` and intercepts invocations with `MODULE_DISABLED`.
@@ -107,7 +107,7 @@ exports.run = async function () {
     assert.equal(ext.isActive, true)
     assert.equal(api.hostKind, 'single-host')
 
-    // 2. Empty startup: 0 functional modules loaded, 352 declared commands present
+    // 2. Empty startup: 0 functional modules loaded, 351 declared commands present
     const startupDiag = api.getDiagnostics()
     assert.deepEqual(startupDiag.activatedModules, [], 'Empty window must load 0 modules')
     assert.equal(startupDiag.registeredModules.length, 18)
@@ -117,7 +117,8 @@ exports.run = async function () {
     assert.equal(startupDiag.startupSecretProbeCount, 0)
 
     const declaredCmds = (ext.packageJSON.contributes?.commands || []).map((c) => c.command)
-    assert.equal(declaredCmds.length, 352, 'Expected 352 declared commands in single-host manifest')
+    assert.equal(declaredCmds.length, 351, 'Expected 351 declared commands in single-host manifest')
+    assert.ok(!declaredCmds.includes('unidataset.rebuildVaultIndex'))
     const liveCommands = new Set(await vscode.commands.getCommands(true))
     const missingCmds = declaredCmds.filter((id) => !liveCommands.has(id))
     assert.deepEqual(missingCmds, [], `Missing declared commands: ${missingCmds.slice(0, 10).join(', ')}`)

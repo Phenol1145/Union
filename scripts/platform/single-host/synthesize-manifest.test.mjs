@@ -169,7 +169,7 @@ function createSyntheticRepo(rootDir, { mutate } = {}) {
   return rootDir;
 }
 
-test('positive: synthesizes all 18 modules from repo with exact v2.0.0 inventory parity and zero conflicts', () => {
+test('positive: synthesizes all 18 modules and accounts for the retired Vault index command', () => {
   const first = synthesizeManifest({ repoRoot: REPO_ROOT });
   const second = synthesizeManifest({ repoRoot: REPO_ROOT });
 
@@ -178,15 +178,22 @@ test('positive: synthesizes all 18 modules from repo with exact v2.0.0 inventory
   assert.equal(first.manifestSha256, second.manifestSha256, 'Synthesis must be deterministic');
   assert.equal(first.moduleRegistry.length, 18);
 
-  // Exact reconciliation against v2-inventory.json
+  // The baseline remains an exact historical record. No current menu or lazy activation may revive the old index.
+  const retired = 'unidataset.rebuildVaultIndex';
+  assert.ok(!first.manifest.contributes.commands.some(c => c.command === retired));
+  assert.equal(first.commandOwnership[retired], undefined);
+  assert.ok(!first.manifest.activationEvents.includes('onCommand:' + retired));
+  assert.ok(!Object.values(first.manifest.contributes.menus).flat().some(m =>
+    m.command === retired || m.when?.includes('unidataset.sortFolder')));
+  assert.deepEqual(first.reconciliation.retiredCounts, { commands: 1, menuItems: 2 });
   assert.deepEqual(first.reconciliation.actualCounts, {
-    commands: 352,
+    commands: 351,
     configurationProperties: 61,
     customEditors: 8,
     grammars: 11,
     keybindings: 86,
     languages: 14,
-    menuItems: 340,
+    menuItems: 338,
     submenus: 1,
     uniqueGrammarScopeNames: 10,
     viewContainers: 23,
@@ -195,8 +202,8 @@ test('positive: synthesizes all 18 modules from repo with exact v2.0.0 inventory
   for (const [k, delta] of Object.entries(first.reconciliation.deltas)) {
     assert.equal(delta, 0, `Expected zero inventory delta for ${k}`);
   }
-  assert.equal(first.reconciliation.synthesizedCommandPaletteGates, 328);
-  assert.equal(first.reconciliation.totalMenuItemsWithPaletteGates, 668);
+  assert.equal(first.reconciliation.synthesizedCommandPaletteGates, 327);
+  assert.equal(first.reconciliation.totalMenuItemsWithPaletteGates, 665);
 
   // No eager wildcard activation
   assert.equal(first.manifest.activationEvents.includes('*'), false);
@@ -208,8 +215,8 @@ test('positive: synthesizes all 18 modules from repo with exact v2.0.0 inventory
   assert.ok(first.manifest.activationEvents.includes('onView:unimap.maps'));
 
   // Provenance covers every single contribution 1:1
-  assert.equal(first.provenance.commands.length, 352);
-  assert.equal(first.provenance.menus.length, 340);
+  assert.equal(first.provenance.commands.length, 351);
+  assert.equal(first.provenance.menus.length, 338);
   assert.equal(first.provenance.keybindings.length, 86);
   assert.equal(first.provenance.views.length, 33);
   assert.equal(first.provenance.viewContainers.length, 23);
@@ -363,7 +370,7 @@ test('positive: CLI check & write --stage-assets succeed on real repo into isola
     const parsed = JSON.parse(writeRes.stdout);
     assert.equal(parsed.ok, true);
     assert.equal(parsed.moduleCount, 18);
-    assert.equal(parsed.reconciliation.actualCounts.commands, 352);
+    assert.equal(parsed.reconciliation.actualCounts.commands, 351);
 
     const checkRes = spawnSync(process.execPath, [BUILD_CLI, '--check', '--out', outDir, '--json'], {
       cwd: REPO_ROOT,

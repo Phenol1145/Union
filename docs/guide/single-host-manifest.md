@@ -15,13 +15,15 @@
 
 ## 1. 贡献点合成与 v2.0.0 基线对账（18 模块 → 1 宿主）
 
-合成器遍历 18 个 `vscode-uni*` 功能模块（含 `vscode-unicards` → `unianki`、`vscode-unidataset` → `unidata`、`vscode-unidoc` → `unioffice`、`vscode-unimaterials` → `unistorage` 4 个历史目录别名），并与 `v2-inventory.json` 做严格 1:1 计数与来源对账（`delta === 0`）：
+合成器遍历 18 个 `vscode-uni*` 功能模块（含 `vscode-unicards` → `unianki`、`vscode-unidataset` → `unidata`、`vscode-unidoc` → `unioffice`、`vscode-unimaterials` → `unistorage` 4 个历史目录别名），对照冻结的 `v2-inventory.json` 检查计数和来源。
 
-| 贡献类别 | v2.0.0 基线 | 合成结果 | 偏差 | 处理方式与来源追踪（`provenance`） |
+当前构建移除了 UniData 的旧索引重建命令和两项相关菜单。[`retired-commands.mjs`](../../scripts/platform/single-host/retired-commands.mjs) 限定移除范围，`manifest-report.json` 的 `reconciliation.retiredCounts` 记录减少的条目数。合成结果须与扣除这些条目后的预期数量一致，所有 `deltas` 均应为零。
+
+| 贡献类别 | v2.0.0 基线 | 合成结果 | 核准移除后偏差 | 处理方式与来源追踪（`provenance`） |
 | --- | ---: | ---: | ---: | --- |
-| `commands` | 352 | 352 | 0 | 原样保留命令 ID、`category`、`enablement`；Codicon 原样保留，文件路径按模块重写 |
+| `commands` | 352 | 351 | 0 | 移除 1 条命令。保留其余命令的 ID、`category`、`enablement` 和 Codicon，文件路径按模块重写 |
 | `submenus` | 1 | 1 | 0 | 保留 `unimap.exportSubmenu` 及标签/图标 |
-| `menus`（原始条目） | 340 | 340 | 0 | 保留全部 36 个菜单位点、`group`、`alt` 与原 `when`；外加 `328` 条自动生成的 `commandPalette` 可见性门控（共 `668` 条） |
+| `menus`（原始条目） | 340 | 338 | 0 | 移除 2 项旧索引菜单及其他菜单中失效的文件夹条件。另生成 `327` 条 `commandPalette` 可见性规则，共 `665` 条 |
 | `keybindings` | 86 | 86 | 0 | 保留 `command`、`key`/`mac`/`win`/`linux`、`args` 与原 `when`，组合 `!union.module.<moduleId>.disabled` |
 | `viewsContainers` | 23 | 23 | 0 | 保留 `activitybar`（18）与 `panel`（5），图标按模块路径重写 |
 | `views` | 33 | 33 | 0 | 保留 `id`、`name`、`type`、`contextualTitle`、`visibility`，组合 `!union.module.<moduleId>.disabled` |

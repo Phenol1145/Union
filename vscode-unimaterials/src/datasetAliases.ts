@@ -35,7 +35,6 @@ export const UNIDATA_EXCLUSIVE_COMMAND_IDS: readonly string[] = Object.freeze([
     'unidataset.syncZotero',
     'unidataset.importFolderAsVault',
     'unidataset.createVirtualFolder',
-    'unidataset.rebuildVaultIndex',
     'unidataset.assignVirtualFolder',
     'unidataset.queryPointer',
     'unidataset.decomposePointer',

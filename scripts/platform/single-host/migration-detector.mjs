@@ -23,6 +23,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { currentHostCommands } from './retired-commands.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_INVENTORY_PATH = path.join(SCRIPT_DIR, 'v2-inventory.json');
@@ -387,7 +388,7 @@ export function buildSingleHostContributionsFromInventory(index, enabledModuleId
   for (const pkg of index.functionalPackages) {
     if (allowed && !allowed.has(pkg.moduleId)) continue;
     const c = pkg.contributions || {};
-    for (const cmd of c.commands || []) commands.push({ moduleId: pkg.moduleId, id: cmd.command });
+    for (const cmd of currentHostCommands(pkg)) commands.push({ moduleId: pkg.moduleId, id: cmd.command });
     for (const ce of c.customEditors || []) {
       customEditors.push({
         moduleId: pkg.moduleId,
@@ -1365,7 +1366,7 @@ export function simulateExtensionHostSession(scan, plan, {
       }
 
       activeHostModules.add(pkg.moduleId);
-      for (const cmd of pkg.contributions?.commands || []) {
+      for (const cmd of currentHostCommands(pkg)) {
         registerCommand(`${AGGREGATOR_EXTENSION_ID}#${pkg.moduleId}`, cmd.command);
       }
       for (const ce of pkg.contributions?.customEditors || []) {
@@ -1423,7 +1424,7 @@ function installSingleHostManifest(extensionsDir, version = TARGET_SINGLE_HOST_V
   const commands = [];
   const customEditors = [];
   for (const pkg of index.functionalPackages) {
-    for (const c of pkg.contributions?.commands || []) {
+    for (const c of currentHostCommands(pkg)) {
       commands.push({ command: c.command, title: c.title });
     }
     for (const ce of pkg.contributions?.customEditors || []) {

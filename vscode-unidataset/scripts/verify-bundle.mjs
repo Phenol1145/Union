@@ -1,7 +1,7 @@
 /**
  * UniData (vscode-unidataset) 打包激活与 Phase M3 适配验证脚本：
  * 1. 将 esbuild 产物 dist/extension.js 复制到隔离临时目录（阻断 @uni/* 外部解析），
- *    验证导出 activate / deactivate、成功激活且 package.json 声明的全部 20 个命令均已注册；
+ *    验证导出 activate / deactivate、成功激活且 package.json 声明的全部 19 个命令均已注册；
  * 2. 验证 O(1) loadDatasetFromApi（优先 dataset.read / NOT_FOUND / 旧版服务端降级 dataset.list）；
  * 3. 验证 Pointer Kernel 命令辅助函数（resolvePointerTarget / formatPointerQueryMarkdown / formatPointerDecomposeMarkdown）；
  * 4. 验证 Phase M3 聚焦侧边栏（TableDB + GraphDB 主分类 + 按需折叠旧桶归档）与 .xlsx / UniOffice 活块导出。
@@ -131,7 +131,7 @@ try {
 
   const declared = pkg.contributes.commands.map(c => c.command)
   const missing = declared.filter(id => !hooks.registeredCommands.has(id))
-  check(`全部 ${declared.length} 个声明命令均已注册（缺失: ${missing.join(', ') || '无'}）`, declared.length === 20 && missing.length === 0)
+  check(`全部 ${declared.length} 个声明命令均已注册（缺失: ${missing.join(', ') || '无'}）`, declared.length === 19 && missing.length === 0)
   check('注册 Phase M3 新命令（openQueryConsole / migrateToUniMaterials / exportTableToUniOffice）',
     hooks.registeredCommands.has('unidataset.openQueryConsole') &&
     hooks.registeredCommands.has('unidataset.migrateToUniMaterials') &&
@@ -261,9 +261,9 @@ try {
   check('数据集项拼装 unidataset://<category>/<id>',
     resolvePointerTarget({ kind: 'item', category: 'tables', id: 'kpi', name: 'KPI', ref: 'tables/kpi', mtime: 1 })?.idOrAlias === 'unidataset://tables/kpi')
   check('虚拟文件夹项拼装 unidataset://<category>/<id>',
-    resolvePointerTarget({ kind: 'virtualFolderItem', folderId: '.sort', category: 'graphs', id: 'g1', name: 'G', systemFolder: true, mtime: 1 })?.idOrAlias === 'unidataset://graphs/g1')
+    resolvePointerTarget({ kind: 'virtualFolderItem', folderId: 'group-a', category: 'graphs', id: 'g1', name: 'G', systemFolder: false, mtime: 1 })?.idOrAlias === 'unidataset://graphs/g1')
   check('虚拟文件夹拼装 unidataset://folder/<folderId>',
-    resolvePointerTarget({ kind: 'virtualFolder', id: '.sort', name: '.sort', system: true, count: 2 })?.idOrAlias === 'unidataset://folder/.sort')
+    resolvePointerTarget({ kind: 'virtualFolder', id: 'group-a', name: 'group-a', system: false, count: 2 })?.idOrAlias === 'unidataset://folder/group-a')
   check('显式 Pointer ID / 别名字符串原样保留',
     resolvePointerTarget('  ptr:01TEST123  ')?.idOrAlias === 'ptr:01TEST123')
 
@@ -282,9 +282,9 @@ try {
   check('Cypher 报告包含表格预览与完整 JSON', qMd.includes('Pointer CYPHER 检索结果') && qMd.includes('dataset.tables') && qMd.includes('```json'))
 
   const dMd = formatPointerDecomposeMarkdown({
-    idOrAlias: 'unidataset://folder/.sort',
+    idOrAlias: 'unidataset://folder/group-a',
     decomposed: {
-      root: { id: 'ptr:folder1', kind: 'dataset.folder', label: '.sort', props: { system: true }, contentHash: null, createdAt: 1, updatedAt: 2 },
+      root: { id: 'ptr:folder1', kind: 'dataset.folder', label: 'group-a', props: { system: false }, contentHash: null, createdAt: 1, updatedAt: 2 },
       members: [
         {
           node: { id: 'ptr:tbl1', kind: 'dataset.tables', label: 'VaultTable', props: {}, contentHash: 'h1', createdAt: 1, updatedAt: 2 },
@@ -315,7 +315,7 @@ try {
 
   // C1: 旧桶全空时，根节点不渲染旧桶分类也不渲染 legacyArchiveGroup
   const emptyLegacyRoots = await collectSidebarRootNodes({
-    listVirtualFolders: async () => [{ kind: 'virtualFolder', id: '.sort', name: '.sort', system: true, count: 1 }],
+    listVirtualFolders: async () => [{ kind: 'virtualFolder', id: 'group-a', name: 'group-a', system: false, count: 1 }],
     listCategory: async (cat) => cat === 'tables'
       ? [{ kind: 'item', category: 'tables', id: 't1', name: 'KPI', ref: 'tables/t1', mtime: 10 }]
       : [],

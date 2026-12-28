@@ -206,7 +206,7 @@ export function verifyAndUnpackCandidateVsix(vsixPath = DEFAULT_CANDIDATE_VSIX_P
 
   const inspection = inspectSingleHostVsix(absVsix, TARGET_SINGLE_HOST_VERSION)
   assert.equal(inspection.moduleCount, 18)
-  assert.equal(inspection.commands, 352)
+  assert.equal(inspection.commands, 351)
   assert.equal(inspection.noticesCount, 10)
 
   mkdirSync(unpackDir, { recursive: true, mode: 0o700 })

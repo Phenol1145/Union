@@ -13,11 +13,11 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { retiredCommand } from './retired-commands.mjs';
 
 import {
   DEFAULT_INVENTORY_PATH,
   DEFAULT_REPO_ROOT,
-  REFERENCE_CONTRIBUTION_COUNTS,
   formatCanonicalJson,
 } from './inventory.mjs';
 
@@ -1912,8 +1912,22 @@ export function validateAndSynthesizeManifest(options = {}) {
       }
     : null;
 
+  // Keep the legacy inventory immutable. Only exempt the specific command
+  // and menu entries it used to own. Unexpected removals still fail the build.
+  const retiredCounts = { commands: 0, menuItems: 0 };
+  if (expectedCounts) {
+    for (const [moduleId, pkg] of inventoryPkgByModule) {
+      const removed = entry => retiredCommand(moduleId, entry.command);
+      const c = pkg.contributions || {};
+      retiredCounts.commands += (c.commands || []).filter(removed).length;
+      retiredCounts.menuItems += Object.values(c.menus || {}).flat().filter(removed).length;
+    }
+    expectedCounts.commands -= retiredCounts.commands;
+    expectedCounts.menuItems -= retiredCounts.menuItems;
+  }
   const reconciliation = {
     actualCounts,
+    retiredCounts,
     expectedCounts,
     synthesizedCommandPaletteGates,
     totalMenuItemsWithPaletteGates: sourceMenuItemCount + synthesizedCommandPaletteGates,
@@ -1941,7 +1955,7 @@ export function validateAndSynthesizeManifest(options = {}) {
     disablementBehavior: {
       controllableHiddenViaWhen: [
         'contributes.views (all 33 views gated by !union.module.<id>.disabled; containers collapse automatically when all child views are hidden)',
-        'contributes.menus (all 340 source menu items + 328 synthesized commandPalette gates gated by !union.module.<id>.disabled)',
+        `contributes.menus (${sourceMenuItemCount} source menu items + ${synthesizedCommandPaletteGates} commandPalette gates guarded by !union.module.<id>.disabled)`,
         'contributes.keybindings (all 86 default bindings gated by !union.module.<id>.disabled while preserving user overrides)',
       ],
       runtimeCommandInterception:

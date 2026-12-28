@@ -3,6 +3,7 @@ import { harnessState, makeUnimapGatewayMock, startHarnessVault, type Harness } 
 
 /** 薄客户端测试：把 vscode-unidataset 网关装配层指向真实 UniGateway 挂具（HTTP 同进程） */
 vi.mock('../vscode-unidataset/src/gateway', () => makeUnimapGatewayMock())
+vi.mock('../vscode-unimaterials/src/gateway', () => makeUnimapGatewayMock())
 
 vi.mock('vscode', () => {
     class MockTreeItem {
@@ -206,13 +207,12 @@ describe('数据集增删改与远端清单（gateway dataset.*）', () => {
 })
 
 describe('DatasetsView TreeDataProvider 表现与交互', () => {
-    it('空库首屏只显示 .sort 与两个数据库分类，分类计数含索引库', async () => {
+    it('空库首屏只显示两个空的数据库分类', async () => {
         const { DatasetsView } = await getDatasetsView()
         const tree = new DatasetsView()
         expect(await tree.getChildren()).toMatchObject([
-            { kind: 'virtualFolder', name: '.sort', system: true, count: 2 },
-            { kind: 'category', category: 'tables', count: 1 },
-            { kind: 'category', category: 'graphs', count: 1 },
+            { kind: 'category', category: 'tables', count: 0 },
+            { kind: 'category', category: 'graphs', count: 0 },
         ])
     })
 
@@ -227,18 +227,17 @@ describe('DatasetsView TreeDataProvider 表现与交互', () => {
         const tree = new DatasetsView()
         const roots = await tree.getChildren()
         expect(roots).toMatchObject([
-            { kind: 'virtualFolder', name: '.sort', system: true, count: 2 },
-            { kind: 'category', category: 'tables', count: 3 },
-            { kind: 'category', category: 'graphs', count: 2 },
+            { kind: 'category', category: 'tables', count: 2 },
+            { kind: 'category', category: 'graphs', count: 1 },
             { kind: 'legacyArchiveGroup', count: 2 },
         ])
+        expect(tree.getTreeItem(roots[0])).toMatchObject({
+            label: 'TableDB (多维结构化数据表)', description: '(2)', iconPath: { id: 'database' },
+        })
         expect(tree.getTreeItem(roots[1])).toMatchObject({
-            label: 'TableDB (多维结构化数据表)', description: '(3)', iconPath: { id: 'database' },
+            label: 'GraphDB (有向箭图与动力学网络)', description: '(1)', iconPath: { id: 'type-hierarchy-sub' },
         })
         expect(tree.getTreeItem(roots[2])).toMatchObject({
-            label: 'GraphDB (有向箭图与动力学网络)', description: '(2)', iconPath: { id: 'type-hierarchy-sub' },
-        })
-        expect(tree.getTreeItem(roots[3])).toMatchObject({
             contextValue: 'unidataset.legacyArchiveGroup',
             description: '(2)',
             collapsibleState: 1,
@@ -311,44 +310,60 @@ describe('DatasetsView TreeDataProvider 表现与交互', () => {
     })
 })
 
-describe('虚拟文件夹（.sort 索引 + 用户自建）', () => {
-    it('dataset.listVirtualFolders 自动确保 .sort 与同名 TableDB + GraphDB', async () => {
+describe('用户虚拟分组与系统表', () => {
+    it('读取分组不会写入同名表或图', async () => {
         const res = await harness.client.dataset.listVirtualFolders({})
-        expect(typeof res.vaultName).toBe('string')
-        const sort = res.folders.find(f => f.id === '.sort')
-        expect(sort).toBeDefined()
-        expect(sort!.system).toBe(true)
-        expect(sort!.items.length).toBe(2)
-
-        const tableRef = sort!.items.find(i => i.category === 'tables')!
-        const graphRef = sort!.items.find(i => i.category === 'graphs')!
-        const tables = await harness.client.dataset.list({ category: 'tables' }) as Array<Record<string, any>>
-        const graphs = await harness.client.dataset.list({ category: 'graphs' }) as Array<Record<string, any>>
-        expect(tables.find(t => t.id === tableRef.id)?.name).toBe(res.vaultName)
-        expect(tables.find(t => t.id === tableRef.id)?.virtualFolder).toBe('.sort')
-        expect(graphs.find(g => g.id === graphRef.id)?.virtualFolder).toBe('.sort')
+        expect(res.folders.some(f => f.id === '.sort' && f.system)).toBe(false)
+        for (const category of ['tables', 'graphs']) {
+            expect(await harness.client.dataset.list({ category })).toEqual([])
+        }
     })
 
-    it('.sort 树节点：图标 / contextValue / 展开为同名 TableDB 与 GraphDB 项', async () => {
-        const { DatasetsView } = await getDatasetsView()
-        const tree = new DatasetsView()
-        const roots = await tree.getChildren()
-        const sortNode = roots.find((r: any) => r.kind === 'virtualFolder' && r.name === '.sort') as any
-
-        const treeItem = tree.getTreeItem(sortNode)
-        expect(treeItem.contextValue).toBe('unidataset.sortFolder')
-        expect(treeItem.description).toBe('Vault 索引库')
-        expect((treeItem.iconPath as any).id).toBe('archive')
-
-        const children = await tree.getChildren(sortNode)
-        expect(children.length).toBe(2)
-        const categories = children.map((c: any) => c.category).sort()
-        expect(categories).toEqual(['graphs', 'tables'])
-        for (const child of children as any[]) {
-            const item = tree.getTreeItem(child)
-            expect(item.contextValue).toBe('unidataset.virtualFolderItem')
-            expect(item.command).toMatchObject({ command: 'unidataset.openDataset' })
-            expect(item.command.arguments[0]).toMatchObject({ id: child.id, category: child.category })
+    it.each(['UniData', 'UniStorage'])('%s 旧网关只隐藏有系统归属及准确元数据的历史派生项', async product => {
+        const { DatasetsView } = product === 'UniData' ? await getDatasetsView()
+            : await import('../vscode-unimaterials/src/datasets/datasetsView' as any)
+        const folderItems = [
+            { category: 'tables', id: 'sort_table_demo' },
+            { category: 'graphs', id: 'sort_graph_demo' },
+            { category: 'tables', id: 'sort_table_sample' },
+            { category: 'tables', id: 'sort_table_demo_backup' },
+        ]
+        const folders = [
+            { id: '.sort', name: '.sort', system: true, items: folderItems, createdAt: 0, updatedAt: 0 },
+            { id: 'mine', name: '.sort', system: false, items: folderItems.slice(1, 3), createdAt: 0, updatedAt: 0 },
+        ]
+        const table = { id: 'sort_table_demo', name: 'Demo', virtualFolder: '.sort' }
+        const graph = { id: 'sort_graph_demo', name: 'Demo', virtualFolder: '.sort' }
+        const custom = [
+            { id: 'sort_table_sample', name: 'Sample' },
+            { ...table, id: 'sort_table_demo_backup' },
+            { ...table, id: 'sort_table_unlinked', name: 'Unlinked' },
+            { id: 'manual', name: 'Demo' },
+        ]
+        const api = harness.client.dataset
+        const folderRpc = vi.spyOn(api, 'listVirtualFolders').mockResolvedValue({ vaultName: 'Demo', folders })
+        const listRpc = vi.spyOn(api, 'list').mockImplementation(async ({ category }) =>
+            category === 'tables' ? [table, ...custom] : category === 'graphs' ? [graph] : [])
+        try {
+            const tree = new DatasetsView()
+            const roots = await tree.getChildren()
+            expect(roots.filter((r: any) => r.kind === 'virtualFolder')).toMatchObject([{ id: 'mine', name: '.sort', count: 1 }])
+            const dir = roots.find((r: any) => r.id === 'mine')
+            expect(await tree.getChildren(dir)).toMatchObject([{ id: 'sort_table_sample' }])
+            const categories = roots.filter((r: any) => r.kind === 'category')
+            expect(categories).toMatchObject([
+                { category: 'tables', count: 4 }, { category: 'graphs', count: 0 },
+                ...(product === 'UniStorage' ? [{ category: 'excerpts', count: 0 }] : []),
+            ])
+            expect((await tree.getChildren(categories[0])).map((r: any) => r.id).sort()).toEqual(custom.map(r => r.id).sort())
+            expect(await tree.getChildren(categories[1])).toEqual([])
+            if (product === 'UniStorage') {
+                expect(roots[0]).toMatchObject({ kind: 'systemTablesGroup', count: 2 })
+                expect((await tree.getChildren(roots[0])).map((r: any) => r.tableId)).toEqual(['vault_plugin_mounts', 'vault_files'])
+            }
+        } finally {
+            listRpc.mockRestore()
+            folderRpc.mockRestore()
         }
     })
 
@@ -360,9 +375,6 @@ describe('虚拟文件夹（.sort 索引 + 用户自建）', () => {
 
         // 重名拒绝
         await expect(harness.client.dataset.createVirtualFolder({ name: '测试分组' })).rejects.toThrow()
-        // .sort 保留名拒绝
-        await expect(harness.client.dataset.createVirtualFolder({ name: '.sort' })).rejects.toThrow()
-
         await harness.client.dataset.assignVirtualFolder({
             folderId: folder.folder.id,
             category: 'docs',
@@ -391,12 +403,6 @@ describe('虚拟文件夹（.sort 索引 + 用户自建）', () => {
         expect(removed.folders.find(f => f.id === folder.folder.id)!.items.length).toBe(0)
     })
 
-    it('rebuildVaultIndex 返回同名索引库 id 与条目数', async () => {
-        const res = await harness.client.dataset.rebuildVaultIndex({})
-        expect(res.tableId.startsWith('sort_table_')).toBe(true)
-        expect(res.graphId.startsWith('sort_graph_')).toBe(true)
-        expect(res.indexedItems).toBeGreaterThanOrEqual(1)
-    })
 })
 
 void harnessState

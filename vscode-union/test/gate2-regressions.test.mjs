@@ -204,7 +204,7 @@ test('Finding 2: disabling `unidata` routes shared `unidataset.*` commands clean
   assert.equal(kernelCold.getLoadStats('unistorage').loadCount, 1)
 
   // UniData-exclusive command must still be blocked when unidata is disabled
-  const resExcl = await adapterCold.executeCommand('unidataset.rebuildVaultIndex')
+  const resExcl = await adapterCold.executeCommand('unidataset.checkServer')
   assert.equal(resExcl.ok, false)
   assert.equal(resExcl.intercepted, true)
   assert.equal(resExcl.reason, 'MODULE_DISABLED')

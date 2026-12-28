@@ -43,7 +43,7 @@ export const KERNEL_DATASET_CATEGORY_SET = new Set<string>(KERNEL_DATASET_CATEGO
 
 export const DATASET_FOLDER_KIND = 'dataset.folder';
 export const DATASETS_MIGRATED_META_KEY = 'datasets.migrated_from_legacy_json';
-export const SORT_FOLDER_ID = '.sort';
+const LEGACY_SORT_FOLDER = '.sort';
 export const VIRTUAL_FOLDERS_FILE = '.unimap/datasets/virtual-folders.json';
 export const LEGACY_ROOT_VIRTUAL_FOLDERS_FILE = '.unimap/virtual-folders.json';
 
@@ -53,14 +53,31 @@ export interface VirtualFolderItemRef {
 }
 
 export interface VirtualFolderEntry {
-  /** '.sort'（系统）或 uuid/slug（用户自建） */
   id: string;
   name: string;
-  /** true 表示系统保留虚拟文件夹（.sort） */
+  /** 仅明确标记的历史分组属于系统。 */
   system?: boolean;
   items: VirtualFolderItemRef[];
   createdAt: number;
   updatedAt: number;
+}
+
+function isRetiredFolder(folder: VirtualFolderEntry | null): boolean {
+  return folder?.id === LEGACY_SORT_FOLDER && folder.system === true;
+}
+
+const refKey = (item: VirtualFolderItemRef): string => `${item.category}\0${item.id}`;
+
+/** Require the original system folder, an exact membership and the legacy payload marker.
+ * The name on the record can predate a Vault rename. Never classify by the current Vault name.
+ */
+function isRetiredIndex(row: VirtualFolderItemRef, data: unknown, members: Set<string>): boolean {
+  if (!members.has(refKey(row)) || !data || typeof data !== 'object') return false;
+  const entry = data as Record<string, unknown>;
+  if (entry.virtualFolder !== LEGACY_SORT_FOLDER || entry.id !== row.id || typeof entry.name !== 'string') return false;
+  const slug = entry.name.trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '') || 'vault';
+  return (row.category === 'tables' && row.id === `sort_table_${slug}`) ||
+    (row.category === 'graphs' && row.id === `sort_graph_${slug}`);
 }
 
 export interface VirtualFoldersFile {
@@ -173,7 +190,7 @@ export function normalizeVirtualFolderEntry(raw: unknown): VirtualFolderEntry | 
   return {
     id: r.id,
     name: r.name,
-    system: r.system === true || r.id === SORT_FOLDER_ID,
+    system: r.system === true,
     items,
     createdAt: typeof r.createdAt === 'number' ? r.createdAt : Date.now(),
     updatedAt: typeof r.updatedAt === 'number' ? r.updatedAt : Date.now(),
@@ -487,7 +504,7 @@ export class KernelDatasetStore {
     return normalized;
   }
 
-  private readAllFoldersRaw(): VirtualFolderEntry[] {
+  private readVisibleFolders(): VirtualFolderEntry[] {
     const rows = this.kernels.db.sqlQuery<RawFolderRow>(
       'SELECT id, name, json, updated_at FROM virtual_folders ORDER BY rowid ASC'
     );
@@ -495,14 +512,14 @@ export class KernelDatasetStore {
     for (const row of rows) {
       try {
         const entry = normalizeVirtualFolderEntry(JSON.parse(row.json));
-        if (entry) folders.push(entry);
+        if (entry && !isRetiredFolder(entry)) folders.push(entry);
       } catch {
         // 跳过损坏行
       }
     }
     folders.sort((a, b) => {
-      const aSort = a.id === SORT_FOLDER_ID || a.system ? 0 : 1;
-      const bSort = b.id === SORT_FOLDER_ID || b.system ? 0 : 1;
+      const aSort = a.system ? 0 : 1;
+      const bSort = b.system ? 0 : 1;
       if (aSort !== bSort) return aSort - bSort;
       return a.createdAt - b.createdAt || a.id.localeCompare(b.id);
     });
@@ -532,10 +549,12 @@ export class KernelDatasetStore {
             'SELECT category, id, name, json, updated_at FROM datasets ORDER BY category ASC, id ASC'
           );
 
+    const members = this.retiredMembers();
     const out: DatasetRecord[] = [];
     for (const row of rows) {
       try {
         const data = JSON.parse(row.json) as unknown;
+        if (isRetiredIndex(row, data, members)) continue;
         const ptr = this.kernels.pointer.resolve(datasetAliasFor(row.category, row.id));
         const filePath = datasetDbFileRelPath(row.category, row.id);
         out.push({
@@ -617,7 +636,7 @@ export class KernelDatasetStore {
     const saved = this.kernels.db.transaction(() => {
       const res = this.saveDatasetInternal(category, cleanId, data);
       // 若存在引用该数据集的虚拟文件夹，同步刷新其 Pointer compose 成员
-      const folders = this.readAllFoldersRaw();
+      const folders = this.readVisibleFolders();
       for (const folder of folders) {
         if (folder.items.some((it) => it.category === category && it.id === cleanId)) {
           this.syncVirtualFolderPointer(folder);
@@ -684,9 +703,34 @@ export class KernelDatasetStore {
 
   // ---------- 虚拟文件夹管理 ----------
 
+  private retiredMembers(): Set<string> {
+    const legacy = this.getVirtualFolder(LEGACY_SORT_FOLDER);
+    return new Set(legacy && isRetiredFolder(legacy) ? legacy.items.map(refKey) : []);
+  }
+
+  // A retired item may be linked from a user folder. Hide only confirmed derived
+  // records. Keep missing links and user-created items with similar names.
+  private retiredLinks(folders: VirtualFolderEntry[]): Set<string> {
+    const candidates = this.retiredMembers();
+    const hidden = new Set<string>();
+    if (!candidates.size) return hidden;
+    for (const folder of folders) for (const ref of folder.items) {
+      const key = refKey(ref);
+      if (!candidates.has(key) || (ref.category !== 'tables' && ref.category !== 'graphs')) continue;
+      try {
+        if (isRetiredIndex(ref, this.read(ref.category, ref.id), candidates)) hidden.add(key);
+      } catch { /* a broken link cannot prove ownership */ }
+      candidates.delete(key);
+    }
+    return hidden;
+  }
+
   public listVirtualFolders(): VirtualFolderEntry[] {
     this.ensureMigrated();
-    return this.readAllFoldersRaw();
+    const folders = this.readVisibleFolders();
+    const hidden = this.retiredLinks(folders);
+    if (hidden.size) for (const f of folders) f.items = f.items.filter(ref => !hidden.has(refKey(ref)));
+    return folders;
   }
 
   public getVirtualFolder(folderId: string): VirtualFolderEntry | null {
@@ -709,11 +753,11 @@ export class KernelDatasetStore {
     if (!name) {
       throw new DatasetStoreError('invalid', '`name` 必须为非空字符串');
     }
-    if (name === SORT_FOLDER_ID) {
+    if (name === LEGACY_SORT_FOLDER) {
       throw new DatasetStoreError('invalid', '`.sort` 为系统保留虚拟文件夹，不能重复创建');
     }
     return this.kernels.db.transaction(() => {
-      const existing = this.readAllFoldersRaw();
+      const existing = this.readVisibleFolders();
       if (existing.some((f) => f.name === name || f.id === name)) {
         throw new DatasetStoreError('conflict', `同名虚拟文件夹已存在: ${name}`);
       }
@@ -739,7 +783,7 @@ export class KernelDatasetStore {
   public replaceVirtualFolders(folders: VirtualFolderEntry[]): VirtualFolderEntry[] {
     this.ensureMigrated();
     return this.kernels.db.transaction(() => {
-      const existing = this.readAllFoldersRaw();
+      const existing = this.readVisibleFolders();
       const incomingNormalized = folders
         .map(normalizeVirtualFolderEntry)
         .filter((x): x is VirtualFolderEntry => x !== null);
@@ -755,11 +799,19 @@ export class KernelDatasetStore {
         }
       }
 
+      const hidden = this.retiredLinks(existing);
       for (const folder of incomingNormalized) {
+        if (hidden.size) {
+          const prior = existing.find(f => f.id === folder.id);
+          const supplied = new Set(folder.items.map(refKey));
+          prior?.items.forEach((ref, index) => {
+            if (hidden.has(refKey(ref)) && !supplied.has(refKey(ref))) folder.items.splice(index, 0, ref);
+          });
+        }
         this.upsertVirtualFolderInternal(folder);
       }
 
-      return this.readAllFoldersRaw();
+      return this.listVirtualFolders();
     });
   }
 
@@ -777,7 +829,7 @@ export class KernelDatasetStore {
 
     return this.kernels.db.transaction(() => {
       const folder = this.getVirtualFolder(folderId);
-      if (!folder) {
+      if (!folder || isRetiredFolder(folder)) {
         throw new DatasetStoreError('not-found', `虚拟文件夹不存在: ${folderId}`);
       }
       if (!folder.items.some((it) => it.category === category && it.id === cleanId)) {
@@ -788,7 +840,7 @@ export class KernelDatasetStore {
         // 幂等调用也确保 compose 边与最新 dataset Pointer 对齐
         this.syncVirtualFolderPointer(folder);
       }
-      return this.readAllFoldersRaw();
+      return this.listVirtualFolders();
     });
   }
 
@@ -805,7 +857,7 @@ export class KernelDatasetStore {
 
     return this.kernels.db.transaction(() => {
       const folder = this.getVirtualFolder(folderId);
-      if (!folder) {
+      if (!folder || isRetiredFolder(folder)) {
         throw new DatasetStoreError('not-found', `虚拟文件夹不存在: ${folderId}`);
       }
       const before = folder.items.length;
@@ -816,7 +868,7 @@ export class KernelDatasetStore {
         folder.updatedAt = Date.now();
         this.upsertVirtualFolderInternal(folder);
       }
-      return this.readAllFoldersRaw();
+      return this.listVirtualFolders();
     });
   }
 }

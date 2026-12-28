@@ -94,7 +94,7 @@ export interface ResolvedPointerTarget {
 /**
  * 从树节点或显式字符串拼装 Pointer ID / 别名：
  * - 数据集项（item / virtualFolderItem）→ `unidataset://<category>/<id>`
- * - 虚拟文件夹（virtualFolder，含 `.sort`）→ `unidataset://folder/<folderId>`
+ * - 虚拟文件夹（virtualFolder）→ `unidataset://folder/<folderId>`
  * - 显式字符串 → 原样去空白
  */
 export function resolvePointerTarget(node?: DatasetNode | string): ResolvedPointerTarget | null {
@@ -448,7 +448,7 @@ export async function decomposePointerCommand(node?: DatasetNode | string): Prom
         const entered = await vscode.window.showInputBox({
             prompt: '输入要解构与溯源的 Pointer ID 或别名 URI',
             value: defaultValue,
-            placeHolder: '例如 unidataset://tables/<id>、unidataset://folder/.sort 或 ptr:<ulid>',
+            placeHolder: '例如 unidataset://tables/<id>、unidataset://folder/<folderId> 或 ptr:<ulid>',
             validateInput: val => (val.trim() ? undefined : 'Pointer ID 或别名不能为空'),
         })
         if (!entered || !entered.trim()) return

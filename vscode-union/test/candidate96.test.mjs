@@ -17,7 +17,7 @@ const ALL_18_TRIGGER_COMMANDS = Object.freeze([
   ['uniagents', 'uniagents.openDashboard'],
   ['unianki', 'unianki.refresh'],
   ['unichem', 'unichem.openWorkbench'],
-  ['unidata', 'unidataset.rebuildVaultIndex'],
+  ['unidata', 'unidataset.checkServer'],
   ['unidesign', 'unidesign.openStudio'],
   ['unidit', 'unidit.refreshVaultIndex'],
   ['uniidentity', 'uniidentity.openStudio'],
@@ -231,7 +231,7 @@ test('1. reproducible single-host compile + offline VSIX build with notices, pro
   const repeat = await buildSingleHostVsix({repoRoot, outDir: path.join(workRoot, 'repeat-vsix')})
   assert.equal(repeat.vsixSha256, res.vsixSha256, 'identical release inputs must produce identical VSIX bytes')
 
-  // Exact v2-inventory.json parity (0 deltas across all 11 dimensions)
+  // Reconcile with the frozen v2 baseline after excluding the retired command and two menu entries
   for (const [k, delta] of Object.entries(res.reconciliation.deltas)) {
     assert.equal(delta, 0, `Expected zero inventory delta for ${k}, got ${delta}`)
   }
@@ -254,7 +254,7 @@ test('1. reproducible single-host compile + offline VSIX build with notices, pro
   )
 
   const inspected = inspectSingleHostVsix(outVsix, '2.1.0')
-  assert.equal(inspected.commands, 352)
+  assert.equal(inspected.commands, 351)
   assert.equal(inspected.views, 33)
   assert.equal(inspected.customEditors, 8)
   assert.equal(inspected.languages, 14)

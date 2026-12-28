@@ -20,7 +20,7 @@ import { scanVaultStructure } from '../dist/dataset/vaultIndex.js';
  * - vault.listEntries 树视图可见 .mmd（kind: 'map'）
  * - vault.readText / vault.writeText 原样读写（不做 parseUmFile 结构校验）
  * - vault.rename 保留 .mmd 扩展名、vault.move 跨目录移动、vault.delete 删除
- * - scanVaultStructure（.sort 索引）收录 .mmd
+ * - scanVaultStructure收录 .mmd
  */
 
 const FLOW_MMD = 'flowchart TD\n    A([开始]) --> B{条件?}\n    B -- 是 --> C[执行]\n';
@@ -130,11 +130,11 @@ describe('UniVault .mmd（Mermaid 图源）支持', () => {
     );
   });
 
-  it('scanVaultStructure：.sort 索引收录 .mmd 为 map 条目', async () => {
+  it('scanVaultStructure：收录 .mmd 为 map 条目', async () => {
     await client.vault.writeText!({ file: 'seq.mmd', text: 'sequenceDiagram\n    A->>B: hi\n' });
     const entries = await scanVaultStructure(tmpRoot, 'TestVault');
     const hit = entries.find(e => e.path === 'seq.mmd');
-    assert.ok(hit, '.sort 扫描应包含 seq.mmd');
+    assert.ok(hit, '结构扫描应包含 seq.mmd');
     assert.strictEqual(hit!.kind, 'map');
   });
 

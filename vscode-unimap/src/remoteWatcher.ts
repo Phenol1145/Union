@@ -55,7 +55,7 @@ export class RemoteVaultWatcher implements vscode.Disposable {
             if (ev.type !== 'rpc' || !ev.ok) return
             if (ev.client === CLIENT_ID) return // 自写回声：由操作路径自行刷新
             if (ev.ns === 'dataset') {
-                if (/save|delete|syncZotero|rebuildVaultIndex|VirtualFolder/i.test(ev.method)) {
+                if (/save|delete|syncZotero|VirtualFolder/i.test(ev.method)) {
                     this.scheduleDatasetRefresh()
                 }
                 return

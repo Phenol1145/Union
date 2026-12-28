@@ -122,43 +122,31 @@ export interface VaultSwitchResult {
   mapCount: number;
 }
 
-/** dataset.* 虚拟文件夹条目（.sort 系统索引 + 用户自建分组，服务端 vaultIndex 镜像） */
+/** dataset.* 虚拟文件夹条目（用户自建分组） */
 export interface VirtualFolderItemRef {
   category: string;
   id: string;
 }
 
 export interface VirtualFolderEntry {
-  /** '.sort'（系统）或 uuid/slug（用户自建） */
+  /** 虚拟文件夹标识 */
   id: string;
   name: string;
-  /** true 表示系统保留虚拟文件夹（.sort） */
+  /** true 表示系统保留虚拟文件夹 */
   system?: boolean;
   items: VirtualFolderItemRef[];
   createdAt: number;
   updatedAt: number;
 }
 
-/** vault.importFolder 返回项（含 .sort 索引库 id） */
+/** vault.importFolder 返回项 */
 export interface VaultImportResult extends VaultSwitchResult {
-  /** 与 Vault 同名的 .sort TableDB id */
-  tableId: string;
-  /** 与 Vault 同名的 .sort GraphDB id */
-  graphId: string;
-  /** .sort 索引覆盖的条目数（folder/map/db） */
+  /** 导入时扫描到的文件夹、导图和数据集数量 */
   indexedItems: number;
   /** 本次导入是否创建了根概览导图 */
   createdRootMap?: boolean;
   /** 是否已切换为服务端活跃 Vault */
   switched: boolean;
-}
-
-/** dataset.rebuildVaultIndex 返回项 */
-export interface VaultIndexResult {
-  vaultName: string;
-  tableId: string;
-  graphId: string;
-  indexedItems: number;
 }
 
 export interface SourceSlice {
@@ -424,7 +412,7 @@ export interface VaultApi {
   listVaults(): Promise<VaultRegistryItem[]>;
   /** 切换服务端挂载的 Vault（动态打开并初始化新路径，全端联动刷新） */
   switchVault(params: SwitchVaultParams): Promise<VaultSwitchResult>;
-  /** 基于文件夹导入 Vault（初始化 + 扫描 + 可选根导图 + .sort 索引；switchTo !== false 时切换活跃 Vault） */
+  /** 基于文件夹导入 Vault（初始化 + 扫描 + 可选根导图；switchTo !== false 时切换活跃 Vault） */
   importFolder(params: {
     path: string;
     name?: string;
@@ -492,12 +480,12 @@ export interface DatasetApi {
   syncZotero(params?: { collection?: string; limit?: number }): Promise<ZoteroSyncResult>;
   /** Zotero 双通道健康探活 */
   zoteroHealth(): Promise<ZoteroHealthReport>;
-  /** 虚拟文件夹清单（自动确保当前 Vault 拥有 .sort 与同名 TableDB + GraphDB） */
+  /** 虚拟文件夹清单（仅列举，不创建派生表） */
   listVirtualFolders(params?: Record<string, never>): Promise<{
     vaultName: string;
     folders: VirtualFolderEntry[];
   }>;
-  /** 新建用户虚拟文件夹（拒绝空名 / 重名 / 系统保留 .sort） */
+  /** 新建用户虚拟文件夹（拒绝空名 / 重名） */
   createVirtualFolder(params: { name: string }): Promise<{ folder: VirtualFolderEntry }>;
   /** 把 DB/Vault 数据项放入虚拟文件夹 */
   assignVirtualFolder(params: {
@@ -511,8 +499,6 @@ export interface DatasetApi {
     category: string;
     id: string;
   }): Promise<{ folders: VirtualFolderEntry[] }>;
-  /** 重建当前 Vault 的 .sort 索引（同名 TableDB + GraphDB 全量刷新） */
-  rebuildVaultIndex(params?: Record<string, never>): Promise<VaultIndexResult>;
   /** Unidata 只读 SQL / openCypher 查询控制台 */
   queryConsole(params: DatasetQueryConsoleInput): Promise<DatasetQueryConsoleResult>;
 }

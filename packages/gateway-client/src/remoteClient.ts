@@ -187,7 +187,6 @@ export class GatewayRemoteClient {
       createVirtualFolder: call('dataset', 'createVirtualFolder'),
       assignVirtualFolder: call('dataset', 'assignVirtualFolder'),
       removeFromVirtualFolder: call('dataset', 'removeFromVirtualFolder'),
-      rebuildVaultIndex: call('dataset', 'rebuildVaultIndex'),
       queryConsole: call('dataset', 'queryConsole'),
       get: call('dataset', 'get'),
       syncFiles: call('dataset', 'syncFiles'),

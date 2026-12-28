@@ -748,7 +748,14 @@ test('Tier 1 (Pure Logic): 18 functional modules + vscode-union baseline matrix,
   assert.equal(unionPack.publisher, 'union');
   assert.equal(Array.isArray(unionPack.extensionPack), true);
   assert.equal(unionPack.extensionPack.length, 13, 'v2.0.0 baseline extensionPack covers 13 member modules');
-  assert.equal(declaredCommands.size >= 352, true, `Expected >= 352 declared commands, got ${declaredCommands.size}`);
+  const retired = 'unidataset.rebuildVaultIndex';
+  assert.equal(declaredCommands.has(retired), false);
+  for (const mod of MODULE_MATRIX) {
+    const commands = invByModule.get(mod.moduleId).contributions.commands;
+    for (const { command } of commands) {
+      if (command !== retired) assert.equal(declaredCommands.get(command), mod.moduleId, command);
+    }
+  }
 
   // Verify MCP server binary & workflow catalog parity
   assert.equal(existsSync(join(repoRoot, 'vscode-unimcp/bin/unimcp-mcp-server.js')), true);

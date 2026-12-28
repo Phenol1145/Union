@@ -116,11 +116,6 @@
         "icon": "$(new-folder)"
       },
       {
-        "command": "unidataset.rebuildVaultIndex",
-        "title": "UniData: 重建 .sort 索引",
-        "icon": "$(sync)"
-      },
-      {
         "command": "unidataset.assignVirtualFolder",
         "title": "UniData: 放入虚拟文件夹..."
       },
@@ -273,16 +268,6 @@
           "group": "1_office@0"
         },
         {
-          "command": "unidataset.rebuildVaultIndex",
-          "when": "view == unidataset.datasets && viewItem == unidataset.sortFolder",
-          "group": "1_sort@0"
-        },
-        {
-          "command": "unidataset.rebuildVaultIndex",
-          "when": "view == unidataset.datasets && viewItem == unidataset.sortFolder",
-          "group": "inline@0"
-        },
-        {
           "command": "unidataset.assignVirtualFolder",
           "when": "view == unidataset.datasets && (viewItem == unidataset.item || viewItem == unidataset.graphItem)",
           "group": "1_modification@3"
@@ -314,7 +299,7 @@
         },
         {
           "command": "unidataset.decomposePointer",
-          "when": "view == unidataset.datasets && (viewItem == unidataset.item || viewItem == unidataset.graphItem || viewItem == unidataset.legacyItem || viewItem == unidataset.virtualFolderItem || viewItem == unidataset.sortFolder || viewItem == unidataset.virtualFolder)",
+          "when": "view == unidataset.datasets && (viewItem == unidataset.item || viewItem == unidataset.graphItem || viewItem == unidataset.legacyItem || viewItem == unidataset.virtualFolderItem || viewItem == unidataset.virtualFolder)",
           "group": "1_pointer@0"
         }
       ]

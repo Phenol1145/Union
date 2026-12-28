@@ -650,7 +650,7 @@ const cmds = pkg.contributes.commands
 const titleOf = (id) => cmds.find(c => c.command === id)?.title
 const viewTitleMenus = pkg.contributes.menus['view/title'] || []
 const editorTitleMenus = pkg.contributes.menus['editor/title'] || []
-check('命令已全部注册（20 条）', cmds.length === 20)
+check('命令已全部注册（19 条）', cmds.length === 19)
 check('全部命令 title 以 "UniData: " 开头', cmds.every(c => c.title.startsWith('UniData: ')))
 check('版本号已升至 2.0.0', pkg.version === '2.0.0')
 check('package 脚本使用 npx --yes @vscode/vsce', pkg.scripts.package.includes('npx --yes @vscode/vsce'))
@@ -689,11 +689,11 @@ check('syncZotero 与 importFolderAsVault 已从 view/title 主工具栏与右�
   (pkg.contributes.menus.commandPalette || []).some(m => m.command === 'unidataset.syncZotero' && m.when === 'false') &&
   (pkg.contributes.menus.commandPalette || []).some(m => m.command === 'unidataset.importFolderAsVault' && m.when === 'false'))
 
-// ---- 5.5 Wave6：虚拟文件夹 / .sort 索引命令体系 ----
+// ---- 5.5 Wave6：虚拟文件夹命令 ----
 check('createVirtualFolder 注册 + view/title nav 入口', titleOf('unidataset.createVirtualFolder') === 'UniData: 新建虚拟文件夹' &&
   viewTitleMenus.some(m => m.command === 'unidataset.createVirtualFolder' && m.group.startsWith('navigation')))
-check('rebuildVaultIndex 注册 + sortFolder 右键入口', titleOf('unidataset.rebuildVaultIndex') === 'UniData: 重建 .sort 索引' &&
-  ctx0(pkg).some(m => m.command === 'unidataset.rebuildVaultIndex' && m.when.includes('unidataset.sortFolder')))
+check('旧索引重建命令及菜单已移除', !cmds.some(c => c.command === 'unidataset.rebuildVaultIndex') &&
+  !ctx0(pkg).some(m => m.command === 'unidataset.rebuildVaultIndex' || m.when?.includes('unidataset.sortFolder')))
 check('assignVirtualFolder 注册 + item/graphItem 右键入口', titleOf('unidataset.assignVirtualFolder') === 'UniData: 放入虚拟文件夹...' &&
   ctx0(pkg).some(m => m.command === 'unidataset.assignVirtualFolder' && m.when.includes('unidataset.item') && m.when.includes('unidataset.graphItem')))
 check('assignVirtualFolder 命令面板隐藏（仅树右键）',
@@ -706,14 +706,13 @@ check('queryPointer view/title 入口',
   viewTitleMenus.some(m => m.command === 'unidataset.queryPointer' && m.when.includes('unidataset.datasets')))
 check('decomposePointer 注册（UniData: 解构 Pointer 结构与复用溯源 (Decompose / WhereUsed)）',
   titleOf('unidataset.decomposePointer') === 'UniData: 解构 Pointer 结构与复用溯源 (Decompose / WhereUsed)')
-check('decomposePointer 右键菜单覆盖数据集项与虚拟文件夹（item/graphItem/legacyItem/virtualFolderItem/sortFolder/virtualFolder）',
+check('decomposePointer 右键菜单覆盖数据集项与虚拟文件夹（item/graphItem/legacyItem/virtualFolderItem/virtualFolder）',
   ctx0(pkg).some(m =>
     m.command === 'unidataset.decomposePointer' &&
     m.when.includes('unidataset.item') &&
     m.when.includes('unidataset.graphItem') &&
     m.when.includes('unidataset.legacyItem') &&
     m.when.includes('unidataset.virtualFolderItem') &&
-    m.when.includes('unidataset.sortFolder') &&
     m.when.includes('unidataset.virtualFolder')
   ))
 
@@ -728,7 +727,7 @@ check('CATEGORY_CONFIG 保留 CodeVault/PaperVault/DocVault/WebVault/MaterialVau
 check('无旧 Dataset 命名残留（TableDataset/GraphDataset/CodeDataset/PaperDataset）',
   !/TableDataset|GraphDataset|CodeDataset|PaperDataset|DocDataset|WebDataset|MaterialDataset|MixedDataSet/.test(datasetsViewSrc5))
 check('状态栏与提示统一 UniData 文案', extensionSrc5.includes('UniData · ') && extensionSrc5.includes('UniData Server 离线') && extensionSrc5.includes("'$(database) UniData'"))
-check('.sort 虚拟文件夹渲染（sortFolder contextValue + Vault 索引库描述）', datasetsViewSrc5.includes("'unidataset.sortFolder'") && datasetsViewSrc5.includes('Vault 索引库') && datasetsViewSrc5.includes("'unidataset.virtualFolder'"))
+check('用户虚拟文件夹继续使用专属菜单', datasetsViewSrc5.includes("'unidataset.virtualFolder'"))
 check('O(1) 单项读取优先使用 dataset.read，且清理过时 .unimap/datasets 物理路径注释',
   datasetsViewSrc5.includes('api.read({ category, id') &&
   !datasetsViewSrc5.includes('.unimap/datasets/<category>') &&

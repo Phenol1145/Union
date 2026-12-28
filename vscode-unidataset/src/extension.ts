@@ -65,7 +65,7 @@ import {
  * 宿主零本地文件业务计算：数据集清单、编辑、保存、删除与 SQL/openCypher 查询全部经
  * GatewayRemoteClient（unidataset.serverUrl，支持远端 UniDataEngine）。
  *
- * - unidataset.datasets 树视图：虚拟文件夹（.sort 索引 + 用户自建分组）+
+ * - unidataset.datasets 树视图：用户虚拟分组+
  *   TableDB（tables）+ GraphDB（graphs）+ 按需折叠的旧桶归档（已迁至 UniMaterials）
  * - unidata.queryConsole：只读 SQL / openCypher 查询控制台 + 一键存为 TableDB / 复制活块引用
  * - unidataset.dataset-editor 自定义编辑器：TableDB 多维表格 + UniOffice 伴侣条（.xlsx 导出 / 活块引用）与 GraphDB 编辑
@@ -428,19 +428,6 @@ async function createVirtualFolderCommand(): Promise<void> {
     void vscode.window.showInformationMessage(`UniData：已新建虚拟文件夹「${created.name}」。`)
 }
 
-/** unidataset.rebuildVaultIndex：重建当前 Vault 的 .sort 索引（同名 TableDB + GraphDB） */
-async function rebuildVaultIndexCommand(): Promise<void> {
-    try {
-        const res = await gatewayClient().dataset.rebuildVaultIndex({})
-        datasetsViewRef?.refresh()
-        void vscode.window.showInformationMessage(
-            `UniData：已重建 Vault「${res.vaultName}」的 .sort 索引（${res.indexedItems} 项）。`,
-        )
-    } catch (err) {
-        void vscode.window.showWarningMessage(`UniData：重建 .sort 索引失败——${gatewayErrorMessage(err)}`)
-    }
-}
-
 /** unidataset.assignVirtualFolder：把选中数据项放入虚拟文件夹（QuickPick，支持就地新建） */
 async function assignVirtualFolderCommand(node?: AssignableItemNode): Promise<void> {
     const ok = await assignVirtualFolderDialog(node)
@@ -492,7 +479,6 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.commands.registerCommand('unidataset.syncZotero', () => void syncZoteroCommand()),
         vscode.commands.registerCommand('unidataset.importFolderAsVault', () => void importFolderAsVaultCommand()),
         vscode.commands.registerCommand('unidataset.createVirtualFolder', () => void createVirtualFolderCommand()),
-        vscode.commands.registerCommand('unidataset.rebuildVaultIndex', () => void rebuildVaultIndexCommand()),
         vscode.commands.registerCommand('unidataset.assignVirtualFolder', (node?: AssignableItemNode) => void assignVirtualFolderCommand(node)),
         vscode.commands.registerCommand('unidataset.queryPointer', () => void queryPointerCommand()),
         vscode.commands.registerCommand('unidataset.decomposePointer', (node?: DatasetNode | string) => void decomposePointerCommand(node)),

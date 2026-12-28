@@ -155,14 +155,12 @@ describe('UniGateway 网络服务（HTTP RPC + WS 事件 + 薄客户端命名空
   it('dataset list/save/delete 与 .unimap/datasets 布局一致', async () => {
     await clientA!.dataset.save({ category: 'tables', id: 'tbl_demo', data: { id: 'tbl_demo', name: '演示表' } });
     const items = await clientA!.dataset.list({ category: 'tables' });
-    // Wave6：挂载即为 Vault 建立 .sort 索引（sort_table_* 系统库），用户表过滤后计数
-    const userItems = items.filter(x => !String((x as { id?: unknown }).id ?? '').startsWith('sort_table_'));
-    assert.equal(userItems.length, 1);
-    assert.equal((userItems[0] as { name: string }).name, '演示表');
+    assert.equal(items.length, 1);
+    assert.equal((items[0] as { name: string }).name, '演示表');
     const del = await clientA!.dataset.delete({ category: 'tables', id: 'tbl_demo' });
     assert.equal(del.deleted, true);
     const after = await clientA!.dataset.list({ category: 'tables' });
-    assert.equal(after.filter(x => !String((x as { id?: unknown }).id ?? '').startsWith('sort_table_')).length, 0);
+    assert.equal(after.length, 0);
   });
 
   it('agents 调度 / 遥测（含 ganttSpans 明细）/ 终止', async () => {

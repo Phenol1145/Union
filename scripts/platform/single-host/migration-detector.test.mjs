@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 
 import {
   AGGREGATOR_EXTENSION_ID,
+  buildInventoryIndex,
+  buildSingleHostContributionsFromInventory,
   MigrationDetectorError,
   applyMigrationDecision,
   assertSafeMigrationPlan,
@@ -35,6 +37,15 @@ function runCli(args) {
     encoding: 'utf8',
   });
 }
+
+test('current host simulation retires the former index command but preserves the historical extension manifest', () => {
+  const inv = loadV2Inventory();
+  const retired = 'unidataset.rebuildVaultIndex';
+  const current = buildSingleHostContributionsFromInventory(buildInventoryIndex(inv), ['unidata']);
+  assert.ok(current.commands.some(c => c.id === 'unidataset.createVirtualFolder'));
+  assert.ok(!current.commands.some(c => c.id === retired));
+  assert.ok(inv.packages.find(p => p.moduleId === 'unidata').contributions.commands.some(c => c.command === retired));
+});
 
 test('positive: 13+1 fixture detects conflicts, preserves disabled & standalone choices, never uninstalls or mutates third-party', async (t) => {
   const root = await makeTempRoot(t);
@@ -247,7 +258,7 @@ test('positive: 17+1 explicit opt-in to unidata guards unidataset.* alias collis
   assert.equal(cleanHost.ok, true);
   assert.equal(cleanHost.hasDualWriteback, false);
   assert.ok(cleanHost.activeHostModules.includes('unidata'));
-  assert.equal(cleanHost.registeredCommandCount, 352);
+  assert.equal(cleanHost.registeredCommandCount, 351);
 });
 
 test('positive: 18+1 fixture verifies zero-side-effect abort and full 18-module single-host upgrade', async (t) => {
@@ -284,7 +295,7 @@ test('positive: 18+1 fixture verifies zero-side-effect abort and full 18-module 
   assert.equal(host.ok, true);
   assert.equal(host.hasDualWriteback, false);
   assert.equal(host.registeredCustomEditorCount, 8);
-  assert.equal(host.registeredCommandCount, 352);
+  assert.equal(host.registeredCommandCount, 351);
   assert.equal(host.activeHostModules.length, 18);
 });
 

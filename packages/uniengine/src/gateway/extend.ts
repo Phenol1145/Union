@@ -3,7 +3,7 @@
  *
  * 严格遵循 DESCRIPTION.md 副作用边界（零裸 node:fs 导入）：
  * - Vault 目录/移动/文件夹/重命名/源码切片 → `VaultKernel`
- * - 数据集 CRUD / 虚拟文件夹 / .sort 索引 / Zotero 文献同步 → `KernelDatasetStore`（`DB Kernel` + `Pointer Kernel` + `Vault Kernel`）
+ * - 数据集 CRUD / 虚拟文件夹 / Zotero 文献同步 → `KernelDatasetStore`（`DB Kernel` + `Pointer Kernel` + `Vault Kernel`）
  * - Unicards 间隔重复记忆卡（`cards.*`）→ `UniCardsStore`（共享 `gateway.services.kernels`）
  * - 多知识库切换（`listVaults` / `switchVault` / `importFolder`）自动联动重建全部 Kernel 与子引擎实例。
  */
@@ -22,10 +22,7 @@ import {
   sanitizeDatasetId,
   syncDatasetDbFiles,
 } from '../dataset/index.js';
-import {
-  ensureVaultSortIndex,
-  importFolderAsVault,
-} from '../dataset/vaultIndex.js';
+import { importFolderAsVault } from '../dataset/vaultIndex.js';
 import {
   DbMemoryPersistenceAdapter,
   DshManagementError,
@@ -405,27 +402,6 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
     } catch { /* ignore */ }
     return path.basename(state.rootAbs);
   };
-
-  /** 非阻塞确保当前 Vault 的 .sort 索引（失败静默：不阻断任何 RPC 主流程） */
-  const ensureSortIndexForCurrentVault = (rebuild = false): void => {
-    const capturedRoot = state.rootAbs;
-    const capturedKernels = gateway.services.kernels;
-    if (!capturedKernels) return;
-    void (async () => {
-      const name = await activeVaultName();
-      if (state.rootAbs !== capturedRoot || capturedKernels.db.isClosed()) return;
-      const store = datasetStoreFor();
-      if (store.kernels !== capturedKernels) return;
-      await ensureVaultSortIndex(capturedRoot, name, {
-        rebuild,
-        datasetStore: store,
-        vaultKernel: capturedKernels.vault,
-      });
-    })().catch(() => undefined);
-  };
-
-  // 挂载即为初始 Vault 建立 .sort 索引（懒执行、非阻塞）
-  ensureSortIndexForCurrentVault();
 
   const currentStorageRoots = () => {
     const resolved = resolveInstanceDirectories({
@@ -1145,9 +1121,6 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
       mapCount = (await nextVault.listMaps()).length;
     } catch { /* ignore */ }
 
-    // 新 Vault 同样拥有 .sort 索引（非阻塞，不拖慢切换响应）
-    ensureSortIndexForCurrentVault();
-
     // 切换 Vault 后自动确保新三大空间全部规范分区目录落位
     ensureAllZones({
       materialsRoot: nextDirs.materialsRoot,
@@ -1405,7 +1378,7 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
 
     /**
      * 基于文件夹导入 Vault：校验目录 → UniVault.open 初始化（登记注册表）→
-     * 干净扫描 + 可选根概览导图 → rebuild 语义建立 .sort 索引（同名 TableDB + GraphDB）；
+     * 可选根概览导图、统计目录与数据集数量。
      * switchTo !== false 时复用 switchVault 的动态切换逻辑（服务端全端联动 + vault-switched 广播）。
      */
     importFolder: async (p) => {
@@ -1441,8 +1414,6 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
         root: imported.root,
         name: imported.vaultName,
         mapCount: imported.mapCount,
-        tableId: imported.tableId,
-        graphId: imported.graphId,
         indexedItems: imported.indexedItems,
         createdRootMap: imported.createdRootMap,
         switched: switchTo,
@@ -1651,22 +1622,12 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
       }
     },
 
-    // ---------- 虚拟文件夹（.sort 系统索引 + 用户自建分组，DB + Pointer Kernel 权威存储） ----------
+    // ---------- 用户虚拟文件夹（DB + Pointer Kernel 权威存储） ----------
 
-    /** 虚拟文件夹清单（自动确保当前 Vault 拥有 .sort 与同名 TableDB + GraphDB） */
-    listVirtualFolders: async () => {
-      const vaultName = await activeVaultName();
-      const store = datasetStoreFor();
-      const vk = kernelsFor().vault;
-      try {
-        await ensureVaultSortIndex(state.rootAbs, vaultName, {
-          datasetStore: store,
-          vaultKernel: vk,
-        });
-      } catch { /* 尽力而为：索引失败不影响清单返回 */ }
-      const folders = store.listVirtualFolders();
-      return { vaultName, folders };
-    },
+    listVirtualFolders: async () => ({
+      vaultName: await activeVaultName(),
+      folders: datasetStoreFor().listVirtualFolders(),
+    }),
 
     /** 新建用户虚拟文件夹（拒绝空名 / 重名 / 系统保留 .sort） */
     createVirtualFolder: async (p) => {
@@ -1706,16 +1667,11 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
       }
     },
 
-    /** 重建当前 Vault 的 .sort 索引（rebuild 语义：全量刷新同名 TableDB + GraphDB 行数据） */
+    // 旧客户端仍可能调用这个入口。明确告知替代查询，避免改写任何旧数据。
     rebuildVaultIndex: async () => {
-      const vaultName = await activeVaultName();
-      const store = datasetStoreFor();
-      const vk = kernelsFor().vault;
-      return await ensureVaultSortIndex(state.rootAbs, vaultName, {
-        rebuild: true,
-        datasetStore: store,
-        vaultKernel: vk,
-      });
+      throw GatewayError.methodNotFound(
+        'dataset.rebuildVaultIndex 已废弃，请使用 storage.systemTables.query 查询 vault_files。'
+      );
     },
 
     /**
