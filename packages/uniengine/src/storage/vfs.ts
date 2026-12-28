@@ -7,7 +7,12 @@ export interface VfsResource {
   resourceId: string
   physicalId: string
   relPath: string
+  initialName?: string
 }
+
+// Real view IDs cannot contain a colon. Keep existing map keys and revisions intact.
+export const datasetTreeKey = (viewId: string) => 'datasets:' + viewId
+export type VfsMutation = { expectedRevision: number; action: VfsAction }
 
 export interface VfsEntry extends Partial<VfsResource> {
   id: string
@@ -51,6 +56,14 @@ function fail(code: 'CONFLICT' | 'NOT_FOUND' | 'INVALID_PARAMS', message: string
 
 function requireKey(value: string) {
   if (typeof value !== 'string' || !value.trim() || value.includes('\0')) fail('INVALID_PARAMS', '无效的标识')
+}
+
+export function initialVfsName(title: string, filename: string): string {
+  const ext = posix.extname(filename)
+  const label = title.trim()
+  const name = (label.toLowerCase().endsWith(ext) ? label.slice(0, -ext.length) : label) + ext
+  try { requireName(name) } catch { return filename }
+  return name
 }
 
 function requireName(name: string) {
@@ -112,7 +125,10 @@ class Directory {
 
   private importFile(file: VfsResource) {
     const parts = file.relPath.split('/')
-    const name = parts.pop()!
+    const basename = parts.pop()!
+    const name = file.initialName ?? basename
+    requireName(name)
+    if (posix.extname(name) !== posix.extname(basename)) fail('INVALID_PARAMS', '不能更改文件扩展名')
     let parent: string | null = null
     let prefix = ''
     for (const part of parts) {
@@ -339,8 +355,9 @@ export class StorageVfsStore {
   removeView(viewId: string): void {
     requireKey(viewId)
     this.db.transaction(() => {
-      this.db.sqlExec('DELETE FROM storage_vfs_entries WHERE viewId=?',[viewId])
-      this.db.sqlExec('DELETE FROM storage_vfs_views WHERE viewId=?',[viewId])
+      const keys = [viewId, datasetTreeKey(viewId)]
+      this.db.sqlExec('DELETE FROM storage_vfs_entries WHERE viewId IN (?,?)',keys)
+      this.db.sqlExec('DELETE FROM storage_vfs_views WHERE viewId IN (?,?)',keys)
     })
   }
 }

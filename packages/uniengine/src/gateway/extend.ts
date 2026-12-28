@@ -47,7 +47,7 @@ import {
 import { UniDatabase } from '../db/index.js';
 import { UniVault, VaultRegistry } from '../vault/index.js';
 import { StorageVfsResources } from '../storage/vfsResources.js';
-import type { VfsAction } from '../storage/vfs.js';
+import type { VfsAction, VfsMutation } from '../storage/vfs.js';
 import { parseUmFile } from '../map/index.js';
 import { mountOfficeNamespace, UniOfficeService } from '../office/index.js';
 import { computeSha256, createEngineKernels, type EngineKernels } from '../kernels/index.js';
@@ -1181,12 +1181,30 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
     }
     return vfsFor();
   };
-  const syncView = (p: VfsRequest) => {
+  const syncView = (p: VfsRequest, mutation?: VfsMutation) => {
     const resources = checkedVfs(p);
     if (typeof p.viewId !== 'string' || !p.viewId.trim()) throw GatewayError.invalidParams('请选择视图');
     const view = storageViewsStoreFor().getView(p.viewId);
     if (!view) throw GatewayError.notFound('UniStorage 视图不存在');
-    return resources.syncMaps(currentStorageRoots(), view, storageMetaStoreFor());
+    if (p.projection === 'datasets') {
+      return resources.syncDatasets(currentStorageRoots(), view, storageMetaStoreFor(), datasetStoreFor(), mutation);
+    }
+    if (p.projection !== undefined && p.projection !== 'maps') throw GatewayError.invalidParams('未知的视图类型');
+    const snapshot = resources.syncMaps(currentStorageRoots(), view, storageMetaStoreFor());
+    return mutation ? resources.tree.change(snapshot.viewId, mutation.expectedRevision, mutation.action) : snapshot;
+  };
+  const checkedDataset = (p: VfsRequest) => {
+    const resources = checkedVfs(p);
+    const { category, id } = p;
+    if ((category !== 'tables' && category !== 'graphs') ||
+        typeof id !== 'string' || !id.trim() || sanitizeDatasetId(id) !== id) {
+      throw GatewayError.invalidParams('请提供原始数据集分类与 ID');
+    }
+    const entry = datasetStoreFor().readEntry(category, id, {visibleOnly: true});
+    if (!entry || entry.pointerId !== p.resourceId || !resources.verifiedDataset(entry)) {
+      throw GatewayError.conflict('数据集原件已变更或镜像不一致，请核对原件后重新打开');
+    }
+    return { entry, hash: computeSha256(JSON.stringify(entry.data)) };
   };
   const readResource = (p: VfsRequest) => {
     const resources = checkedVfs(p);
@@ -1200,6 +1218,24 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
     return { file, text, hash: computeSha256(text) };
   };
 
+  const changeProjection = (p: VfsRequest) => {
+    const { expectedRevision, action } = p;
+    if (typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision) ||
+        !action || typeof action !== 'object' || Array.isArray(action)) {
+      throw GatewayError.invalidParams('请提供视图版本和逻辑操作');
+    }
+    try {
+      return syncView(p, { expectedRevision, action: action as VfsAction });
+    } catch (error) {
+      if (error instanceof Error && 'code' in error) {
+        if (error.code === 'CONFLICT') throw GatewayError.conflict(error.message);
+        if (error.code === 'INVALID_PARAMS') throw GatewayError.invalidParams(error.message);
+        if (error.code === 'NOT_FOUND') throw GatewayError.notFound(error.message);
+      }
+      throw wrap(error);
+    }
+  };
+
   // Directory operations only update SQLite. Saving an open document uses its original
   // resource binding independently of subsequent view changes, renames and unlinks.
   gateway.registerNamespace('storage.vfs', {
@@ -1211,22 +1247,29 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
       return entry;
     },
     change: async p => {
-      const { expectedRevision, action } = p;
-      if (typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision) ||
-          !action || typeof action !== 'object' || Array.isArray(action)) {
-        throw GatewayError.invalidParams('请提供视图版本和逻辑操作');
+      if (p.projection === 'datasets') throw GatewayError.invalidParams('请使用数据集目录操作');
+      return changeProjection(p);
+    },
+    // Old map-only servers ignore the projection field. Never send them a dataset mkdir.
+    changeDatasets: async p => {
+      if (p.projection !== 'datasets') throw GatewayError.invalidParams('请选择数据集视图');
+      return changeProjection(p);
+    },
+    readDataset: async p => {
+      const { entry, hash } = checkedDataset(p);
+      return { data: presentDataset(entry, p.includeTensor), hash };
+    },
+    saveDataset: async p => {
+      const { entry, hash } = checkedDataset(p);
+      if (hash !== p.expectedHash) throw GatewayError.conflict('数据集内容已更新，请先核对并重新打开');
+      const {data} = p;
+      if (!data || typeof data !== 'object' || Array.isArray(data) ||
+          ('id' in data && data.id !== entry.id) || 'tensorBinding' in data || 'filePath' in data) {
+        throw GatewayError.invalidParams('无效的数据集内容或原件 ID 不一致');
       }
-      try {
-        const snapshot = syncView(p);
-        return vfsFor().tree.change(snapshot.viewId, expectedRevision, action as VfsAction);
-      } catch (error) {
-        if (error instanceof Error && 'code' in error) {
-          if (error.code === 'CONFLICT') throw GatewayError.conflict(error.message);
-          if (error.code === 'INVALID_PARAMS') throw GatewayError.invalidParams(error.message);
-          if (error.code === 'NOT_FOUND') throw GatewayError.notFound(error.message);
-        }
-        throw wrap(error);
-      }
+      datasetStoreFor().save(entry.category, entry.id, data);
+      return { hash: computeSha256(JSON.stringify(data)),
+        ...(entry.category === 'tables' && p.includeTensor === true ? { tensorBinding: tensorBinding(entry.id) } : {}) };
     },
     read: async p => readResource(p),
     write: async p => {

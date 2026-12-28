@@ -298,7 +298,7 @@ test('1. single-module vs co-enabled vs runtime toggle command ownership (10 sha
   assert.equal(ownershipCo.unidataOwned, true)
   assert.deepEqual(ownershipCo.ownedSharedAliases, [])
   assert.deepEqual(ownershipCo.exclusiveAliases, ['unidataset.newDataset'])
-  assert.equal(ownershipCo.declaredCommandsCount, 41)
+  assert.equal(ownershipCo.declaredCommandsCount, 50)
 
   // Activate UniData: zero duplicate registration, UniData owns all 19 unidataset.* commands
   const udRefresh = await adapter1.executeCommand('unidataset.refresh')

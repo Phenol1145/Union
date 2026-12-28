@@ -254,7 +254,7 @@ test('1. reproducible single-host compile + offline VSIX build with notices, pro
   )
 
   const inspected = inspectSingleHostVsix(outVsix, '2.1.0')
-  assert.equal(inspected.commands, 353)
+  assert.equal(inspected.commands, 362)
   assert.equal(inspected.views, 33)
   assert.equal(inspected.customEditors, 8)
   assert.equal(inspected.languages, 14)

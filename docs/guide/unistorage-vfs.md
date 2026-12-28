@@ -1,8 +1,17 @@
-# 用 UniStorage 视图整理 UniMap 导图
+# 用 UniStorage 视图整理导图、数据表和图谱
 
 同一个工作区里只有一份 `A/signal.um`。在「课程」视图中可以把它放进「信号与系统」并改名为「导论.um」，在「研究」视图中仍按原来的名字浏览。整理目录只更新所选视图。编辑导图内容并保存时，写回的仍是 `A/signal.um`。
 
-## 从侧栏开始
+## 整理 TableDB 和 GraphDB
+
+1. 在 UniStorage 的「逻辑视图」中，找到来源包含 Workspace 的视图，点击旁边的数据库图标。也可以在「数据表与图谱」顶部或命令面板运行 **UniStorage: 选择数据表与图谱的逻辑视图**。视图如果设了扩展名筛选，记得包含 `ustd` 和 `usgd`。
+2. 第一次打开时，展开 `UniMaterials/tables` 和 `UniMaterials/graphs`。条目默认显示数据集名称和扩展名。悬停可以核对原件路径。
+3. 例如，在视图中新建「实验一」，把「测量.ustd」和「装置.usgd」拖进去。右键选择「修改显示名称」，把「测量.ustd」改成「第一次测量.ustd」。这个名称只用于当前视图。打开条目仍会看到原件名，修改内容并保存才会写入数据集。
+4. 需要隐藏条目时，选择「从逻辑视图移除」。在树顶恢复时，条目会回到该视图的根目录。需要管理原件或查看系统表时，切换到「原件列表」。
+
+表和图可以放在同一个文件夹里。UniMap 与「数据表与图谱」共用视图定义和筛选条件，各自保存目录和视图选择。整理表格时不会移动同一视图里的导图。两棵树都支持拖放、剪切粘贴，以及操作通知中的撤销。
+
+## 整理 UniMap 导图
 
 1. 在 UniStorage 展开「逻辑视图」，选择包含工作区导图的视图，点击旁边的树形图标。也可以从 UniMap 顶部或命令面板运行 **UniMap: 选择 UniStorage 逻辑视图**。
 2. 需要自定义范围时，在 UniStorage 新建视图并把来源设为 Workspace。视图的筛选条件决定哪些原件进入树中。只想按磁盘目录浏览时，在切换菜单里选「原件列表」。
@@ -18,18 +27,27 @@
 | --- | --- | --- |
 | 视图定义 | `.usv` 和 `storage_views` | 记录来源、筛选条件、布局、插件、引用和可写目录 |
 | 手工整理结果 | 当前资料库的 SQLite 表 `storage_vfs_views`、`storage_vfs_entries` | 保存各视图的版本、父目录、显示名和移出状态 |
-| 原件绑定 | `storage_vfs_resources` | 将本机文件身份映射到资源 ID，记录最近确认的物理相对路径 |
+| 导图原件绑定 | `storage_vfs_resources` | 将本机文件身份映射到资源 ID，记录最近确认的物理相对路径 |
+| 数据集绑定 | Pointer Kernel 中的原始指针 | 区分同 ID 的表和图，保存内容更换文件编号时也能定位原件 |
+| 数据集内容 | 资料库数据库和 `UniMaterials/tables/<id>.ustd`、`UniMaterials/graphs/<id>.usgd` | 逻辑目录操作不会修改数据集、镜像、张量或图关系 |
 | 导图内容 | 工作区原文件 | 只有显式编辑保存才会改变内容 |
 
 目录初次按匹配到的物理路径生成。不同视图可以引用同一个资源，每个视图对同一个资源保留一个目录项。更改标签、筛选条件或暂时移除文件可能让条目消失。原件身份再次匹配时会复用已有的整理结果。删除视图时会清理该视图的目录关系。
 
 打开引用时，UniMap 先让资料库核对视图和资源 ID。编辑器使用原件路径、资料库范围和资源 ID，移动前打开的编辑器也可以继续保存。保存前核对文件身份与读取时的内容摘要。发生冲突时，先把尚未保存的修改另存，再刷新并核对原件，避免覆盖外部编辑。
 
+### 现有引用
+
+例如，单元格链接 `unidataset://tables/lab#cell=r1:c1` 和图谱链接 `unidataset://graphs/lab` 始终使用原有分类和 ID。改变显示名称、换目录、移出视图都不会重写这些链接。实时和固定版本的单元格引用继续沿用原来的元素 ID。
+
+从视图打开的数据集固定到原资料库和指针，保存前还会核对读取时的内容摘要及镜像。若其他编辑器已保存新内容，或原件被删除后以同一 ID 重建，请保留当前修改并重新打开核对。旧窗口无法把修改写入新原件。
+
 ## 本轮支持范围
 
 - 单宿主和资料库服务都需要包含本次改动。旧服务仍可浏览原件。逻辑操作失败时不会回退到移动、改名或删除磁盘文件。
-- 可编辑的树只收录 Workspace 中匹配视图的普通 `.um`、`.olook`、`.mmd`、`.mermaid` 文件。外部挂载、原料库、产物库、链接和只读固定引用不进入该树。原有表格视图继续按查询条件展示物理记录。
-- 本地身份依据设备号、文件编号和创建时间。经本服务确认的原子保存会更新绑定。外部工具以新文件替换原件、跨设备复制或恢复备份时可能产生新身份，同名文件不会自动继承旧编辑器的写入权限。
+- UniMap 树只收录 Workspace 中匹配视图的普通 `.um`、`.olook`、`.mmd`、`.mermaid` 文件。外部挂载、原料库、产物库、链接和只读固定引用不进入该树。原有表格视图继续按查询条件展示物理记录。
+- 数据集树只收录已登记、有稳定指针且与工作区镜像一致的可编辑表和图。未登记的独立文件、系统表、旧版索引、链接、只读固定引用和内容不一致的镜像不会自动导入或覆盖。遇到缺项，先检查原件列表、视图来源与筛选条件，再核对镜像。
+- 导图的本地身份依据设备号、文件编号和创建时间。经本服务确认的原子保存会更新绑定。外部工具以新文件替换原件、跨设备复制或恢复备份时可能产生新身份，同名文件不会自动继承旧编辑器的写入权限。
 - 只复制 `.usv` 不会带走手工目录。备份时要同时保留资料库数据库和原件。本轮不会批量迁移历史项目引用或修改现有文件布局。
 
 ## 隔离复测
@@ -37,7 +55,9 @@
 构建 `packages/uniengine` 和单宿主 VSIX 后，在仓库根目录运行以下测试。真实编辑器脚本启动临时资料库、独立 VS Code 配置和临时测试扩展，验证两棵逻辑树、保存、重启与磁盘原件。
 
 ```sh
-node --test packages/uniengine/test/storageVfs*.test.ts
+node --test packages/uniengine/test/storageVfs*.test.ts packages/uniengine/test/storageDatasetVfs.test.ts
 node --test vscode-union/test/uniMapLogicalTree.test.mjs vscode-union/test/unimapVaultFs.test.mjs
+node --test vscode-union/test/uniStorageLogicalTree.test.mjs vscode-union/test/datasetVfsSession.test.mjs
+python3 -I -B vscode-union/test/uniStorageViews-vscode-e2e.py /path/to/union.union-2.1.0.vsix
 python3 -I -B vscode-union/test/uniMapViews-vscode-e2e.py /path/to/union.union-2.1.0.vsix
 ```

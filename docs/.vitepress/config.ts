@@ -61,7 +61,7 @@ export default defineConfig({
                     { text: '核心功能', link: '/guide/features' },
                     { text: '高级技巧', link: '/guide/advanced' },
                     { text: '文件管理', link: '/guide/files' },
-                    { text: 'UniMap 逻辑目录', link: '/guide/unistorage-vfs' },
+                    { text: '导图、数据表与图谱的逻辑目录', link: '/guide/unistorage-vfs' },
                     { text: '修改与重编译类型', link: '/guide/type-recompilation' },
                 ]
             },

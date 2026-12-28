@@ -368,8 +368,15 @@ export interface TensorBindingModel {
     elements: TensorBindingElement[]
 }
 
+export interface DatasetVfsBinding {
+    readonly resourceId: string
+    readonly expectedVaultRoot: string
+}
+
 export interface TableSessionRecord {
     readonly serverUrl?: string
+    readonly vfs?: DatasetVfsBinding
+    vfsHash?: string
     readonly sessionId: string
     readonly category: DatasetCategory
     readonly id: string
@@ -388,6 +395,20 @@ export interface TableSessionRecord {
     readonly disposables: Array<{ dispose(): void }>
     disposed: boolean
     rawPayload: Record<string, unknown>
+}
+
+function datasetContent(data: Record<string, unknown>, id: string): Record<string, unknown> {
+    const payload: Record<string, unknown> = { ...data, id }
+    // Gateway presentation fields and view bindings never belong to the original.
+    for (const key of ['filePath', 'tensorBinding', 'vfs', 'vfsHash', 'resourceId', 'expectedVaultRoot', 'expectedHash']) {
+        delete payload[key]
+    }
+    return payload
+}
+
+function requireDatasetHash(value: unknown): string {
+    if (typeof value !== 'string' || !value.trim()) throw new Error('缺少数据集原件版本，请重新加载')
+    return value
 }
 
 export function tryGetVscodeApi(): typeof import('vscode') | null {
@@ -506,6 +527,8 @@ export class DatasetRuntimeController {
     readonly #documents: HostDocumentsFacade
     readonly #sessionBridge: HostSessionBridgeFacade | null
     readonly #sessions = new Map<string, TableSessionRecord>()
+    readonly #vfsReads = new WeakMap<TableSessionRecord, Promise<Record<string, unknown>>>()
+    readonly #vfsSaving = new WeakSet<TableSessionRecord>()
     readonly #clients = new Map<string, GatewayRemoteClient>()
     readonly #keybindingDisposables: Array<{ dispose(): void }> = []
     #keybindingsRegistered = false
@@ -637,6 +660,7 @@ export class DatasetRuntimeController {
             return posted ? { ...meta, ok: true, data } : reject('EDITOR_UNAVAILABLE')
         }
         const byFocus = rename && !opts.id ? active : null
+        if (byFocus?.vfs) return reject('USE_LOGICAL_RENAME')
         let category = isDatasetCategory(opts.category) ? opts.category : byFocus?.category
         if (opts.category && !category) return reject('INVALID_CATEGORY')
         let id = typeof opts.id === 'string' ? opts.id.trim() : byFocus?.id
@@ -692,7 +716,7 @@ export class DatasetRuntimeController {
             await client.dataset.save({ category, id, data })
             if (rename) {
                 for (const session of sessions) {
-                    if (!session.panel || session.disposed) continue
+                    if (!session.panel || session.disposed || session.vfs) continue
                     session.name = name
                     session.panel.title = name + ' (' + category + ')'
                     await session.panel.webview.postMessage?.({ type: 'external-change', kind: 'changed',
@@ -730,6 +754,7 @@ export class DatasetRuntimeController {
         readonly category?: DatasetCategory
         readonly id: string
         readonly name?: string
+        readonly vfs?: DatasetVfsBinding
         readonly uri?: string
         readonly fsPath?: string
         readonly panel?: HostWebviewPanelLike
@@ -741,15 +766,27 @@ export class DatasetRuntimeController {
         }
         const category: DatasetCategory = input.category ?? 'tables'
         const id = input.id
+        let vfs: DatasetVfsBinding | undefined
+        if (input.vfs !== undefined) {
+            if ((category !== 'tables' && category !== 'graphs') || !id.trim() ||
+                !input.vfs?.resourceId?.trim() || !input.vfs.expectedVaultRoot?.trim()) {
+                throw new Error('数据集原件绑定无效')
+            }
+            vfs = Object.freeze({ resourceId: input.vfs.resourceId, expectedVaultRoot: input.vfs.expectedVaultRoot })
+        }
         const name = input.name || id
         const scheme = this.#shortId === 'unistorage' ? 'unistorage-dataset' : 'unidataset'
         const ext = this.#shortId === 'unistorage' ? 'unistorage-dataset' : 'unidataset'
-        const uri = input.uri || `${scheme}:/${category}/${encodeURIComponent(name)}.${ext}?id=${encodeURIComponent(id)}`
+        // Drafts follow the original across aliases. Keep the vault path out of the URI.
+        const scope = vfs && crypto.createHash('sha256').update(JSON.stringify(vfs)).digest('hex')
+        const uri = scope
+            ? `${scheme}:/${category}/${encodeURIComponent(id)}.${ext}?id=${encodeURIComponent(id)}&vfs=${scope}`
+            : input.uri || `${scheme}:/${category}/${encodeURIComponent(name)}.${ext}?id=${encodeURIComponent(id)}`
         const viewType = `${this.#shortId === 'unistorage' ? 'unistorage' : 'unidataset'}.dataset-editor`
 
         const docSnap = this.#documents.openDocument({
             uri,
-            fsPath: input.fsPath,
+            fsPath: vfs ? undefined : input.fsPath,
             scheme,
             viewType,
             ownerModuleId: this.#api.id,
@@ -766,6 +803,7 @@ export class DatasetRuntimeController {
 
         const session: TableSessionRecord = {
             serverUrl: input.serverUrl,
+            vfs,
             sessionId,
             category,
             id,
@@ -830,12 +868,13 @@ export class DatasetRuntimeController {
                     case 'save':
                         return this.#handleWebviewSave(session, msg, serverUrl)
                     case 'reload':
-                        return this.#handleWebviewReady(session, serverUrl)
+                        return this.#handleWebviewReady(session, serverUrl, true)
                     case 'copy-cell-ref':
                         void this.copyCellRef(session.sessionId, String(msg.rowId ?? ''), String(msg.colId ?? ''))
                         break
                     case 'copy-live-ref':
-                        void this.#copyLiveRef(String(msg.id || session.id), String(msg.name || session.name))
+                        if (session.vfs) void this.#copyLiveRef(session.id, session.name)
+                        else void this.#copyLiveRef(String(msg.id || session.id), String(msg.name || session.name))
                         break
                     case 'export-xlsx': {
                         const dataObj = msg.data && typeof msg.data === 'object'
@@ -871,9 +910,13 @@ export class DatasetRuntimeController {
         )
     }
 
-    async #handleWebviewReady(session: TableSessionRecord, serverUrl?: string): Promise<void> {
+    async #handleWebviewReady(session: TableSessionRecord, serverUrl?: string, reload = false): Promise<void> {
+        if (session.vfs && session.dirty && !reload) return
         try {
-            const data = await this.loadFromGateway(session.sessionId, serverUrl)
+            // Ready may race autoLoad, or arrive after another editor saved. Only an
+            // explicit reload should replace the snapshot backing this editor.
+            const data = session.vfs && session.vfsHash && !reload
+                ? session.rawPayload : await this.loadFromGateway(session.sessionId, serverUrl)
             await session.panel?.webview.postMessage?.({
                 type: 'init',
                 category: session.category,
@@ -884,6 +927,11 @@ export class DatasetRuntimeController {
                 data,
             })
         } catch (err) {
+            if (session.vfs && reload) {
+                await session.panel?.webview.postMessage?.({ type: 'external-change', kind: 'changed',
+                    error: err instanceof Error ? err.message : String(err) })
+                return
+            }
             await session.panel?.webview.postMessage?.({
                 type: 'init',
                 category: session.category,
@@ -916,7 +964,8 @@ export class DatasetRuntimeController {
             session.columns = normalizeColumns(data.columns)
             session.rows = normalizeRows(data.rows, session.columns)
         }
-        session.rawPayload = { ...data, id: session.id, name: session.name }
+        session.rawPayload = { ...(session.vfs ? datasetContent(data, session.id) : data), id: session.id, name: session.name }
+        if (session.vfs) session.dirty = true
         try {
             await this.saveToGateway(session.sessionId, serverUrl)
             await session.panel?.webview.postMessage?.({
@@ -948,19 +997,43 @@ export class DatasetRuntimeController {
 
     async loadFromGateway(sessionId: string, serverUrl?: string): Promise<Record<string, unknown>> {
         const session = this.#requireSession(sessionId)
-        const client = this.getGatewayClient(serverUrl ?? session.serverUrl)
-        const loaded = await loadDatasetFromApi(
-            client.dataset as {
-                read?(params: { category: string; id: string; includeTensor?: boolean }): Promise<unknown>
-                list(params: { category: string }): Promise<unknown[]>
-            },
-            session.category,
-            session.id,
-            session.category === 'tables',
-        )
-        const payload: Record<string, unknown> = loaded ? { ...loaded } : { id: session.id, name: session.name }
+        if (!session.vfs) return this.#readSession(session, serverUrl)
+        const pending = this.#vfsReads.get(session)
+        if (pending) return pending
+        if (this.#vfsSaving.has(session)) throw new Error('正在保存数据集，请稍后再加载')
+        session.vfsHash = undefined
+        const read = this.#readSession(session, serverUrl)
+        this.#vfsReads.set(session, read)
+        try {
+            return await read
+        } finally {
+            this.#vfsReads.delete(session)
+        }
+    }
+
+    async #readSession(session: TableSessionRecord, serverUrl?: string): Promise<Record<string, unknown>> {
+        const client = this.getGatewayClient(session.vfs ? session.serverUrl : serverUrl ?? session.serverUrl)
+        const { category, id } = session
+        const includeTensor = category === 'tables'
+        let loaded: Record<string, unknown> | undefined
+        let hash: string | undefined
+        if (session.vfs) {
+            const result = await client.call<{ data: Record<string, unknown>; hash: string }>(
+                'storage.vfs', 'readDataset', { ...session.vfs, category, id, includeTensor })
+            hash = requireDatasetHash(result?.hash)
+            loaded = result.data
+            if (!loaded || typeof loaded !== 'object' || Array.isArray(loaded) ||
+                (extractDatasetId(loaded) && extractDatasetId(loaded) !== id)) {
+                throw new Error('数据集原件内容或 ID 不匹配')
+            }
+        } else {
+            loaded = await loadDatasetFromApi(client.dataset as DatasetReadListApi, category, id, includeTensor)
+        }
+        const payload: Record<string, unknown> = loaded
+            ? session.vfs ? datasetContent(loaded, id) : { ...loaded }
+            : { id, name: session.name }
         if (session.category === 'tables') {
-            session.binding = (payload.tensorBinding as TensorBindingModel | undefined) ?? null
+            session.binding = (loaded?.tensorBinding as TensorBindingModel | undefined) ?? null
             delete payload.tensorBinding
             session.columns = normalizeColumns(payload.columns)
             session.rows = normalizeRows(payload.rows, session.columns)
@@ -969,6 +1042,7 @@ export class DatasetRuntimeController {
             session.name = payload.name.trim()
         }
         session.rawPayload = payload
+        if (session.vfs) session.vfsHash = hash
         session.dirty = false
         session.cursor = {
             rowIndex: Math.min(session.cursor.rowIndex, Math.max(0, session.rows.length - 1)),
@@ -1010,8 +1084,25 @@ export class DatasetRuntimeController {
             this.#commitEditingDraft(session)
         }
         const payload = this.#buildPayload(session)
-        const client = this.getGatewayClient(serverUrl ?? session.serverUrl)
-        if (session.category === 'tables') {
+        const client = this.getGatewayClient(session.vfs ? session.serverUrl : serverUrl ?? session.serverUrl)
+        if (session.vfs) {
+            const expectedHash = requireDatasetHash(session.vfsHash)
+            if (this.#vfsSaving.has(session)) throw new Error('正在保存此数据集')
+            this.#vfsSaving.add(session)
+            try {
+                const { category, id } = session
+                const result = await client.call<{ hash: string; tensorBinding?: TensorBindingModel }>(
+                    'storage.vfs', 'saveDataset', {
+                        ...session.vfs, category, id, includeTensor: category === 'tables',
+                        data: payload, expectedHash,
+                    })
+                session.vfsHash = undefined
+                session.vfsHash = requireDatasetHash(result?.hash)
+                if (category === 'tables') session.binding = result.tensorBinding ?? null
+            } finally {
+                this.#vfsSaving.delete(session)
+            }
+        } else if (session.category === 'tables') {
             const res = await client.call<{ tensorBinding?: TensorBindingModel }>('dataset', 'save', {
                 category: session.category,
                 id: session.id,
@@ -1045,7 +1136,8 @@ export class DatasetRuntimeController {
             html: '',
         })
         const next: TableSessionRecord = {
-            serverUrl: options?.serverUrl ?? old.serverUrl,
+            serverUrl: old.vfs ? old.serverUrl : options?.serverUrl ?? old.serverUrl,
+            vfs: old.vfs,
             sessionId: `${this.#shortId}:${category}:${id}:${++this.#seq}`,
             category,
             id,
@@ -1068,7 +1160,12 @@ export class DatasetRuntimeController {
         this.#attachPanel(next, panel, next.serverUrl)
         this.#sessions.set(next.sessionId, next)
         this.#activeSessionId = next.sessionId
-        await this.loadFromGateway(next.sessionId, next.serverUrl)
+        try {
+            await this.loadFromGateway(next.sessionId, next.serverUrl)
+        } catch (error) {
+            this.#cleanupSession(next, true)
+            throw error
+        }
         return next
     }
 
@@ -1345,6 +1442,11 @@ export class DatasetRuntimeController {
             lastCopiedCellRef: s.lastCopiedCellRef,
             disposed: s.disposed,
         }
+    }
+
+    isOriginalSession(sessionId: string): boolean {
+        const session = this.#sessions.get(sessionId)
+        return !!session && !session.disposed && !session.vfs
     }
 
     getActiveSession(): TableSessionRecord | null {

@@ -14,6 +14,7 @@ import {
 } from '../../../vscode-unimaterials/src/datasets/singleHostEngine'
 import { UNISTORAGE_EXCLUSIVE_DATASET_ALIAS } from '../../../vscode-unimaterials/src/datasetAliases'
 import { buildInspectorHtml } from '../../../vscode-unimaterials/src/inspectorHtml'
+import { createDatasetLogicalTree } from './unistorageLogicalTree.js'
 import { createDatasetTree } from './unistorageDatasets.js'
 import { createStorageNav, datasetTarget, storageTabs } from './unistorageNav.js'
 import { BUILTIN_SYSTEM_TABLES, isSystemTableId } from '../../../vscode-unimaterials/src/systemTablesHelpers'
@@ -25,7 +26,14 @@ export const moduleId = 'unistorage'
 export const canonicalId = 'union.unistorage'
 
 export async function setup(api: SubpluginApi): Promise<void> {
-    const ui = api.hostService<HostUiFacade & { refreshTreeView?(viewId: string): void }>('union.vscodeUi')
+    type Selection = { viewId: string; scope: string }
+    const ui = api.hostService<HostUiFacade & {
+        refreshTreeView?(viewId: string): void
+        selectedTreeItem?(viewId: string): unknown
+        getDatasetView?(): Selection | undefined
+        setDatasetView?(value?: Selection): PromiseLike<void>
+        bindDatasetDrop?(drop: (source: unknown, target?: unknown) => Promise<unknown>): { dispose(): void }
+    }>('union.vscodeUi')
     const code = tryGetVscodeApi()
     const capabilities = api.hostService<HostCapabilitiesFacade>('union.capabilities')
     const commands = api.hostService<HostCommandsFacade>('union.commands')
@@ -126,7 +134,34 @@ export async function setup(api: SubpluginApi): Promise<void> {
     const clientForTree = () => controller.getGatewayClient()
     const nav = code?.TreeItem && createStorageNav(code, clientForTree)
     const datasets = code?.TreeItem && createDatasetTree(code, clientForTree)
-    workbench.setWorkbenchMutationListener(refreshNav)
+    const logical = code?.TreeItem && createDatasetLogicalTree(code, clientForTree, refreshDatasets,
+        async (dataset, vfs) => {
+            const session = await controller.openSession({
+                ...dataset, vfs, autoLoad: true, serverUrl: clientForTree().currentServerUrl,
+            })
+            return { ok: true, sessionId: session.sessionId, snapshot: controller.getSnapshot(session.sessionId) }
+        })
+    if (logical) {
+        const drop = ui.bindDatasetDrop?.(logical.drop)
+        if (drop) api.registerDisposable(drop)
+        api.registerDisposable({ dispose: () => logical.clear() })
+    }
+
+    let restoring: Promise<unknown> | undefined
+    function restoreDatasetView() {
+        if (!logical || restoring) return restoring
+        const saved = ui.getDatasetView?.()
+        restoring = typeof saved?.viewId === 'string' && saved.viewId && typeof saved.scope === 'string' && saved.scope
+            ? logical.select(saved.viewId, saved.scope) : Promise.resolve()
+        return restoring
+    }
+    const isLogicalRow = (arg: unknown) => typeof (arg as { viewId?: unknown })?.viewId === 'string'
+    const refreshProjection = () => logical?.active()
+        ? logical.run('unistorage.refreshDatasets') : refreshDatasets()
+    workbench.setWorkbenchMutationListener(() => {
+        refreshNav()
+        if (logical?.active()) void refreshProjection()
+    })
 
     const editDataset = async (command: string, arg?: unknown) => {
         const result = await controller.editorCommand(command, datasetTarget(arg))
@@ -137,6 +172,24 @@ export async function setup(api: SubpluginApi): Promise<void> {
         return result
     }
     const specificHandlers: Record<string, (...args: unknown[]) => unknown> = {
+        'unistorage.selectDatasetView': async (arg?: unknown) => {
+            if (!logical) return { ok: false, reason: 'NO_LOGICAL_VIEW' }
+            const { baseViewId, vaultScope } = (arg ?? {}) as { baseViewId?: unknown; vaultScope?: unknown }
+            if (baseViewId && (typeof vaultScope !== 'string' || !vaultScope)) {
+                void code?.window.showWarningMessage('无法确认资料库，请更新资料库服务并刷新侧栏。')
+                return { ok: false, reason: 'MISSING_VAULT_SCOPE' }
+            }
+            restoring = Promise.resolve()
+            const result = await logical.select(typeof arg === 'string' ? arg :
+                typeof baseViewId === 'string' ? baseViewId : undefined, typeof vaultScope === 'string' ? vaultScope : undefined)
+            if (result.ok) {
+                await ui.setDatasetView?.(logical.selected())
+                if (baseViewId) await code?.commands.executeCommand('unistorage.datasets.focus')
+            } else if (baseViewId && 'reason' in result && result.reason === 'CANCELLED') {
+                void code?.window.showWarningMessage('资料库已切换，请刷新侧栏后重新选择。')
+            }
+            return result
+        },
         'unistorage.openWorkbench': async (arg?: unknown) => {
             const opts = (arg && typeof arg === 'object' ? arg : {}) as OpenWorkbenchOptions & { serverUrl?: string }
             workbenchUrl = opts.serverUrl
@@ -181,7 +234,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
         },
         'unistorage.refresh': async () => {
             refreshNav()
-            refreshDatasets()
+            await refreshProjection()
             await workbench.refreshOpenWorkbench()
             return {ok:true, moduleId, commandId:'unistorage.refresh'}
         },
@@ -212,7 +265,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
         'unistorage.saveDatasetItem': (arg?: unknown) => controller.editorCommand('unistorage.saveDatasetItem', arg),
         'unistorage.reloadDatasetItem': (arg?: unknown) => controller.editorCommand('unistorage.reloadDatasetItem', arg),
         'unistorage.refreshDatasets': async () => {
-            refreshDatasets()
+            await refreshProjection()
             await workbench.refreshOpenWorkbench()
             return { ok: true, moduleId, commandId: 'unistorage.refreshDatasets' }
         },
@@ -242,6 +295,18 @@ export async function setup(api: SubpluginApi): Promise<void> {
         },
     }
 
+    const useSelection = new Set(['unistorage.selectLogicalMove', 'unistorage.moveLogicalHere',
+        'unistorage.renameLogicalEntry', 'unistorage.removeLogicalEntry', 'unistorage.newLogicalFolder'])
+    for (const id of [...useSelection, 'unistorage.openLogicalDataset',
+        'unistorage.cancelLogicalMove', 'unistorage.restoreLogicalEntry']) {
+        specificHandlers[id] = async (arg?: unknown) => {
+            await restoreDatasetView()
+            if (!logical?.active()) return { ok: false, reason: 'NO_LOGICAL_VIEW' }
+            return logical.run(id, arg ?? (useSelection.has(id) ? ui.selectedTreeItem?.('unistorage.datasets') : undefined))
+        }
+    }
+    const physicalCommands = new Set(['unistorage.openDataset', 'unistorage.newDataset',
+        'unistorage.renameDatasetItem', 'unistorage.deleteDatasetItem', 'unistorage.openDynamics'])
     for (const cmdId of registry.commands) {
         const handler = specificHandlers[cmdId]
         registerOwnedCommand(cmdId, async (...args: unknown[]) => {
@@ -250,6 +315,11 @@ export async function setup(api: SubpluginApi): Promise<void> {
                 return { ok:false, moduleId, commandId:cmdId, reason:'UNSUPPORTED_COMMAND' }
             }
             try {
+                if (physicalCommands.has(cmdId) && (isLogicalRow(args[0]) || logical?.active() &&
+                    (cmdId === 'unistorage.deleteDatasetItem' || cmdId === 'unistorage.renameDatasetItem'))) {
+                    void code?.window.showWarningMessage('要修改原件，请先切回原件列表。')
+                    return { ok: false, reason: 'LOGICAL_VIEW' }
+                }
                 return await handler(...args)
             } catch (error) {
                 if (!code) throw error
@@ -378,8 +448,12 @@ export async function setup(api: SubpluginApi): Promise<void> {
                 return { ok: true, viewId, type: 'webview' }
             })
         } else {
-            const tree = viewId === 'unistorage.datasets' ? datasets : nav
-            api.registerContribution('view', viewId, (parent?: unknown) => tree?.children(parent) ?? [])
+            api.registerContribution('view', viewId, async (parent?: unknown) => {
+                if (viewId !== 'unistorage.datasets') return nav?.children(parent) ?? []
+                await restoreDatasetView()
+                if (logical?.active()) return logical.children(parent)
+                return isLogicalRow(parent) ? [] : datasets?.children(parent) ?? []
+            })
         }
     }
 
@@ -425,6 +499,15 @@ export async function setup(api: SubpluginApi): Promise<void> {
         ensureOwnedCommandsRegistered()
         syncSharedAliases()
         const req = (rawReq && typeof rawReq === 'object' ? rawReq : { action: 'ownershipSnapshot' }) as Record<string, unknown>
+        // Legacy inspection helpers use dataset.save/delete directly. A logical
+        // session must keep going through its bound editor, even after a view switch.
+        if (req.action === 'deleteRow' || req.action === 'deleteCell' || req.action === 'deleteDataset') {
+            const requiresSession = req.action !== 'deleteDataset' || req.sessionId !== undefined
+            if (isLogicalRow(req) || (requiresSession && !controller.isOriginalSession(String(req.sessionId))) ||
+                (req.action === 'deleteDataset' && logical?.active())) {
+                return { ok: false, reason: 'LOGICAL_VIEW' }
+            }
+        }
         switch (req.action) {
             case 'syncOwnership':
                 syncSharedAliases()

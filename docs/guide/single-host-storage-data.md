@@ -6,7 +6,7 @@ In Union 2.1's single-host VS Code extension (`union.union`), **UniStorage** (`u
 
 Neither module runs at empty-window startup (`loadCount === 0`); each activates lazily on its commands, views, custom editors, or languages and disposes all panels, gateway clients, keybindings, and command registrations on disable.
 
-For per-view map folders, display names and safe saves, see [用 UniStorage 视图整理 UniMap 导图](./unistorage-vfs.md).
+For per-view folders, display names and safe saves, see [用 UniStorage 视图整理导图、数据表和图谱](./unistorage-vfs.md).
 
 ## 2. Command Ownership & Host Capability Coordination
 
@@ -14,7 +14,7 @@ Instead of probing `vscode.extensions.getExtension('union.unidata')` (which fail
 
 | Scope | Commands | Owner when Co-Enabled | Owner when UniStorage-Only | Owner when UniData-Only |
 | --- | --- | --- | --- | --- |
-| UniStorage / UniMaterials | 41 `unistorage.*` & `unimaterials.*` commands | `unistorage` | `unistorage` | Disabled (`MODULE_DISABLED`) |
+| UniStorage / UniMaterials | 50 `unistorage.*` & `unimaterials.*` commands | `unistorage` | `unistorage` | Disabled (`MODULE_DISABLED`) |
 | Exclusive runtime alias | `unidataset.newDataset` -> `unistorage.newDataset` | `unistorage` | `unistorage` | Disabled (`unistorage` exclusive) |
 | 10 shared `unidataset.*` commands | `openDataset`, `openQueryConsole`, `createDatasetItem`, `refresh`, `openDynamics`, `renameDatasetItem`, `deleteDatasetItem`, `saveDatasetItem`, `reloadDatasetItem`, `exportTableToUniOffice` | `unidata` | `unistorage` (forwards to `unistorage.*`) | `unidata` |
 | 9 UniData-exclusive commands | `migrateToUniMaterials`, `checkServer`, `setServerUrl`, `syncZotero`, `importFolderAsVault`, `createVirtualFolder`, `assignVirtualFolder`, `queryPointer`, `decomposePointer` | `unidata` | Disabled | `unidata` |

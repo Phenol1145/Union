@@ -175,6 +175,7 @@ export class SingleHostKernel {
   readonly #commandFallbacks = new Map<string, ResolvedCommandOwner[]>()
   readonly #reservedHostCommands = new Set<string>(RESERVED_HOST_COMMAND_IDS)
   #mapFs?: import('./types.js').VscodeFileSystemProxy
+  #datasetDrop?: (source: unknown, target?: unknown) => Promise<unknown>
   #mapDrop?: (source: unknown, target?: unknown) => Promise<unknown>
   readonly #treeRefresh = new Map<string, () => void>()
   readonly #treeSelection = new Map<string, () => unknown>()
@@ -332,6 +333,13 @@ export class SingleHostKernel {
     }
 
     const uiFacade = Object.freeze({
+      getDatasetView: () => this.#adapter.workspaceState.get('union.unistorage.logicalView'),
+      setDatasetView: (value?: { viewId: string; scope: string }) =>
+        this.#adapter.workspaceState.update('union.unistorage.logicalView', value),
+      bindDatasetDrop: (drop: (source: unknown, target?: unknown) => Promise<unknown>) => {
+        this.#datasetDrop = drop
+        return { dispose: () => { if (this.#datasetDrop === drop) this.#datasetDrop = undefined } }
+      },
       getMapView: () => this.#adapter.workspaceState.get('union.unimap.logicalView'),
       setMapView: (value?: { viewId: string; scope: string }) =>
         this.#adapter.workspaceState.update('union.unimap.logicalView', value),
@@ -607,7 +615,9 @@ export class SingleHostKernel {
             treeDataProvider: treeProvider,
             drop: viewId === 'unimap.maps'
               ? async (source, target) => this.#mapDrop?.(source, target)
-              : undefined,
+              : viewId === 'unistorage.datasets'
+                ? async (source, target) => this.#datasetDrop?.(source, target)
+                : undefined,
           })
           this.#treeSelection.set(viewId, () => tv.selection?.[0])
           this.#disposables.push(tv)

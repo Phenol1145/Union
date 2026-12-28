@@ -66,20 +66,76 @@ const ORIGINAL_MAP_ACTIONS = new Set([
   'unimap.convertMapToFolder', 'unimap.convertFolderToMap', 'unimap.importMap',
 ]);
 
-function withUniMapStorageViews(contributions) {
+const DATASET_TREE = 'view == unistorage.datasets';
+const DATASET_FOLDER = DATASET_TREE + ' && viewItem == unistorage.logicalFolder';
+const DATASET_ENTRY = DATASET_TREE + ' && (viewItem == unistorage.logicalFolder || ' +
+  'viewItem == unistorage.logicalTable || viewItem == unistorage.logicalGraph)';
+const DATASET_FOCUS = 'focusedView == unistorage.datasets && !inputFocus';
+const DATASET_ACTIONS = [
+  { command: 'unistorage.newLogicalFolder', title: 'UniStorage: 新建逻辑文件夹', icon: '$(new-folder)' },
+  { command: 'unistorage.renameLogicalEntry', title: 'UniStorage: 修改显示名称…', icon: '$(edit)' },
+  { command: 'unistorage.selectLogicalMove', title: 'UniStorage: 标记为逻辑移动源', icon: '$(cut)' },
+  { command: 'unistorage.moveLogicalHere', title: 'UniStorage: 在逻辑视图中移动到此处', icon: '$(clippy)' },
+  { command: 'unistorage.cancelLogicalMove', title: 'UniStorage: 取消逻辑移动', icon: '$(close)' },
+  { command: 'unistorage.removeLogicalEntry', title: 'UniStorage: 从逻辑视图移除…', icon: '$(remove)' },
+  { command: 'unistorage.restoreLogicalEntry', title: 'UniStorage: 恢复已移出的表格或图谱…', icon: '$(discard)' },
+];
+
+const SINGLE_HOST_ADDITIONS = new Map([
+  ['unimap', { commands: UNIMAP_STORAGE_COMMANDS, menus: UNIMAP_STORAGE_MENUS, keybindings: [] }],
+  ['unistorage', {
+    commands: [
+      { command: 'unistorage.selectDatasetView', title: 'UniStorage: 选择数据表与图谱的逻辑视图', icon: '$(database)' },
+      { command: 'unistorage.openLogicalDataset', title: 'UniStorage: 打开逻辑视图中的表格或图谱' },
+      ...DATASET_ACTIONS,
+    ],
+    menus: {
+      commandPalette: [{ command: 'unistorage.openLogicalDataset', when: 'false' }],
+      'view/title': [
+        { command: 'unistorage.selectDatasetView', when: DATASET_TREE, group: 'navigation@0' },
+        { command: 'unistorage.newLogicalFolder', when: DATASET_TREE, group: 'navigation@1' },
+        { command: 'unistorage.cancelLogicalMove', when: DATASET_TREE, group: 'navigation@2' },
+        { command: 'unistorage.restoreLogicalEntry', when: DATASET_TREE, group: '1_logical@1' },
+      ],
+      'view/item/context': [
+        {
+          command: 'unistorage.selectDatasetView',
+          when: 'view == unistorage.nav && (viewItem == unistorage.baseView.custom || viewItem == unistorage.baseView.builtin)',
+          group: 'inline@0',
+        },
+        { command: 'unistorage.newLogicalFolder', when: DATASET_FOLDER, group: '1_logical@1' },
+        { command: 'unistorage.renameLogicalEntry', when: DATASET_ENTRY, group: '1_logical@2' },
+        { command: 'unistorage.selectLogicalMove', when: DATASET_ENTRY, group: '2_move@1' },
+        { command: 'unistorage.moveLogicalHere', when: DATASET_FOLDER, group: '2_move@2' },
+        { command: 'unistorage.cancelLogicalMove', when: DATASET_ENTRY, group: '2_move@3' },
+        { command: 'unistorage.removeLogicalEntry', when: DATASET_ENTRY, group: '3_remove@1' },
+      ],
+    },
+    keybindings: [
+      { command: 'unistorage.selectLogicalMove', key: 'ctrl+x', mac: 'cmd+x', when: DATASET_FOCUS },
+      { command: 'unistorage.moveLogicalHere', key: 'ctrl+v', mac: 'cmd+v', when: DATASET_FOCUS },
+      { command: 'unistorage.cancelLogicalMove', key: 'escape', when: DATASET_FOCUS },
+    ],
+  }],
+]);
+
+function withSingleHostAdditions(contributions, moduleId) {
+  const extra = SINGLE_HOST_ADDITIONS.get(moduleId);
+  if (!extra) return contributions;
   const commands = Array.isArray(contributions.commands) ? contributions.commands : [];
   const menus = { ...contributions.menus };
-  for (const [location, items] of Object.entries(UNIMAP_STORAGE_MENUS)) {
+  for (const [location, items] of Object.entries(extra.menus)) {
     menus[location] = [...(Array.isArray(menus[location]) ? menus[location] : []), ...items];
   }
   return {
     ...contributions,
     commands: [
-      ...commands.map(cmd => LOGICAL_MAP_ACTIONS.has(cmd?.command)
+      ...commands.map(cmd => moduleId === 'unimap' && LOGICAL_MAP_ACTIONS.has(cmd?.command)
         ? { ...cmd, ...LOGICAL_MAP_ACTIONS.get(cmd.command) } : cmd),
-      ...UNIMAP_STORAGE_COMMANDS,
+      ...extra.commands,
     ],
     menus,
+    keybindings: [...(Array.isArray(contributions.keybindings) ? contributions.keybindings : []), ...extra.keybindings],
   };
 }
 
@@ -220,9 +276,19 @@ export function composeWhenClause(originalWhen, moduleId) {
   return `${gate} && ${trimmed}`;
 }
 
-function commandWhenClause(originalWhen, moduleId, command) {
+function commandWhenClause(originalWhen, moduleId, command, location) {
   const when = composeWhenClause(originalWhen, moduleId);
-  if (moduleId !== 'unimap' || when === 'false') return when;
+  if (when === 'false') return when;
+  if (moduleId === 'unistorage') {
+    if (DATASET_ACTIONS.some(action => action.command === command)) {
+      const moving = command === 'unistorage.moveLogicalHere' || command === 'unistorage.cancelLogicalMove';
+      return when + ' && unistorage.datasetViewActive' + (moving ? ' && unistorage.hasLogicalMoveSource' : '');
+    }
+    if (location === 'view/title' && (command === 'unistorage.newDataset' || command === 'unistorage.syncDbFiles')) {
+      return when + ' && !unistorage.datasetViewActive';
+    }
+  }
+  if (moduleId !== 'unimap') return when;
   if (LOGICAL_MAP_ACTIONS.has(command) || command === 'unimap.restoreStorageRef') {
     return `${when} && unimap.storageViewActive`;
   }
@@ -784,7 +850,7 @@ export function validateAndSynthesizeManifest(options = {}) {
   for (const mod of loadedModules) {
     const { dirName, moduleDirAbs, moduleId, nlsBundles, pkg } = mod;
     const source = isPlainObject(pkg.contributes) ? pkg.contributes : {};
-    const c = moduleId === 'unimap' ? withUniMapStorageViews(source) : source;
+    const c = withSingleHostAdditions(source, moduleId);
     const defaultNls = nlsBundles['package.nls.json'] || null;
     const invPkg = inventoryPkgByModule.get(moduleId);
 
@@ -1258,7 +1324,7 @@ export function validateAndSynthesizeManifest(options = {}) {
           if (hasSubmenu) outItem.submenu = item.submenu;
           if (item.alt !== undefined) outItem.alt = item.alt;
           if (item.group !== undefined) outItem.group = item.group;
-          outItem.when = commandWhenClause(item.when, moduleId, item.command);
+          outItem.when = commandWhenClause(item.when, moduleId, item.command, loc);
 
           if (loc === 'commandPalette' && hasCmd) {
             modCommandPaletteOverrides.set(item.command, outItem);
@@ -1977,9 +2043,14 @@ export function validateAndSynthesizeManifest(options = {}) {
   // Keep the legacy inventory immutable. Only exempt the specific command
   // and menu entries it used to own. Unexpected removals still fail the build.
   const retiredCounts = { commands: 0, menuItems: 0 };
-  const singleHostCounts = loadedModules.some(m => m.moduleId === 'unimap')
-    ? { commands: UNIMAP_STORAGE_COMMANDS.length, menuItems: Object.values(UNIMAP_STORAGE_MENUS).flat().length }
-    : { commands: 0, menuItems: 0 };
+  const singleHostCounts = { commands: 0, menuItems: 0, keybindings: 0 };
+  for (const { moduleId } of loadedModules) {
+    const extra = SINGLE_HOST_ADDITIONS.get(moduleId);
+    if (!extra) continue;
+    singleHostCounts.commands += extra.commands.length;
+    singleHostCounts.menuItems += Object.values(extra.menus).flat().length;
+    singleHostCounts.keybindings += extra.keybindings.length;
+  }
   if (expectedCounts) {
     for (const [moduleId, pkg] of inventoryPkgByModule) {
       const removed = entry => retiredCommand(moduleId, entry.command);
@@ -1989,6 +2060,7 @@ export function validateAndSynthesizeManifest(options = {}) {
     }
     expectedCounts.commands += singleHostCounts.commands - retiredCounts.commands;
     expectedCounts.menuItems += singleHostCounts.menuItems - retiredCounts.menuItems;
+    expectedCounts.keybindings += singleHostCounts.keybindings;
   }
   const reconciliation = {
     actualCounts,
@@ -2022,7 +2094,7 @@ export function validateAndSynthesizeManifest(options = {}) {
       controllableHiddenViaWhen: [
         'contributes.views (all 33 views gated by !union.module.<id>.disabled; containers collapse automatically when all child views are hidden)',
         `contributes.menus (${sourceMenuItemCount} source menu items + ${synthesizedCommandPaletteGates} commandPalette gates guarded by !union.module.<id>.disabled)`,
-        'contributes.keybindings (all 86 default bindings gated by !union.module.<id>.disabled while preserving user overrides)',
+        `contributes.keybindings (all ${actualCounts.keybindings} default bindings gated by !union.module.<id>.disabled while preserving user overrides)`,
       ],
       runtimeCommandInterception:
         'Commands still triggered via user keybindings.json overrides, quick-open/executeCommand, or runtime aliases (e.g. unidataset.*) are intercepted by the host command guard (wired in #80), showing a disabled-module prompt with one-click re-enable.',

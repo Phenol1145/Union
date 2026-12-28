@@ -187,13 +187,13 @@ test('positive: synthesizes all 18 modules and accounts for the retired Vault in
     m.command === retired || m.when?.includes('unidataset.sortFolder')));
   assert.deepEqual(first.reconciliation.retiredCounts, { commands: 1, menuItems: 2 });
   assert.deepEqual(first.reconciliation.actualCounts, {
-    commands: 353,
+    commands: 362,
     configurationProperties: 61,
     customEditors: 8,
     grammars: 11,
-    keybindings: 86,
+    keybindings: 89,
     languages: 14,
-    menuItems: 340,
+    menuItems: 352,
     submenus: 1,
     uniqueGrammarScopeNames: 10,
     viewContainers: 23,
@@ -202,8 +202,8 @@ test('positive: synthesizes all 18 modules and accounts for the retired Vault in
   for (const [k, delta] of Object.entries(first.reconciliation.deltas)) {
     assert.equal(delta, 0, `Expected zero inventory delta for ${k}`);
   }
-  assert.equal(first.reconciliation.synthesizedCommandPaletteGates, 329);
-  assert.equal(first.reconciliation.totalMenuItemsWithPaletteGates, 669);
+  assert.equal(first.reconciliation.synthesizedCommandPaletteGates, 337);
+  assert.equal(first.reconciliation.totalMenuItemsWithPaletteGates, 689);
 
   // No eager wildcard activation
   assert.equal(first.manifest.activationEvents.includes('*'), false);
@@ -216,9 +216,9 @@ test('positive: synthesizes all 18 modules and accounts for the retired Vault in
   assert.ok(first.manifest.activationEvents.includes('onFileSystem:unimap-vault'));
 
   // Provenance covers every single contribution 1:1
-  assert.equal(first.provenance.commands.length, 353);
-  assert.equal(first.provenance.menus.length, 340);
-  assert.equal(first.provenance.keybindings.length, 86);
+  assert.equal(first.provenance.commands.length, 362);
+  assert.equal(first.provenance.menus.length, 352);
+  assert.equal(first.provenance.keybindings.length, 89);
   assert.equal(first.provenance.views.length, 33);
   assert.equal(first.provenance.viewContainers.length, 23);
   assert.equal(first.provenance.customEditors.length, 8);
@@ -288,6 +288,71 @@ test('single-host UniMap can choose a UniStorage view and only edits references 
       assert.match(action.when, /!unimap\.storageViewActive/);
     }
     if (action.command === 'unimap.newFolder') assert.doesNotMatch(action.when, /storageViewActive/);
+  }
+});
+
+test('UniStorage selects a dataset view and confines logical actions to that tree', () => {
+  const result = synthesizeManifest({ repoRoot: REPO_ROOT });
+  const { commands, menus, keybindings } = result.manifest.contributes;
+  const storage = result.moduleRegistry.find(m => m.moduleId === 'unistorage');
+  const title = menus['view/title'];
+  const context = menus['view/item/context'];
+  const palette = new Map(menus.commandPalette.map(m => [m.command, m.when]));
+  const actions = ['newLogicalFolder', 'renameLogicalEntry', 'selectLogicalMove', 'moveLogicalHere',
+    'cancelLogicalMove', 'removeLogicalEntry', 'restoreLogicalEntry'].map(k => 'unistorage.' + k);
+  const select = 'unistorage.selectDatasetView';
+  const open = 'unistorage.openLogicalDataset';
+  for (const id of [select, open, ...actions]) {
+    assert.equal(result.commandOwnership[id]?.moduleId, 'unistorage', id);
+    assert.ok(storage.commands.includes(id));
+    assert.ok(storage.activationTriggers.includes('command:' + id));
+    assert.ok(result.manifest.activationEvents.includes('onCommand:' + id));
+  }
+  assert.equal(palette.get(open), 'false');
+  assert.equal(palette.get(select), '!union.module.unistorage.disabled');
+  assert.equal(title.find(m => m.command === select).when, '!union.module.unistorage.disabled && view == unistorage.datasets');
+  for (const id of ['unistorage.newDataset', 'unistorage.syncDbFiles']) {
+    assert.match(title.find(m => m.command === id).when, /!unistorage\.datasetViewActive/);
+  }
+  const fromView = context.find(m => m.command === select);
+  assert.match(fromView.when, /view == unistorage\.nav/);
+  assert.match(fromView.when, /viewItem == unistorage\.baseView\.custom \|\| viewItem == unistorage\.baseView\.builtin/);
+  for (const id of actions) {
+    const items = [...title, ...context].filter(m => m.command === id);
+    assert.ok(items.length, id);
+    assert.ok(items.every(m => m.when.includes('view == unistorage.datasets')));
+    for (const when of [...items.map(m => m.when), palette.get(id)]) {
+      assert.match(when, /!union\.module\.unistorage\.disabled/);
+      assert.match(when, /&& unistorage\.datasetViewActive\b/);
+      if (id.endsWith('moveLogicalHere') || id.endsWith('cancelLogicalMove')) {
+        assert.match(when, /&& unistorage\.hasLogicalMoveSource\b/);
+      }
+    }
+  }
+  for (const name of ['renameLogicalEntry', 'removeLogicalEntry', 'selectLogicalMove']) {
+    const { when } = context.find(m => m.command === 'unistorage.' + name);
+    for (const kind of ['logicalFolder', 'logicalGraph', 'logicalTable']) {
+      assert.ok(when.includes('viewItem == unistorage.' + kind));
+    }
+    assert.doesNotMatch(when, /unidataset\.item/);
+  }
+  for (const name of ['renameDatasetItem', 'deleteDatasetItem']) {
+    const { when } = context.find(m => m.command === 'unistorage.' + name);
+    assert.match(when, /unidataset\.item/);
+    assert.doesNotMatch(when, /unistorage\.logical/);
+  }
+  assert.match(commands.find(c => c.command === 'unistorage.renameLogicalEntry').title, /显示名称/);
+  assert.match(commands.find(c => c.command === 'unistorage.removeLogicalEntry').title, /移出|移除/);
+  for (const [action, key, mac] of [
+    ['selectLogicalMove', 'ctrl+x', 'cmd+x'], ['moveLogicalHere', 'ctrl+v', 'cmd+v'], ['cancelLogicalMove', 'escape'],
+  ]) {
+    const kb = keybindings.find(k => k.command === 'unistorage.' + action);
+    assert.equal(kb.key, key);
+    assert.equal(kb.mac, mac);
+    assert.match(kb.when, /focusedView == unistorage\.datasets/);
+    assert.match(kb.when, /!inputFocus/);
+    assert.match(kb.when, /&& unistorage\.datasetViewActive\b/);
+    if (action !== 'selectLogicalMove') assert.match(kb.when, /&& unistorage\.hasLogicalMoveSource\b/);
   }
 });
 
@@ -422,7 +487,7 @@ test('positive: CLI check & write --stage-assets succeed on real repo into isola
     const parsed = JSON.parse(writeRes.stdout);
     assert.equal(parsed.ok, true);
     assert.equal(parsed.moduleCount, 18);
-    assert.equal(parsed.reconciliation.actualCounts.commands, 353);
+    assert.equal(parsed.reconciliation.actualCounts.commands, 362);
 
     const checkRes = spawnSync(process.execPath, [BUILD_CLI, '--check', '--out', outDir, '--json'], {
       cwd: REPO_ROOT,

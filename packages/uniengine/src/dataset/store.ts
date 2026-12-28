@@ -579,7 +579,7 @@ export class KernelDatasetStore {
   }
 
   /** 读取单个完整数据集记录；不存在返回 null */
-  public readEntry(category: string, id: string): DatasetRecord | null {
+  public readEntry(category: string, id: string, options?: { visibleOnly?: boolean }): DatasetRecord | null {
     this.ensureMigrated();
     assertCategory(category);
     const cleanId = sanitizeDatasetId(id);
@@ -589,13 +589,15 @@ export class KernelDatasetStore {
     );
     if (rows.length === 0) return null;
     const row = rows[0];
+    const data: unknown = JSON.parse(row.json);
+    if (options?.visibleOnly && isRetiredIndex(row, data, this.retiredMembers())) return null;
     const ptr = this.kernels.pointer.resolve(datasetAliasFor(row.category, row.id));
     const filePath = datasetDbFileRelPath(row.category, row.id);
     return {
       category: row.category,
       id: row.id,
       name: row.name,
-      data: JSON.parse(row.json) as unknown,
+      data,
       updatedAt: Number(row.updated_at),
       pointerId: ptr?.id ?? null,
       ...(filePath ? { filePath } : {}),
