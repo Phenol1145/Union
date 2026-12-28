@@ -401,7 +401,16 @@ export interface VaultApi {
   /** 直读 .um / .olook 原始文本（DSL 或旧版 JSON；FileSystemProvider / 纯文本模式用） */
   readText(params: { file: string }): Promise<{ file: string; text: string }>;
   /** 直写 .um / .olook 文本：服务端 parseUmFile 结构校验 + 原子落盘 + 自写抑制 */
-  writeText(params: { file: string; text: string }): Promise<{ file: string; hash: string }>;
+  writeText(params: {
+    file: string;
+    text: string;
+    /** 打开文件时 vault.info 返回的根目录；切库后拒绝旧窗口保存。 */
+    expectedVaultRoot?: string;
+    /** 默认允许新建。 */
+    create?: boolean;
+    /** 默认允许覆盖已有文件。 */
+    overwrite?: boolean;
+  }): Promise<{ file: string; hash: string }>;
   ensureFolder(params: { dir: string }): Promise<{ dir: string }>;
   deleteFolder(params: { dir: string }): Promise<{ dir: string; deleted: boolean }>;
   /** 重命名任意 vault 内条目（导图或文件夹） */

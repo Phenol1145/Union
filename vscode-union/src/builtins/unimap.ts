@@ -1,3 +1,5 @@
+import { createMapFileSystem } from './unimapVaultFs.js'
+import { createMapTree, mapTreeCommands } from './unimapVault.js'
 import { mapActions, UniMapEditors } from './unimapEditors.js'
 import { createHash, randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
@@ -76,6 +78,9 @@ interface VscodeUiHostFacade {
   }): VscodeWebviewPanelLike
   showNotification(message: string): Promise<void>
   openWithDefaultEditor?(uri: string): Promise<void>
+  bindMapFileSystem?(provider: import('vscode').FileSystemProvider): VscodeDisposable | undefined
+  refreshTreeView?(viewId: string): void
+  selectedTreeItem?(viewId: string): unknown
 }
 
 interface ContextBusFacade {
@@ -1089,13 +1094,18 @@ export async function setup(api: SubpluginApi): Promise<void> {
   }
 
   // ---------- Views & CustomEditors ----------
-  api.registerContribution('view', 'unimap.maps', () => [
-    {
-      id: 'unimap.maps:root',
-      label: 'UniMap Vault',
-      description: isUniditEnabled() ? 'Shared Types Ready' : 'Local Fallback Mode',
-    },
-  ])
+  const code = tryGetVscodeApi()
+  const refreshMaps = () => ui.refreshTreeView?.('unimap.maps')
+  const tree = (() => {
+    if (!code?.workspace?.registerFileSystemProvider) return
+    const fs = createMapFileSystem(code, getGatewayClient, refreshMaps)
+    api.registerDisposable(fs)
+    const binding = ui.bindMapFileSystem?.(fs.provider)
+    if (binding) api.registerDisposable({ dispose() { binding.dispose() } })
+    else void code.window.showWarningMessage('UniMap 资料库文件服务不可用，请检查旧版 UniMap 是否仍在运行。')
+    return createMapTree(code, getGatewayClient, fs.provider, refreshMaps)
+  })()
+  api.registerContribution('view', 'unimap.maps', (parent?: unknown) => tree?.children(parent) ?? [])
 
   for (const webviewId of ['unimap.toolbar', 'unimap.bottomShelf']) {
     api.registerContribution('view', webviewId, (rawView: unknown) => {
@@ -1281,13 +1291,20 @@ export async function setup(api: SubpluginApi): Promise<void> {
     }
   })
 
-  registerCmd('unimap.openAsText', async (arg?: unknown) => {
-    const uri = typeof arg === 'string' ? arg : bus.getActiveDocument()?.uri
-    if (uri && ui.openWithDefaultEditor) {
-      await ui.openWithDefaultEditor(uri)
-    }
-    return { ok: true, moduleId, uri }
-  })
+  const editorCommands = ['unimap.openAsText', 'unimap.openAsPlainText', 'unimap.openAsMap', 'unimap.openAsMermaidPreview']
+  for (const id of editorCommands) {
+    registerCmd(id, async (arg?: unknown) => {
+      const resource = (arg as { resourceUri?: unknown })?.resourceUri ?? arg
+      const uri = typeof resource === 'string' ? resource
+        : code?.Uri && resource instanceof code.Uri ? resource.toString()
+        : code?.window.activeTextEditor?.document.uri.toString() ?? bus.getActiveDocument()?.uri
+      if (!uri) return { ok: false, reason: 'NO_ACTIVE_DOCUMENT' }
+      if (id === 'unimap.openAsText' || id === 'unimap.openAsPlainText') await ui.openWithDefaultEditor?.(uri)
+      else await code?.commands.executeCommand('vscode.openWith', code.Uri.parse(uri),
+        id === 'unimap.openAsMap' ? 'unimap.editor' : 'unimap.mermaidEditor')
+      return { ok: true, moduleId, uri }
+    })
+  }
 
   const openMap = async (create: boolean) => {
     const code = tryGetVscodeApi()
@@ -1304,8 +1321,16 @@ export async function setup(api: SubpluginApi): Promise<void> {
     await code.commands.executeCommand('vscode.openWith', target, 'unimap.editor')
     return { ok: true, uri: target.toString() }
   }
-  registerCmd('unimap.newMap', () => openMap(true))
-  registerCmd('unimap.quickOpenMap', () => openMap(false))
+  for (const id of mapTreeCommands) {
+    registerCmd(id, (arg?: unknown, scope?: unknown) => {
+      if (tree) {
+        const target = arg ?? (id.startsWith('unimap.new') ? ui.selectedTreeItem?.('unimap.maps') : undefined)
+        return tree.run(id, target, id === 'unimap.openMap' ? scope : undefined)
+      }
+      if (id === 'unimap.newMap' || id === 'unimap.quickOpenMap') return openMap(id === 'unimap.newMap')
+      return { ok: false, reason: 'NO_VSCODE' }
+    })
+  }
   registerCmd('unimap.open', async () => {
     const nonce = randomBytes(16).toString('hex')
     const panel = ui.openSkeletonPanel({ moduleId, viewType: 'unimap', title: 'UniMap', html: '' })
@@ -1333,19 +1358,21 @@ export async function setup(api: SubpluginApi): Promise<void> {
     'unimap.extractToUnidit',
     'unimap.toggleEmptyEdgeTypes',
     'unimap.inspectPointer',
-    'unimap.openAsText',
+    ...editorCommands,
+    ...mapTreeCommands,
     'unimap.open',
-    'unimap.newMap',
-    'unimap.quickOpenMap',
   ])
 
   for (const cmdId of meta.registry.commands) {
     if (handled.has(cmdId)) continue
     const action = mapActions[cmdId.slice('unimap.'.length)]
-    registerCmd(cmdId, async (arg?: unknown) => ({
-      moduleId, canonicalId: api.id, commandId: cmdId,
-      ...(action ? await editors.action(action, arg) : { ok: false, reason: 'UNSUPPORTED_COMMAND' }),
-    }))
+    registerCmd(cmdId, async (arg?: unknown) => {
+      if (!action) void ui.showNotification('当前单宿主尚未支持此 UniMap 命令 (' + cmdId + ')。')
+      return {
+        moduleId, canonicalId: api.id, commandId: cmdId,
+        ...(action ? await editors.action(action, arg) : { ok: false, reason: 'UNSUPPORTED_COMMAND' }),
+      }
+    })
   }
 
   // ---------- Programmatic Session Event Bridge ----------

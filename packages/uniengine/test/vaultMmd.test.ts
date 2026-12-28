@@ -57,6 +57,48 @@ describe('UniVault .mmd（Mermaid 图源）支持', () => {
     assert.strictEqual(vault.isSuppressed('流程.mmd', written.hash), true);
   });
 
+  it('vault.writeText：禁止创建时不补建已删除的导图，禁止覆盖时保留原稿', async () => {
+    const file = 'guarded/map.mmd';
+    const request = { file, text: FLOW_MMD, expectedVaultRoot: tmpRoot };
+    const target = path.join(tmpRoot, file);
+    await assert.rejects(client.vault.writeText!({ ...request, create: false }), { code: 'NOT_FOUND' });
+    await assert.rejects(fs.access(target), { code: 'ENOENT' });
+
+    const saved = await client.vault.writeText!({ ...request, create: true, overwrite: false });
+    assert.equal(gateway.services.vault!.isSuppressed(file, saved.hash), true);
+    const update = { ...request, text: 'flowchart TD\n  A --> B\n' };
+    await assert.rejects(client.vault.writeText!({ ...update, overwrite: false }), { code: 'CONFLICT' });
+    assert.equal(await fs.readFile(target, 'utf8'), request.text);
+
+    await client.vault.writeText!({ ...update, create: false, overwrite: true });
+    assert.equal(await fs.readFile(target, 'utf8'), update.text);
+    await client.vault.writeText!({ file, text: FLOW_MMD });
+    assert.equal(await fs.readFile(target, 'utf8'), FLOW_MMD);
+  });
+
+  it('vault.writeText：同时新建同名导图只能成功一次', async () => {
+    const file = 'guarded/race.mmd';
+    const texts = [FLOW_MMD, 'flowchart LR\n  B --> A\n'];
+    const results = await Promise.allSettled(texts.map(text =>
+      client.vault.writeText!({ file, text, overwrite: false })));
+    const winner = results.findIndex(result => result.status === 'fulfilled');
+    assert.notEqual(winner, -1);
+    const other = results[1 - winner];
+    assert.ok(other.status === 'rejected' && other.reason.code === 'CONFLICT');
+    assert.equal(await fs.readFile(path.join(tmpRoot, file), 'utf8'), texts[winner]);
+  });
+
+  it('vault.writeText：非法保护选项不能被静默当成允许写入', async () => {
+    const file = 'invalid-options.mmd';
+    for (const options of [{ expectedVaultRoot: '' }, { create: 'false' }, { overwrite: null }]) {
+      await assert.rejects(
+        client.vault.writeText!({ file, text: FLOW_MMD, ...options } as never),
+        { code: 'INVALID_PARAMS' },
+      );
+    }
+    await assert.rejects(fs.access(path.join(tmpRoot, file)), { code: 'ENOENT' });
+  });
+
   it('vault.writeText：.mmd 空文本仍被拒绝', async () => {
     await assert.rejects(
       client.vault.writeText({ file: 'empty.mmd', text: '   ' }) as never,

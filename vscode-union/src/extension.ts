@@ -91,9 +91,60 @@ async function teardownKernel(kernel: SingleHostKernel, timeoutMs: number): Prom
   await withBoundedTimeout(work, timeoutMs)
 }
 
+// Register the scheme at startup without importing the map editor or contacting a server.
+const registerFileSystemProxy: NonNullable<VscodeHostAdapter['registerFileSystemProxy']> = (scheme, activate) => {
+  const change = new vscode.EventEmitter<vscode.FileChangeEvent[]>()
+  let target: vscode.FileSystemProvider | undefined
+  let relay: vscode.Disposable | undefined
+  let closed = false
+  async function ready() {
+    if (!target && !closed) await activate()
+    if (!target || closed) throw vscode.FileSystemError.Unavailable()
+    return target
+  }
+  const registration = vscode.workspace.registerFileSystemProvider(scheme, {
+    onDidChangeFile: change.event,
+    watch(uri, options) {
+      let cancelled = false
+      let watch: vscode.Disposable | undefined
+      void ready().then(provider => {
+        if (!cancelled && !closed) watch = provider.watch(uri, options)
+      }).catch(() => { /* stat/read report a disabled or unavailable module */ })
+      return { dispose() { cancelled = true; watch?.dispose() } }
+    },
+    async stat(uri) { return (await ready()).stat(uri) },
+    async readDirectory(uri) { return (await ready()).readDirectory(uri) },
+    async readFile(uri) { return (await ready()).readFile(uri) },
+    async writeFile(uri, data, options) { return (await ready()).writeFile(uri, data, options) },
+    async createDirectory(uri) { return (await ready()).createDirectory(uri) },
+    async delete(uri, options) { return (await ready()).delete(uri, options) },
+    async rename(from, to, options) { return (await ready()).rename(from, to, options) },
+  }, { isCaseSensitive: true })
+  return {
+    bind(provider) {
+      relay?.dispose()
+      target = provider
+      relay = provider.onDidChangeFile(events => change.fire(events))
+      return { dispose() {
+        if (target !== provider) return
+        target = undefined
+        relay?.dispose()
+      } }
+    },
+    dispose() {
+      closed = true
+      target = undefined
+      relay?.dispose()
+      registration.dispose()
+      change.dispose()
+    },
+  }
+}
+
 function createRealVscodeAdapter(context: vscode.ExtensionContext): VscodeHostAdapter {
   const pkgJson = (context.extension.packageJSON ?? {}) as { readonly version?: string }
   return {
+    registerFileSystemProxy: typeof vscode.workspace.registerFileSystemProvider === 'function' ? registerFileSystemProxy : undefined,
     extensionId: context.extension.id || 'union.union',
     version: String(pkgJson.version ?? '2.1.0'),
     extensionPath: context.extensionPath,

@@ -1851,6 +1851,7 @@ export function validateAndSynthesizeManifest(options = {}) {
   for (const lang of synthesizedLanguages) {
     activationEventSet.add(`onLanguage:${lang.id}`);
   }
+  if (activationEventSet.has('onView:unimap.maps')) activationEventSet.add('onFileSystem:unimap-vault');
   const activationEvents = [...activationEventSet].sort(cmp);
 
   // Assemble synthesized package.json

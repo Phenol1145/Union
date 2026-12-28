@@ -315,7 +315,7 @@ export class UniMapEditors {
         case 'init': {
           const typeCatalog = await this.#services.catalog()
           editor.ready = true
-          return { mode: 'editor', file: fsPath, inVault: false, document: map.wrapper, typeCatalog }
+          return { mode: 'editor', file: fsPath, inVault: uri.startsWith('unimap-vault:'), document: map.wrapper, typeCatalog }
         }
         case 'list': return [fsPath]
         case 'read':

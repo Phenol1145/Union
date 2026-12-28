@@ -5170,7 +5170,16 @@ export interface VaultApi {
   /** 直读 .um / .olook 原始文本（DSL / 旧版 JSON；由 Thin Client 扩展命名空间挂载） */
   readText?(params: { file: string }): Promise<{ file: string; text: string }>;
   /** 直写 .um / .olook 文本（服务端校验 + 自写抑制；由 Thin Client 扩展命名空间挂载） */
-  writeText?(params: { file: string; text: string }): Promise<{ file: string; hash: string }>;
+  writeText?(params: {
+    file: string;
+    text: string;
+    /** 打开文件时 vault.info 返回的根目录；切库后拒绝旧窗口保存。 */
+    expectedVaultRoot?: string;
+    /** 默认允许新建。 */
+    create?: boolean;
+    /** 默认允许覆盖已有文件。 */
+    overwrite?: boolean;
+  }): Promise<{ file: string; hash: string }>;
   splitToFolder(params: {
     file: string;
     nodeId: string;

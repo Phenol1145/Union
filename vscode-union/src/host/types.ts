@@ -215,7 +215,12 @@ export interface VscodeTreeDataProviderLike<T = unknown> {
   getChildren(element?: T): unknown[] | Promise<unknown[]>
 }
 
+export interface VscodeFileSystemProxy extends VscodeDisposable {
+  bind(provider: import('vscode').FileSystemProvider): VscodeDisposable
+}
+
 export interface VscodeHostAdapter {
+  registerFileSystemProxy?(scheme: string, activate: () => Promise<void>): VscodeFileSystemProxy
   readonly extensionId: string
   readonly version: string
   readonly extensionPath: string
@@ -241,6 +246,7 @@ export interface VscodeHostAdapter {
     options: { treeDataProvider: VscodeTreeDataProviderLike },
   ): VscodeDisposable & {
     readonly visible: boolean
+    readonly selection?: readonly unknown[]
     readonly onDidChangeVisibility: (listener: (e: { visible: boolean }) => unknown) => VscodeDisposable
   }
   registerCustomEditorProvider(

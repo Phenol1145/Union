@@ -80,10 +80,15 @@ describe('UniGateway 网络服务（HTTP RPC + WS 事件 + 薄客户端命名空
     }
   });
 
-  it('vault.info 返回远端 vault 根与导图计数', async () => {
+  it('server.info 获取当前库根目录不递归扫描，vault.info 仍提供导图计数', async t => {
+    const listMaps = t.mock.method(gateway!.services.vault!, 'listMaps');
+    const server = await clientA!.server.info();
+    assert.equal(server.vaultRoot, vaultRoot);
+    assert.equal(listMaps.mock.callCount(), 0);
     const info = await clientA!.vault.info();
-    assert.equal(info.root, vaultRoot);
+    assert.equal(info.root, server.vaultRoot);
     assert.equal(info.mapCount, 0);
+    assert.equal(listMaps.mock.callCount(), 1);
   });
 
   it('vault 写入与读取走 /rpc 线协议', async () => {
@@ -231,9 +236,21 @@ describe('UniGateway 网络服务（HTTP RPC + WS 事件 + 薄客户端命名空
       await clientA!.vault.write({ file: 'B库导图.um', document: wrapper });
       assert.equal((await clientA!.vault.list({})).length, 1);
 
+      // 旧窗口的延迟保存不能覆盖切库后同名的导图。
+      const file = 'B库导图.um';
+      const original = await clientA!.vault.readText({ file });
+      await assert.rejects(
+        clientB!.vault.writeText({
+          file, text: JSON.stringify(wrapper), expectedVaultRoot: vaultRoot, create: false, overwrite: true,
+        }),
+        { code: 'CONFLICT' },
+      );
+      assert.deepEqual(await clientA!.vault.readText({ file }), original);
+
       // health 与 info 均指向新库
       const info = await clientA!.vault.info();
       assert.equal(path.resolve(info.root), path.resolve(otherRoot));
+      assert.equal((await clientB!.server.info()).vaultRoot, info.root);
 
       // listVaults：新库唯一 current，旧库不再 current
       const during = await clientA!.vault.listVaults();

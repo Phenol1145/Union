@@ -15,7 +15,6 @@ import {
   KERNEL_DATASET_CATEGORY_SET,
   KernelDatasetStore,
   NodeVaultFs,
-  WriteSuppressor,
   ZoteroLocalAdapter,
   ZoteroUnavailableError,
   computeContentHash,
@@ -1249,12 +1248,39 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
           );
         }
       }
+      const vault = state.vault;
+      if (p.expectedVaultRoot !== undefined) {
+        if (typeof p.expectedVaultRoot !== 'string' || !p.expectedVaultRoot.trim()) {
+          throw GatewayError.invalidParams('`expectedVaultRoot` 必须为非空字符串');
+        }
+        if (p.expectedVaultRoot !== vault.root) {
+          throw GatewayError.conflict('当前资料库已切换，请重新打开导图');
+        }
+      }
+      for (const option of ['create', 'overwrite']) {
+        if (p[option] !== undefined && typeof p[option] !== 'boolean') {
+          throw GatewayError.invalidParams(`参数 \`${option}\` 必须为布尔值`);
+        }
+      }
       const hash = computeContentHash(p.text);
-      const suppressor: WriteSuppressor = state.vault.suppressor;
-      suppressor.recordWrite(file, hash);
       try {
-        await state.vault.vaultFs.writeText(file, p.text);
+        if (p.create === false || p.overwrite === false) {
+          // 同步检查并原子替换，避免两个新建请求在 await 期间都判定文件不存在。
+          const kernel = kernelsFor().vault;
+          if (kernel.vaultRoot !== vault.root) throw GatewayError.conflict('当前资料库已切换');
+          const previous = kernel.readProjectionText(file);
+          if (previous === null && p.create === false) throw GatewayError.notFound(`文件不存在: ${file}`);
+          if (previous !== null && p.overwrite === false) throw GatewayError.conflict(`文件已存在: ${file}`);
+          kernel.writeTextAtomic(file, p.text, previous);
+          vault.suppressor.recordWrite(file, hash);
+        } else {
+          vault.suppressor.recordWrite(file, hash);
+          await vault.vaultFs.writeText(file, p.text);
+        }
       } catch (e) {
+        if (e instanceof Error && e.message.includes('投影目标已变更')) {
+          throw GatewayError.conflict(`文件已变更: ${file}`);
+        }
         throw wrap(e);
       }
       return { file, hash };

@@ -174,6 +174,9 @@ export class SingleHostKernel {
   readonly #commandToOwner = new Map<string, ResolvedCommandOwner>()
   readonly #commandFallbacks = new Map<string, ResolvedCommandOwner[]>()
   readonly #reservedHostCommands = new Set<string>(RESERVED_HOST_COMMAND_IDS)
+  #mapFs?: import('./types.js').VscodeFileSystemProxy
+  readonly #treeRefresh = new Map<string, () => void>()
+  readonly #treeSelection = new Map<string, () => unknown>()
   readonly #viewToOwner = new Map<string, { readonly shortId: string; readonly canonicalId: string; readonly type: 'tree' | 'webview' }>()
   readonly #customEditorToOwner = new Map<string, { readonly shortId: string; readonly canonicalId: string }>()
   readonly #languageToOwner = new Map<string, { readonly shortId: string; readonly canonicalId: string }>()
@@ -328,6 +331,9 @@ export class SingleHostKernel {
     }
 
     const uiFacade = Object.freeze({
+      bindMapFileSystem: (provider: import('vscode').FileSystemProvider) => this.#mapFs?.bind(provider),
+      refreshTreeView: (id: string) => this.#treeRefresh.get(id)?.(),
+      selectedTreeItem: (id: string) => this.#treeSelection.get(id)?.(),
       extensionPath: this.#adapter.extensionPath,
       getModuleMetadata: (rawId: string) => {
         const { shortId } = normalizeModuleId(rawId)
@@ -540,6 +546,18 @@ export class SingleHostKernel {
       )
     }
 
+    // Restored Vault documents can be requested before the first view or command.
+    if (this.#viewToOwner.has('unimap.maps') && this.#adapter.registerFileSystemProxy) {
+      try {
+        this.#mapFs = this.#adapter.registerFileSystemProxy('unimap-vault',
+          () => this.ensureModuleActivated('union.unimap', 'fileSystem:unimap-vault'))
+        this.#disposables.push(this.#mapFs)
+      } catch {
+        // A coexisting legacy provider must not prevent other modules from starting.
+        this.#mapFs = undefined
+      }
+    }
+
     // Register lightweight view proxies (0 feature modules loaded)
     for (const [viewId, meta] of this.#viewToOwner.entries()) {
       if (meta.type === 'webview') {
@@ -560,6 +578,12 @@ export class SingleHostKernel {
             }
           }
         }
+        this.#treeRefresh.set(viewId, () => fireChange())
+        this.#disposables.push({ dispose: () => {
+          this.#treeRefresh.delete(viewId)
+          this.#treeSelection.delete(viewId)
+          listeners.clear()
+        } })
         const treeProvider = {
           onDidChangeTreeData: (listener: (e?: unknown) => unknown): VscodeDisposable => {
             listeners.add(listener)
@@ -572,6 +596,7 @@ export class SingleHostKernel {
 
         if (this.#adapter.createTreeView) {
           const tv = this.#adapter.createTreeView(viewId, { treeDataProvider: treeProvider })
+          this.#treeSelection.set(viewId, () => tv.selection?.[0])
           this.#disposables.push(tv)
           this.#disposables.push(
             tv.onDidChangeVisibility((e) => {

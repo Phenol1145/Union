@@ -213,6 +213,7 @@ test('positive: synthesizes all 18 modules and accounts for the retired Vault in
   assert.ok(first.manifest.activationEvents.includes('onCustomEditor:unichem.structureEditor'));
   assert.ok(first.manifest.activationEvents.includes('onLanguage:unitime-issue'));
   assert.ok(first.manifest.activationEvents.includes('onView:unimap.maps'));
+  assert.ok(first.manifest.activationEvents.includes('onFileSystem:unimap-vault'));
 
   // Provenance covers every single contribution 1:1
   assert.equal(first.provenance.commands.length, 351);
