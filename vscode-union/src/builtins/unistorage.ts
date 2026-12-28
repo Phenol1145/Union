@@ -2,6 +2,7 @@ import * as crypto from 'node:crypto'
 import type { SubpluginApi } from '@uni/subplugin-sdk'
 import {
     DatasetRuntimeController,
+    tryGetVscodeApi,
     getStorageDatasetCoordinator,
     SHARED_DATASET_COMMAND_MAP,
     type DatasetCategory,
@@ -13,7 +14,9 @@ import {
 } from '../../../vscode-unimaterials/src/datasets/singleHostEngine'
 import { UNISTORAGE_EXCLUSIVE_DATASET_ALIAS } from '../../../vscode-unimaterials/src/datasetAliases'
 import { buildInspectorHtml } from '../../../vscode-unimaterials/src/inspectorHtml'
-import { BUILTIN_SYSTEM_TABLES } from '../../../vscode-unimaterials/src/systemTablesHelpers'
+import { createDatasetTree } from './unistorageDatasets.js'
+import { createStorageNav, datasetTarget, storageTabs } from './unistorageNav.js'
+import { BUILTIN_SYSTEM_TABLES, isSystemTableId } from '../../../vscode-unimaterials/src/systemTablesHelpers'
 import { InspectorHub } from '../../../vscode-unimaterials/src/inspectorHub'
 import { listStorageMetaKeys, upsertStorageEntryMeta } from '../../../vscode-unimaterials/src/materialsHelpers'
 import { createStorageWorkbench, type OpenWorkbenchOptions } from '../../../vscode-unimaterials/src/workbenchPanel'
@@ -22,7 +25,8 @@ export const moduleId = 'unistorage'
 export const canonicalId = 'union.unistorage'
 
 export async function setup(api: SubpluginApi): Promise<void> {
-    const ui = api.hostService<HostUiFacade>('union.vscodeUi')
+    const ui = api.hostService<HostUiFacade & { refreshTreeView?(viewId: string): void }>('union.vscodeUi')
+    const code = tryGetVscodeApi()
     const capabilities = api.hostService<HostCapabilitiesFacade>('union.capabilities')
     const commands = api.hostService<HostCommandsFacade>('union.commands')
     const coordinator = getStorageDatasetCoordinator(capabilities)
@@ -117,6 +121,21 @@ export async function setup(api: SubpluginApi): Promise<void> {
         },
     })
 
+    const refreshNav = () => ui.refreshTreeView?.('unistorage.nav')
+    const refreshDatasets = () => ui.refreshTreeView?.('unistorage.datasets')
+    const clientForTree = () => controller.getGatewayClient()
+    const nav = code?.TreeItem && createStorageNav(code, clientForTree)
+    const datasets = code?.TreeItem && createDatasetTree(code, clientForTree)
+    workbench.setWorkbenchMutationListener(refreshNav)
+
+    const editDataset = async (command: string, arg?: unknown) => {
+        const result = await controller.editorCommand(command, datasetTarget(arg))
+        if (result.ok && command !== 'unistorage.openDataset') refreshDatasets()
+        if (!result.ok && 'reason' in result && result.reason !== 'CANCELLED' && result.reason !== 'EMPTY_DATASET_LIST') {
+            void code?.window.showWarningMessage('UniStorage 数据集操作未完成 (' + result.reason + ')。')
+        }
+        return result
+    }
     const specificHandlers: Record<string, (...args: unknown[]) => unknown> = {
         'unistorage.openWorkbench': async (arg?: unknown) => {
             const opts = (arg && typeof arg === 'object' ? arg : {}) as OpenWorkbenchOptions & { serverUrl?: string }
@@ -127,9 +146,56 @@ export async function setup(api: SubpluginApi): Promise<void> {
         'unimaterials.openWorkbench': async (...args: unknown[]) => {
             return commandHandlers.get('unistorage.openWorkbench')!(...args)
         },
-        'unistorage.openDataset': (arg?: unknown) => controller.editorCommand('unistorage.openDataset', arg),
-        'unistorage.newDataset': (arg?: unknown) => controller.editorCommand('unistorage.newDataset', arg),
-        'unistorage.renameDatasetItem': (arg?: unknown) => controller.editorCommand('unistorage.renameDatasetItem', arg),
+        'unistorage.views.create': async () => {
+            const view = await nav?.createView()
+            if (!view) return {ok:false, reason:'CANCELLED'}
+            refreshNav()
+            workbenchUrl = undefined
+            await workbench.openUniStorageWorkbench({domain:'views', baseViewId:view.id})
+            return {ok:true, moduleId, baseViewId:view.id}
+        },
+        'unistorage.openSpace': async (arg?: unknown) => {
+            const raw = (arg && typeof arg === 'object' ? arg : {}) as OpenWorkbenchOptions & {
+                space?: string; options?: OpenWorkbenchOptions
+            }
+            const selected = raw.options ?? raw
+            const key = typeof arg === 'string' ? arg : selected.tab ?? raw.space
+            const tab = storageTabs.find(t => t === key) ?? (await code?.window.showQuickPick(
+                storageTabs.map(tab => ({label:tab,tab})), {placeHolder:'选择存储域'}))?.tab
+            if (!tab) return { ok:false, reason:'CANCELLED' }
+            const location = tab === 'materials' ? { materialZone:selected?.materialZone ?? '' }
+                : tab === 'workspace' ? {workspaceDir:selected?.workspaceDir ?? '', workspaceFile:selected?.workspaceFile}
+                : {productDir:selected?.productDir ?? '', productFile:selected?.productFile}
+            workbenchUrl = undefined
+            await workbench.openUniStorageWorkbench({tab, domain:'physical', ...location})
+            return { ok:true, moduleId, tab }
+        },
+        'unistorage.openSystemTable': async (arg?: unknown) => {
+            const id = typeof arg === 'string' ? arg : (arg as {tableId?: unknown})?.tableId
+            const tableId = isSystemTableId(id) ? id : (await code?.window.showQuickPick(
+                BUILTIN_SYSTEM_TABLES.map(t => ({label:t.name,tableId:t.id})), {placeHolder:'选择系统表'}))?.tableId
+            if (!tableId) return { ok:false, reason:'CANCELLED' }
+            workbenchUrl = undefined
+            await workbench.openSystemTableInWorkbench(tableId)
+            return {ok:true, moduleId, tableId}
+        },
+        'unistorage.refresh': async () => {
+            refreshNav()
+            refreshDatasets()
+            await workbench.refreshOpenWorkbench()
+            return {ok:true, moduleId, commandId:'unistorage.refresh'}
+        },
+        'unistorage.checkServer': async () => {
+            await clientForTree().storage.views.list()
+            await specificHandlers['unistorage.refresh']()
+            void code?.window.showInformationMessage('UniStorage 已连接资料库。')
+            return {ok:true, moduleId}
+        },
+        'unistorage.setServerUrl': () => code?.commands.executeCommand('workbench.action.openSettings', 'unistorage.serverUrl'),
+        'unistorage.focusBottomInspector': () => code?.commands.executeCommand('unistorage.bottomInspector.focus'),
+        'unistorage.openDataset': (arg?: unknown) => editDataset('unistorage.openDataset', arg),
+        'unistorage.newDataset': (arg?: unknown) => editDataset('unistorage.newDataset', arg),
+        'unistorage.renameDatasetItem': (arg?: unknown) => editDataset('unistorage.renameDatasetItem', arg),
         'unistorage.openQueryConsole': async () => {
             const panel = controller.openAuxPanel('queryConsole')
             openPanels.add(panel)
@@ -137,7 +203,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
             return { ok: true, moduleId, canonicalId: api.id, commandId: 'unistorage.openQueryConsole' }
         },
         'unistorage.openDynamics': async (arg?: unknown) => {
-            const opts = extractDatasetArg(arg)
+            const opts = extractDatasetArg(datasetTarget(arg))
             const panel = controller.openAuxPanel('dynamics', opts.id, opts.name)
             openPanels.add(panel)
             panel.onDidDispose(() => openPanels.delete(panel))
@@ -146,17 +212,23 @@ export async function setup(api: SubpluginApi): Promise<void> {
         'unistorage.saveDatasetItem': (arg?: unknown) => controller.editorCommand('unistorage.saveDatasetItem', arg),
         'unistorage.reloadDatasetItem': (arg?: unknown) => controller.editorCommand('unistorage.reloadDatasetItem', arg),
         'unistorage.refreshDatasets': async () => {
+            refreshDatasets()
             await workbench.refreshOpenWorkbench()
             return { ok: true, moduleId, commandId: 'unistorage.refreshDatasets' }
         },
         'unistorage.deleteDatasetItem': async (arg?: unknown) => {
-            const opts = extractDatasetArg(arg)
+            const opts = extractDatasetArg(datasetTarget(arg))
             if (opts.id) {
+                if (code && await code.window.showWarningMessage(
+                    '确认删除数据集「' + (opts.name ?? opts.id) + '」？', {modal:true}, '删除') !== '删除') {
+                    return {ok:false,reason:'CANCELLED'}
+                }
                 const client = controller.getGatewayClient(opts.serverUrl)
                 const res = await client.call<Record<string, unknown>>('dataset', 'delete', {
                     category: opts.category ?? 'tables',
                     id: opts.id,
                 })
+                refreshDatasets()
                 return {
                     ok: true,
                     moduleId,
@@ -165,30 +237,26 @@ export async function setup(api: SubpluginApi): Promise<void> {
                     ...res,
                 }
             }
-            return {
-                ok: true,
-                moduleId,
-                canonicalId: api.id,
-                commandId: 'unistorage.deleteDatasetItem',
-            }
+            void code?.window.showInformationMessage('请先在侧栏中选择要删除的数据集。')
+            return {ok:false, moduleId, reason:'NO_DATASET_SELECTED'}
         },
-        'unistorage.exportTableToUniOffice': async () => ({
-            ok: true,
-            moduleId,
-            canonicalId: api.id,
-            commandId: 'unistorage.exportTableToUniOffice',
-        }),
     }
 
     for (const cmdId of registry.commands) {
-        const handler = specificHandlers[cmdId] ?? (async (...args: unknown[]) => ({
-            ok: true,
-            moduleId,
-            canonicalId: api.id,
-            commandId: cmdId,
-            argsCount: args.length,
-        }))
-        registerOwnedCommand(cmdId, handler)
+        const handler = specificHandlers[cmdId]
+        registerOwnedCommand(cmdId, async (...args: unknown[]) => {
+            if (!handler) {
+                void ui.showNotification('当前单宿主尚未支持此 UniStorage 命令 (' + cmdId + ')。')
+                return { ok:false, moduleId, commandId:cmdId, reason:'UNSUPPORTED_COMMAND' }
+            }
+            try {
+                return await handler(...args)
+            } catch (error) {
+                if (!code) throw error
+                void code.window.showErrorMessage('UniStorage 操作未完成，请检查资料库连接和访问权限 (' + cmdId + ')。')
+                return {ok:false, moduleId, commandId:cmdId, reason:'OPERATION_FAILED'}
+            }
+        })
     }
 
     // Exclusive runtime alias owned by UniStorage regardless of UniData state
@@ -309,23 +377,9 @@ export async function setup(api: SubpluginApi): Promise<void> {
                 webviewView.webview.html = buildInspectorHtml(crypto.randomBytes(16).toString('hex'))
                 return { ok: true, viewId, type: 'webview' }
             })
-        } else if (viewId === 'unistorage.datasets') {
-            api.registerContribution('view', viewId, () => [
-                {
-                    id: 'unistorage.datasets:systemTables',
-                    label: '系统表 (Read-Only + Append)',
-                    description: `${BUILTIN_SYSTEM_TABLES.length} tables`,
-                },
-                { id: 'unistorage.datasets:tables', label: 'TableDB (多维结构化数据表)', description: '.ustd' },
-                { id: 'unistorage.datasets:graphs', label: 'GraphDB (有向箭图与动力学网络)', description: '.usgd' },
-            ])
         } else {
-            api.registerContribution('view', viewId, () => [
-                { id: 'unistorage.nav:bases', label: '逻辑视图 (UniMaterials)', description: '*.usv' },
-                { id: 'unistorage.nav:materials', label: 'Materials', description: 'M_dir' },
-                { id: 'unistorage.nav:workspace', label: 'Workspace', description: 'W' },
-                { id: 'unistorage.nav:product', label: 'Product', description: 'P' },
-            ])
+            const tree = viewId === 'unistorage.datasets' ? datasets : nav
+            api.registerContribution('view', viewId, (parent?: unknown) => tree?.children(parent) ?? [])
         }
     }
 
