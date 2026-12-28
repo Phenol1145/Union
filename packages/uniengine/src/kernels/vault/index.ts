@@ -204,6 +204,19 @@ export class VaultKernel {
     return true;
   }
 
+  /** Material and product roots may be physically nested under Workspace. */
+  public isExcludedProjection(relPath: string): boolean {
+    return this.extraIgnore.some(dir => relPath === dir || relPath.startsWith(dir + '/'));
+  }
+
+  /** File identity for a managed reference. A link must never acquire its target's identity. */
+  public projectionIdentity(relPath: string): string | null {
+    if (this.isExcludedProjection(relPath) || !this.projectionExists(relPath, false)) return null;
+    const stat = fs.lstatSync(this.resolveAbsPath(relPath), { bigint: true });
+    if (!stat.isFile() || stat.nlink !== 1n) return null;
+    return [stat.dev, stat.ino, stat.birthtimeNs].join(':');
+  }
+
   public listProjectionNames(relDir: string): string[] {
     return this.projectionExists(relDir, true) ? fs.readdirSync(this.resolveAbsPath(relDir)).sort() : [];
   }

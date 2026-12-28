@@ -4,6 +4,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
+  StorageEntriesMetaStore,
   StorageMountsStore,
   StorageViewsStore,
   classifyWorkspaceEntry,
@@ -199,6 +200,45 @@ describe('UniStorage Decoupled Physical Mounts — 物理目录挂载与抽象�
       const uswlRec = byId.get(expectedUswlPid);
       assert.ok(uswlRec, `应包含挂载文件 ${expectedUswlPid}`);
       assert.equal(uswlRec.zoneSlug, 'unisearch');
+    } finally {
+      db.close();
+      await fs.rm(base, { recursive: true, force: true });
+    }
+  });
+
+  it('停用挂载后视图不遍历目录，也不通过自定义目录元数据重新暴露条目', async () => {
+    const base = await makeTempBase('unistorage-disabled-mount-');
+    const dirs = {
+      materialsRoot: path.join(base, 'Materials'),
+      workspaceRoot: path.join(base, 'Workspace'),
+      productRoot: path.join(base, 'Product'),
+    };
+    const db = new DbKernel({ path: ':memory:' });
+    try {
+      ensureAllZones(dirs);
+      const external = path.join(base, 'External');
+      await fs.mkdir(path.join(external, 'Private'), { recursive: true });
+      await fs.writeFile(path.join(external, 'Private', 'draft.um'), '{}');
+      await fs.writeFile(path.join(dirs.workspaceRoot, 'UniMap', 'local.um'), '{}');
+      const store = new StorageMountsStore(db);
+      const mount = store.upsertMount({ absPath: external, role: 'workspace', enabled: false });
+      const view = new StorageViewsStore(db).getView('all-files')!;
+      const metaStore = new StorageEntriesMetaStore(db);
+      const folderId = `workspace://mount/${mount.id}/Private`;
+      metaStore.upsertMeta({ physicalId: folderId, entryKind: 'folder', note: '外接资料' });
+      const visited: string[] = [];
+      const query = () => queryBaseView(dirs, view, {
+        mounts: store.listMounts(dirs), metaStore,
+        acceptEntry: relative => { visited.push(relative); return true; },
+      }).items.map(item => item.physicalId);
+      const disabled = query();
+      assert.equal(visited.includes('Private'), false);
+      assert.equal(disabled.some(id => id.startsWith(folderId)), false);
+      assert.ok(disabled.includes('workspace://UniMap/local.um'));
+      store.updateMount({ id: mount.id, enabled: true });
+      assert.ok(query().includes(`${folderId}/draft.um`));
+      store.updateMount({ id: mount.id, enabled: false });
+      assert.equal(query().some(id => id.startsWith(folderId)), false);
     } finally {
       db.close();
       await fs.rm(base, { recursive: true, force: true });

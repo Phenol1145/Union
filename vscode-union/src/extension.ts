@@ -182,8 +182,24 @@ function createRealVscodeAdapter(context: vscode.ExtensionContext): VscodeHostAd
       )
     },
     createTreeView(viewId, options) {
+      const { drop } = options
+      const mime = 'application/vnd.code.tree.' + viewId.toLowerCase()
       return vscode.window.createTreeView(viewId, {
         treeDataProvider: options.treeDataProvider as unknown as vscode.TreeDataProvider<unknown>,
+        dragAndDropController: drop ? {
+          dragMimeTypes: [mime],
+          dropMimeTypes: [mime],
+          handleDrag(source, transfer, token) {
+            const row = source[0] as { viewId?: string; id?: string; kind?: string } | undefined
+            if (token.isCancellationRequested || source.length !== 1 || !row?.viewId || !row.id) return
+            if (row.kind !== 'file' && row.kind !== 'folder') return
+            transfer.set(mime, new vscode.DataTransferItem(row))
+          },
+          async handleDrop(target, transfer, token) {
+            const row = transfer.get(mime)?.value
+            if (!token.isCancellationRequested && row && typeof row === 'object') await drop(row, target)
+          },
+        } : undefined,
       })
     },
     registerCustomEditorProvider(viewType, provider) {

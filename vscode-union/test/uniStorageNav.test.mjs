@@ -15,7 +15,7 @@ test('logical views and all three spaces have working actions, query lazily, and
     const views = [{id:'foo', name:'已归档', serverUrl:'bad', builtin:false}]
     const client = {
         storage: {
-            views: { list: async () => { loads++; return {views} } },
+            views: { list: async () => { loads++; return {views,vaultScope:'vault='+'a'.repeat(64)} } },
             zones: { list: async () => ({zones:[{space:'materials',label:'文献',relPath:'Papers'}]}) },
         },
         vault: { listEntries: async ({dir}) => dir
@@ -30,7 +30,10 @@ test('logical views and all three spaces have working actions, query lazily, and
         assert.ok(item.collapsibleState)
         assert.ok(item.command?.command)
     }
-    assert.deepEqual((await nav.children(bases))[0].command.arguments,[{domain:'views',baseViewId:'foo'}])
+    const selected = (await nav.children(bases))[0]
+    assert.deepEqual(selected.command.arguments,[{domain:'views',baseViewId:'foo'}])
+    assert.equal(selected.vaultScope,'vault='+'a'.repeat(64))
+    assert.equal(selected.serverUrl,undefined)
     views.push({id:'bar',name:'技术'})
     assert.equal((await nav.children(bases)).length,2)
     assert.equal(loads,2)

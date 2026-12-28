@@ -243,7 +243,10 @@ export interface VscodeHostAdapter {
   ): VscodeDisposable
   createTreeView?(
     viewId: string,
-    options: { treeDataProvider: VscodeTreeDataProviderLike },
+    options: {
+      treeDataProvider: VscodeTreeDataProviderLike
+      drop?: (source: unknown, target?: unknown) => Promise<unknown>
+    },
   ): VscodeDisposable & {
     readonly visible: boolean
     readonly selection?: readonly unknown[]

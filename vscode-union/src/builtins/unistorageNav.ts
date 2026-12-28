@@ -49,12 +49,12 @@ export function createStorageNav(code: typeof import('vscode'), client: () => Ga
     async function list({section,dir}: Node): Promise<vscode.TreeItem[]> {
         const remote = client()
         if (section === 'bases') {
-            const {views} = await remote.storage.views.list()
+            const {views,vaultScope} = await remote.storage.views.list()
             return views.map(({id:baseViewId,name,builtin,layout}) => {
                 const item = row('view:' + baseViewId, name, 'list-tree', { domain:'views',baseViewId })
                 item.contextValue = 'unistorage.baseView.' + (builtin ? 'builtin' : 'custom')
                 item.description = layout
-                return Object.assign(item,{baseViewId})
+                return Object.assign(item,{baseViewId,vaultScope})
             })
         }
         if (section === 'materials') {

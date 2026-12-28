@@ -1,4 +1,5 @@
 import { createMapFileSystem } from './unimapVaultFs.js'
+import { createLogicalTree } from './unimapLogicalTree.js'
 import { createMapTree, mapTreeCommands } from './unimapVault.js'
 import { mapActions, UniMapEditors } from './unimapEditors.js'
 import { createHash, randomBytes } from 'node:crypto'
@@ -78,6 +79,9 @@ interface VscodeUiHostFacade {
   }): VscodeWebviewPanelLike
   showNotification(message: string): Promise<void>
   openWithDefaultEditor?(uri: string): Promise<void>
+  getMapView?(): { viewId: string; scope: string } | undefined
+  setMapView?(value?: { viewId: string; scope: string }): PromiseLike<void>
+  bindMapDrop?(drop: (source: unknown, target?: unknown) => Promise<unknown>): VscodeDisposable
   bindMapFileSystem?(provider: import('vscode').FileSystemProvider): VscodeDisposable | undefined
   refreshTreeView?(viewId: string): void
   selectedTreeItem?(viewId: string): unknown
@@ -1105,7 +1109,27 @@ export async function setup(api: SubpluginApi): Promise<void> {
     else void code.window.showWarningMessage('UniMap 资料库文件服务不可用，请检查旧版 UniMap 是否仍在运行。')
     return createMapTree(code, getGatewayClient, fs.provider, refreshMaps)
   })()
-  api.registerContribution('view', 'unimap.maps', (parent?: unknown) => tree?.children(parent) ?? [])
+  const logical = code && tree ? createLogicalTree(code, getGatewayClient, refreshMaps, tree.open) : undefined
+  if (logical) {
+    const drop = ui.bindMapDrop?.(logical.drop)
+    if (drop) api.registerDisposable({ dispose() { drop.dispose() } })
+    api.registerDisposable({ dispose() { logical.clear() } })
+  }
+  // Lazily restore only inside the same Vault. No connection or module activation on startup.
+  let restoring: Promise<unknown> | undefined
+  function restoreMapView() {
+    if (!logical || restoring) return restoring
+    const saved = ui.getMapView?.()
+    restoring = typeof saved?.viewId === 'string' && saved.viewId && typeof saved.scope === 'string' && saved.scope
+      ? logical.select(saved.viewId, saved.scope) : Promise.resolve()
+    return restoring
+  }
+  const isLogicalRow = (row: unknown) => typeof (row as {viewId?: unknown})?.viewId === 'string'
+  api.registerContribution('view', 'unimap.maps', async (parent?: unknown) => {
+    await restoreMapView()
+    if (logical?.active()) return logical.children(parent)
+    return isLogicalRow(parent) ? [] : tree?.children(parent) ?? []
+  })
 
   for (const webviewId of ['unimap.toolbar', 'unimap.bottomShelf']) {
     api.registerContribution('view', webviewId, (rawView: unknown) => {
@@ -1321,10 +1345,44 @@ export async function setup(api: SubpluginApi): Promise<void> {
     await code.commands.executeCommand('vscode.openWith', target, 'unimap.editor')
     return { ok: true, uri: target.toString() }
   }
-  for (const id of mapTreeCommands) {
-    registerCmd(id, (arg?: unknown, scope?: unknown) => {
-      if (tree) {
-        const target = arg ?? (id.startsWith('unimap.new') ? ui.selectedTreeItem?.('unimap.maps') : undefined)
+  const logicalCommands = [
+    'unimap.selectStorageView', 'unimap.restoreStorageRef', 'unimap.renameMap', 'unimap.renameFolder',
+    'unimap.selectForMove', 'unimap.moveToTargetFolder', 'unimap.cancelMove', 'unimap.deleteMap', 'unimap.deleteFolder',
+  ]
+  for (const id of [...mapTreeCommands, ...logicalCommands]) {
+    registerCmd(id, async (arg?: unknown, scope?: unknown) => {
+      if (tree && logical) {
+        if (id === 'unimap.selectStorageView') {
+          restoring = Promise.resolve()
+          const { baseViewId, vaultScope } = (arg ?? {}) as { baseViewId?: unknown; vaultScope?: unknown }
+          if (baseViewId && typeof vaultScope !== 'string') {
+            void code?.window.showWarningMessage('无法确认 UniStorage 的资料库，请更新资料库服务并刷新侧栏。')
+            return { ok: false, reason: 'MISSING_VAULT_SCOPE' }
+          }
+          const result = await logical.select(typeof arg === 'string' ? arg
+            : typeof baseViewId === 'string' ? baseViewId : undefined,
+            typeof vaultScope === 'string' ? vaultScope : undefined)
+          if (baseViewId && 'reason' in result && result.reason === 'CANCELLED') {
+            void code?.window.showWarningMessage('UniStorage 和 UniMap 的资料库不一致，请刷新后重新选择。')
+          }
+          if (result.ok) {
+            await ui.setMapView?.(logical.selected())
+            if (baseViewId) await code?.commands.executeCommand('unimap.maps.focus')
+          }
+          return result
+        }
+        await restoreMapView()
+        const useSelection = id.startsWith('unimap.new') || id === 'unimap.selectForMove' ||
+          id === 'unimap.moveToTargetFolder' || id === 'unimap.renameMap' || id === 'unimap.renameFolder' ||
+          id === 'unimap.deleteMap' || id === 'unimap.deleteFolder'
+        const target = arg ?? (useSelection ? ui.selectedTreeItem?.('unimap.maps') : undefined)
+        if (logical.active() && id !== 'unimap.checkServer' && id !== 'unimap.vaultInfo') {
+          return logical.run(id, target)
+        }
+        if (isLogicalRow(target) || logicalCommands.includes(id)) {
+          void code?.window.showWarningMessage('请先在 UniMap 选择 UniStorage 逻辑视图。')
+          return { ok: false, reason: 'NO_LOGICAL_VIEW' }
+        }
         return tree.run(id, target, id === 'unimap.openMap' ? scope : undefined)
       }
       if (id === 'unimap.newMap' || id === 'unimap.quickOpenMap') return openMap(id === 'unimap.newMap')
@@ -1360,6 +1418,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
     'unimap.inspectPointer',
     ...editorCommands,
     ...mapTreeCommands,
+    ...logicalCommands,
     'unimap.open',
   ])
 

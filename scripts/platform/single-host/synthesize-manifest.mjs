@@ -33,6 +33,56 @@ const NLS_TOKEN_RX = /%([^%\s][^%]*)%/g;
 const CODICON_RX = /^\$\([^)]+\)$/;
 const VSCODE_BUILTIN_EDITOR_COMMANDS = new Set(['type']);
 
+// Single-host features are separate from the frozen standalone manifests. Feed
+// them through the same ownership, activation, validation and menu pipeline.
+const UNIMAP_STORAGE_COMMANDS = [
+  { command: 'unimap.selectStorageView', title: 'UniMap: 选择 UniStorage 逻辑视图', icon: '$(list-tree)' },
+  { command: 'unimap.restoreStorageRef', title: 'UniMap: 恢复已移出的引用' },
+];
+const UNIMAP_STORAGE_MENUS = {
+  'view/title': [
+    { command: 'unimap.selectStorageView', when: 'view == unimap.maps', group: 'navigation@0' },
+  ],
+  'view/item/context': [
+    {
+      command: 'unimap.selectStorageView',
+      when: 'view == unistorage.nav && !union.module.unistorage.disabled && ' +
+        '(viewItem == unistorage.baseView.custom || viewItem == unistorage.baseView.builtin)',
+      group: 'inline',
+    },
+  ],
+};
+const LOGICAL_MAP_ACTIONS = new Map([
+  ['unimap.deleteMap', { title: '从逻辑视图移除引用…', icon: '$(remove)' }],
+  ['unimap.deleteFolder', { title: '移除空的逻辑文件夹…', icon: '$(remove)' }],
+  ['unimap.renameMap', { title: '修改引用的显示名称…' }],
+  ['unimap.renameFolder', { title: '修改文件夹的显示名称…' }],
+  ['unimap.selectForMove', { title: '标记为逻辑移动源' }],
+  ['unimap.moveToTargetFolder', { title: '在逻辑视图中移动到此处' }],
+  ['unimap.cancelMove', { title: 'UniMap: 取消逻辑移动标记' }],
+]);
+const ORIGINAL_MAP_ACTIONS = new Set([
+  'unimap.newMap', 'unimap.newMapInFolder', 'unimap.newDiagram', 'unimap.duplicateMap',
+  'unimap.convertMapToFolder', 'unimap.convertFolderToMap', 'unimap.importMap',
+]);
+
+function withUniMapStorageViews(contributions) {
+  const commands = Array.isArray(contributions.commands) ? contributions.commands : [];
+  const menus = { ...contributions.menus };
+  for (const [location, items] of Object.entries(UNIMAP_STORAGE_MENUS)) {
+    menus[location] = [...(Array.isArray(menus[location]) ? menus[location] : []), ...items];
+  }
+  return {
+    ...contributions,
+    commands: [
+      ...commands.map(cmd => LOGICAL_MAP_ACTIONS.has(cmd?.command)
+        ? { ...cmd, ...LOGICAL_MAP_ACTIONS.get(cmd.command) } : cmd),
+      ...UNIMAP_STORAGE_COMMANDS,
+    ],
+    menus,
+  };
+}
+
 function isReservedVscodeBuiltinCommand(commandId) {
   if (typeof commandId !== 'string' || !commandId) return false;
   return (
@@ -168,6 +218,16 @@ export function composeWhenClause(originalWhen, moduleId) {
     return `${gate} && (${trimmed})`;
   }
   return `${gate} && ${trimmed}`;
+}
+
+function commandWhenClause(originalWhen, moduleId, command) {
+  const when = composeWhenClause(originalWhen, moduleId);
+  if (moduleId !== 'unimap' || when === 'false') return when;
+  if (LOGICAL_MAP_ACTIONS.has(command) || command === 'unimap.restoreStorageRef') {
+    return `${when} && unimap.storageViewActive`;
+  }
+  if (ORIGINAL_MAP_ACTIONS.has(command)) return `${when} && !unimap.storageViewActive`;
+  return when;
 }
 
 export function normalizeWhenForConflict(rawWhen) {
@@ -723,7 +783,8 @@ export function validateAndSynthesizeManifest(options = {}) {
 
   for (const mod of loadedModules) {
     const { dirName, moduleDirAbs, moduleId, nlsBundles, pkg } = mod;
-    const c = isPlainObject(pkg.contributes) ? pkg.contributes : {};
+    const source = isPlainObject(pkg.contributes) ? pkg.contributes : {};
+    const c = moduleId === 'unimap' ? withUniMapStorageViews(source) : source;
     const defaultNls = nlsBundles['package.nls.json'] || null;
     const invPkg = inventoryPkgByModule.get(moduleId);
 
@@ -1197,7 +1258,7 @@ export function validateAndSynthesizeManifest(options = {}) {
           if (hasSubmenu) outItem.submenu = item.submenu;
           if (item.alt !== undefined) outItem.alt = item.alt;
           if (item.group !== undefined) outItem.group = item.group;
-          outItem.when = composeWhenClause(item.when, moduleId);
+          outItem.when = commandWhenClause(item.when, moduleId, item.command);
 
           if (loc === 'commandPalette' && hasCmd) {
             modCommandPaletteOverrides.set(item.command, outItem);
@@ -1270,7 +1331,7 @@ export function validateAndSynthesizeManifest(options = {}) {
       if (kb.mac !== undefined) outKb.mac = kb.mac;
       if (kb.win !== undefined) outKb.win = kb.win;
       if (kb.linux !== undefined) outKb.linux = kb.linux;
-      outKb.when = composeWhenClause(kb.when, moduleId);
+      outKb.when = commandWhenClause(kb.when, moduleId, kb.command);
       if (kb.args !== undefined) outKb.args = kb.args;
 
       modKeybindings.push(kb.command);
@@ -1753,7 +1814,7 @@ export function validateAndSynthesizeManifest(options = {}) {
     if (!owner) continue;
     synthesizedMenus.commandPalette.push({
       command: cmd.command,
-      when: `!${getModuleDisabledContextKey(owner.moduleId)}`,
+      when: commandWhenClause(undefined, owner.moduleId, cmd.command),
     });
     synthesizedCommandPaletteGates += 1;
   }
@@ -1916,6 +1977,9 @@ export function validateAndSynthesizeManifest(options = {}) {
   // Keep the legacy inventory immutable. Only exempt the specific command
   // and menu entries it used to own. Unexpected removals still fail the build.
   const retiredCounts = { commands: 0, menuItems: 0 };
+  const singleHostCounts = loadedModules.some(m => m.moduleId === 'unimap')
+    ? { commands: UNIMAP_STORAGE_COMMANDS.length, menuItems: Object.values(UNIMAP_STORAGE_MENUS).flat().length }
+    : { commands: 0, menuItems: 0 };
   if (expectedCounts) {
     for (const [moduleId, pkg] of inventoryPkgByModule) {
       const removed = entry => retiredCommand(moduleId, entry.command);
@@ -1923,12 +1987,13 @@ export function validateAndSynthesizeManifest(options = {}) {
       retiredCounts.commands += (c.commands || []).filter(removed).length;
       retiredCounts.menuItems += Object.values(c.menus || {}).flat().filter(removed).length;
     }
-    expectedCounts.commands -= retiredCounts.commands;
-    expectedCounts.menuItems -= retiredCounts.menuItems;
+    expectedCounts.commands += singleHostCounts.commands - retiredCounts.commands;
+    expectedCounts.menuItems += singleHostCounts.menuItems - retiredCounts.menuItems;
   }
   const reconciliation = {
     actualCounts,
     retiredCounts,
+    singleHostCounts,
     expectedCounts,
     synthesizedCommandPaletteGates,
     totalMenuItemsWithPaletteGates: sourceMenuItemCount + synthesizedCommandPaletteGates,

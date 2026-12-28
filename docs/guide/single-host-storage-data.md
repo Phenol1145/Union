@@ -6,6 +6,8 @@ In Union 2.1's single-host VS Code extension (`union.union`), **UniStorage** (`u
 
 Neither module runs at empty-window startup (`loadCount === 0`); each activates lazily on its commands, views, custom editors, or languages and disposes all panels, gateway clients, keybindings, and command registrations on disable.
 
+For per-view map folders, display names and safe saves, see [用 UniStorage 视图整理 UniMap 导图](./unistorage-vfs.md).
+
 ## 2. Command Ownership & Host Capability Coordination
 
 Instead of probing `vscode.extensions.getExtension('union.unidata')` (which fails inside `union.union` because both modules live in one host), command ownership for the 10 shared `unidataset.*` commands is coordinated through the host capability table (`union.capabilities`) and `union.commands` (`ModuleCapabilityRegistry`):

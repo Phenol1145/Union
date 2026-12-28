@@ -2621,7 +2621,7 @@ export interface StorageApi {
     ensure(params?: StorageZonesParams): Promise<StorageZonesSnapshot>;
   };
   views: {
-    list(): Promise<{ views: StorageBaseView[] }>;
+    list(): Promise<{ views: StorageBaseView[]; vaultScope?: string }>;
     get(params: { id: string }): Promise<{ view: StorageBaseView | null }>;
     upsert(params: { view: StorageBaseViewUpsertInput }): Promise<{ view: StorageBaseView }>;
     delete(params: { id: string }): Promise<{ ok: boolean; id: string }>;

@@ -1,6 +1,7 @@
 /**
  * UniStorage 空间与分区管理子模块
  */
+export { StorageVfsStore, type VfsEntry, type VfsSnapshot, type VfsAction, type VfsResource } from './vfs.js';
 export {
   CANONICAL_MATERIAL_TYPE_ZONES,
   CANONICAL_PLUGIN_ZONES,

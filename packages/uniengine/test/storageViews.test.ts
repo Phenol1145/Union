@@ -19,6 +19,7 @@ import {
   queryBaseView,
   serializeUsv,
   validateUsv,
+  type StorageBaseViewUpsertInput,
   type StorageEntryRecord,
   type UniStorageViewFileV1,
 } from '../dist/storage/index.js';
@@ -350,6 +351,80 @@ describe('UniStorage Base Views & Sidecar Meta — 物理唯一 ID、逻辑视�
     } finally {
       await gateway.dispose();
       await fs.rm(base, { recursive: true, force: true });
+    }
+  });
+
+  it('普通 .usv 保留插件、可写根与引用，旧客户端更新和新库首次读取均不丢失配置', async () => {
+    const workspaceRoot = await makeTempBase('uni-storage-usv-bindings-');
+    const db = new DbKernel({ path: ':memory:' });
+    const db2 = new DbKernel({ path: ':memory:' });
+    try {
+      const store = new StorageViewsStore(db, { workspaceRoot });
+      const input: StorageBaseViewUpsertInput = {
+        id: 'linked', name: '项目', source: { spaces: ['workspace'] }, layout: 'list',
+      };
+      const file = path.join(workspaceRoot, 'UniMaterials', 'linked.usv');
+      const bindings = {
+        plugin: 'unimap',
+        writableRoots: ['Maps', 'Notes'],
+        pins: [
+          { physicalId: 'workspace://Shared/A.um', access: 'ro' as const, label: '共用', addedAt: 10 },
+          { physicalId: 'workspace://Maps/B.um', access: 'rw' as const, relPath: 'Maps/B.um',
+            absPath: path.join(workspaceRoot, 'Maps', 'B.um') },
+        ],
+      };
+      const check = (view: StorageBaseViewUpsertInput | null | undefined) => {
+        assert.equal(view?.plugin, bindings.plugin);
+        assert.deepEqual(view?.writableRoots, bindings.writableRoots);
+        assert.deepEqual(view?.pins, bindings.pins);
+      };
+      check(store.upsertView({ ...input, ...bindings }));
+      check(parseUsv(await fs.readFile(file, 'utf8')));
+      check(new StorageViewsStore(db).getView(input.id));
+
+      // 旧客户端可能在首次 list/get 之前就保存，数据库尚未索引磁盘视图。
+      const fresh = new StorageViewsStore(db2, { workspaceRoot });
+      check(fresh.upsertView({ ...input, name: '改名' }));
+      check(fresh.listViews().find(v => v.id === input.id));
+      check(parseUsv(await fs.readFile(file, 'utf8')));
+      check(store.getView(input.id));
+
+      // 外部修改后按最新磁盘内容更新，显式空数组用于撤销先前的配置。
+      const edited = { ...bindings, plugin: 'unidit', writableRoots: ['Other'], pins: [bindings.pins[0]] };
+      await fs.writeFile(file, serializeUsv({ ...input, ...edited, createdAt: 1, updatedAt: 2 }));
+      const updated = fresh.upsertView({ ...input, name: '再改名' });
+      assert.equal(updated.plugin, edited.plugin);
+      assert.deepEqual(updated.writableRoots, edited.writableRoots);
+      assert.deepEqual(updated.pins, edited.pins);
+      fresh.upsertView({ ...input, pins: [], writableRoots: [] });
+      const cleared = new StorageViewsStore(db, { workspaceRoot }).getView(input.id);
+      assert.equal(cleared?.plugin, edited.plugin);
+      assert.deepEqual(cleared?.pins, []);
+      assert.deepEqual(cleared?.writableRoots, []);
+    } finally {
+      db.close();
+      db2.close();
+      await fs.rm(workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('视图写入校验插件、可写根和引用访问模式，错误输入不覆盖已有引用', () => {
+    const db = new DbKernel({ path: ':memory:' });
+    try {
+      const store = new StorageViewsStore(db);
+      const input: StorageBaseViewUpsertInput = {
+        id: 'linked', name: '项目', source: { spaces: ['workspace'] }, layout: 'list',
+        pins: [{ physicalId: 'workspace://Maps/A.um', access: 'ro' }],
+      };
+      store.upsertView(input);
+      assert.throws(() => store.upsertView({ ...input, plugin: ' ' }), /plugin/);
+      assert.throws(() => store.upsertView({ ...input, writableRoots: [''] }), /writableRoots/);
+      assert.throws(() => store.upsertView({
+        ...input, pins: [{ physicalId: 'workspace://Maps/A.um', access: 'unknown' as 'rw' }],
+      }), /pins/);
+      assert.deepEqual(store.getView(input.id)?.pins, input.pins);
+    } finally {
+      db.close();
     }
   });
 

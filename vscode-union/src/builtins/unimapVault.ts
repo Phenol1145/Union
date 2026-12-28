@@ -1,7 +1,7 @@
 import type * as vscode from 'vscode'
 import type { GatewayRemoteClient, VaultListEntry } from '@uni/gateway-client'
 import { createMindMapDocument, createMindMapNode, serializeUmFile } from '../../../packages/unimap-engine/dist/index.js'
-import { currentRoot, mapFile, safePath, scopeOf } from './unimapVaultFs.js'
+import { currentRoot, mapFile, mapUri, safePath, scopeOf } from './unimapVaultFs.js'
 
 type Entry = Pick<VaultListEntry, 'kind' | 'path'> & { scope: string }
 const mermaid = /\.(mmd|mermaid)$/i
@@ -71,9 +71,9 @@ export function createMapTree(
     }
   }
 
-  async function open(file: string, scope: string) {
+  async function open(file: string, scope: string, resourceId?: string) {
     if (!safePath(file) || !mapFile.test(file)) throw new Error('请选择资料库内的导图或 Mermaid 文件。')
-    const target = uri(file, scope)
+    const target = mapUri(code, file, scope, resourceId)
     await code.commands.executeCommand('vscode.openWith', target,
       mermaid.test(file) ? 'unimap.mermaidEditor' : 'unimap.editor')
     return { ok: true, uri: target.toString() }
@@ -172,5 +172,5 @@ export function createMapTree(
       return { ok: false, reason: created ? 'OPEN_FAILED' : 'VAULT_OPERATION_FAILED' }
     }
   }
-  return { children, run }
+  return { children, run, open }
 }

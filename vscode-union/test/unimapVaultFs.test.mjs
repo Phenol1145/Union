@@ -175,3 +175,95 @@ test('falls back only when server.info lacks a root or method, never after netwo
   }
   assert.equal(state.requests,calls)
 })
+
+const resourceId = '10000000-0000-4000-8000-000000000001'
+function resourceFixture(t) {
+  const f = fixture(t)
+  const {files,state,client,vault} = f
+  const file = '主题/导图.um'
+  const original = uri(file, state.root)
+  const ref = original.with({query:original.query + '&resource=' + resourceId})
+  const rpc = []
+  for (const method of ['listEntries','readText','writeText']) {
+    vault[method] = async () => assert.fail('resource editor must never use vault.' + method)
+  }
+  client.call = async (ns,method,params) => {
+    assert.equal(ns,'storage.vfs')
+    assert.equal(params.expectedVaultRoot,state.root)
+    assert.equal(params.file,file)
+    rpc.push({method,params})
+    if (state.error) throw failed(state.error)
+    if (params.resourceId !== resourceId) throw failed('CONFLICT')
+    const text = files.get(file)
+    if (method === 'read') return {file,text,hash:hash(text)}
+    assert.equal(method,'write')
+    if (params.expectedHash !== hash(text)) throw failed('CONFLICT')
+    files.set(file,params.text)
+    return {file,hash:hash(params.text)}
+  }
+  return {...f,file,ref,rpc}
+}
+
+test('resource stat never supplies or replaces the edit baseline, successful saves advance it', async t=>{
+  const {provider:p,ref,file,rpc,files,state} = resourceFixture(t)
+  const original = files.get(file)
+  const first = await p.stat(ref)
+  assert.equal(first.size,Buffer.byteLength(original))
+  await assert.rejects(p.writeFile(ref,Buffer.from('no baseline'),replace),{code:'Unavailable'})
+  assert.deepEqual(rpc.map(r=>r.method),['read'])
+  assert.equal(Buffer.from(await p.readFile(ref)).toString(),original)
+  await assert.rejects(p.writeFile(ref,Buffer.from('new'),create),{code:'FileExists'})
+  for (const text of ['初稿','修订稿']) {
+    const before = files.get(file)
+    await p.writeFile(ref,Buffer.from(text),replace)
+    assert.deepEqual(rpc.at(-1).params,{file,resourceId,text,expectedHash:hash(before),expectedVaultRoot:state.root})
+  }
+  files.set(file,'外部修订')
+  assert.ok((await p.stat(ref)).mtime > first.mtime)
+  await assert.rejects(p.writeFile(ref,Buffer.from('过期版本'),replace),{code:'Unavailable'})
+  assert.equal(rpc.at(-1).params.expectedHash,hash('修订稿'))
+  assert.equal(files.get(file),'外部修订')
+  await p.readFile(ref)
+  await p.writeFile(ref,Buffer.from('合并后'),replace)
+  assert.equal(files.get(file),'合并后')
+  assert.equal(state.refreshed,3)
+})
+
+test('resource identity rejects malformed queries and never falls back after service or binding errors', async t=>{
+  const {provider:p,ref,state,rpc,client} = resourceFixture(t)
+  for (const query of ['resource='+resourceId,ref.query+'&extra=true',ref.query+'&resource='+resourceId,
+    ref.query.slice(0,-1),ref.query.replace('resource=', 'resource=../')]) {
+    await assert.rejects(p.readFile(ref.with({query})),{code:'NoPermissions'})
+  }
+  await assert.rejects(p.stat(ref.with({path:'/other.txt'})),{code:'NoPermissions'})
+  await assert.rejects(p.readDirectory(ref),{code:'FileNotADirectory'})
+  assert.equal(rpc.length,0)
+  await p.readFile(ref)
+  state.error='CONFLICT'
+  await assert.rejects(p.readFile(ref),{code:'Unavailable'})
+  await assert.rejects(p.writeFile(ref,Buffer.from('wrong'),replace),{code:'Unavailable'})
+  state.error='METHOD_NOT_FOUND'
+  await assert.rejects(p.writeFile(ref,Buffer.from('missing RPC'),replace),{code:'Unavailable'})
+  const count=rpc.length
+  client.currentServerUrl='http://127.0.0.1:2'
+  await assert.rejects(p.writeFile(ref,Buffer.from('server switch'),replace),{code:'NoPermissions'})
+  state.root='/different'
+  await assert.rejects(p.readFile(ref),{code:'NoPermissions'})
+  assert.equal(rpc.length,count)
+})
+
+test('watching a resource preserves its query and ignores unrelated files, reads and stale vault events',async t=>{
+  const {provider:p,ref,file,emit,events,state} = resourceFixture(t)
+  p.watch(ref,{recursive:true,excludes:[]})
+  await p.readFile(ref)
+  await p.writeFile(ref,Buffer.from('new'),replace)
+  const notify = (method,path=file) => emit({type:'rpc',ns:'storage.vfs',ok:true,method,detail:{file:path}})
+  notify('read')
+  notify('write','unrelated.um')
+  notify('write')
+  notify('change')
+  assert.equal(state.refreshed,4)
+  emit({type:'vault-switched',payload:{root:'/other'}})
+  notify('write')
+  assert.deepEqual(events.map(e=>[e.type,e.uri.query,e.uri.path]),Array(2).fill([1,ref.query,ref.path]))
+})

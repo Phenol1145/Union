@@ -187,13 +187,13 @@ test('positive: synthesizes all 18 modules and accounts for the retired Vault in
     m.command === retired || m.when?.includes('unidataset.sortFolder')));
   assert.deepEqual(first.reconciliation.retiredCounts, { commands: 1, menuItems: 2 });
   assert.deepEqual(first.reconciliation.actualCounts, {
-    commands: 351,
+    commands: 353,
     configurationProperties: 61,
     customEditors: 8,
     grammars: 11,
     keybindings: 86,
     languages: 14,
-    menuItems: 338,
+    menuItems: 340,
     submenus: 1,
     uniqueGrammarScopeNames: 10,
     viewContainers: 23,
@@ -202,8 +202,8 @@ test('positive: synthesizes all 18 modules and accounts for the retired Vault in
   for (const [k, delta] of Object.entries(first.reconciliation.deltas)) {
     assert.equal(delta, 0, `Expected zero inventory delta for ${k}`);
   }
-  assert.equal(first.reconciliation.synthesizedCommandPaletteGates, 327);
-  assert.equal(first.reconciliation.totalMenuItemsWithPaletteGates, 665);
+  assert.equal(first.reconciliation.synthesizedCommandPaletteGates, 329);
+  assert.equal(first.reconciliation.totalMenuItemsWithPaletteGates, 669);
 
   // No eager wildcard activation
   assert.equal(first.manifest.activationEvents.includes('*'), false);
@@ -216,8 +216,8 @@ test('positive: synthesizes all 18 modules and accounts for the retired Vault in
   assert.ok(first.manifest.activationEvents.includes('onFileSystem:unimap-vault'));
 
   // Provenance covers every single contribution 1:1
-  assert.equal(first.provenance.commands.length, 351);
-  assert.equal(first.provenance.menus.length, 338);
+  assert.equal(first.provenance.commands.length, 353);
+  assert.equal(first.provenance.menus.length, 340);
   assert.equal(first.provenance.keybindings.length, 86);
   assert.equal(first.provenance.views.length, 33);
   assert.equal(first.provenance.viewContainers.length, 23);
@@ -238,6 +238,57 @@ test('positive: synthesizes all 18 modules and accounts for the retired Vault in
   assert.equal(Array.isArray(legacyUnionPkg.extensionPack), true);
   assert.equal(legacyUnionPkg.extensionPack.length, 13);
   assert.equal(legacyUnionPkg.main, undefined);
+});
+
+test('single-host UniMap can choose a UniStorage view and only edits references in logical mode', () => {
+  const result = synthesizeManifest({ repoRoot: REPO_ROOT });
+  const { commands, menus, keybindings } = result.manifest.contributes;
+  const byId = new Map(commands.map(cmd => [cmd.command, cmd]));
+  const unimap = result.moduleRegistry.find(m => m.moduleId === 'unimap');
+  const select = 'unimap.selectStorageView';
+  const restore = 'unimap.restoreStorageRef';
+  for (const id of [select, restore]) {
+    assert.equal(result.commandOwnership[id]?.moduleId, 'unimap');
+    assert.ok(unimap.commands.includes(id));
+    assert.ok(unimap.activationTriggers.includes('command:' + id));
+    assert.ok(result.manifest.activationEvents.includes('onCommand:' + id));
+  }
+  assert.deepEqual(byId.get(select), { command: select, title: 'UniMap: 选择 UniStorage 逻辑视图', icon: '$(list-tree)' });
+  assert.equal(byId.get(restore).title, 'UniMap: 恢复已移出的引用');
+  const title = menus['view/title'].find(m => m.command === select);
+  assert.equal(title.group, 'navigation@0');
+  assert.equal(title.when, '!union.module.unimap.disabled && view == unimap.maps');
+  const items = menus['view/item/context'];
+  const inline = items.find(m => m.command === select);
+  assert.equal(inline.group, 'inline');
+  assert.ok(inline.when.includes('!union.module.unimap.disabled'));
+  assert.ok(inline.when.includes('!union.module.unistorage.disabled'));
+  assert.ok(inline.when.includes('view == unistorage.nav'));
+  assert.ok(inline.when.includes('(viewItem == unistorage.baseView.custom || viewItem == unistorage.baseView.builtin)'));
+
+  const palette = new Map(menus.commandPalette.map(m => [m.command, m.when]));
+  assert.equal(palette.get(restore), '!union.module.unimap.disabled && unimap.storageViewActive');
+  for (const id of ['deleteMap', 'deleteFolder', 'renameMap', 'renameFolder', 'selectForMove', 'moveToTargetFolder']) {
+    const command = 'unimap.' + id;
+    const actions = items.filter(m => m.command === command);
+    assert.ok(actions.length);
+    for (const action of [...actions, ...keybindings.filter(k => k.command === command)]) {
+      assert.match(action.when, /&& unimap\.storageViewActive\b/);
+      if (id === 'moveToTargetFolder') assert.match(action.when, /unimap\.hasMoveSource/);
+    }
+    assert.match(palette.get(command), /&& unimap\.storageViewActive\b/);
+    if (id.startsWith('delete')) {
+      assert.match(byId.get(command).title, /移出|移除/);
+      assert.notEqual(byId.get(command).icon, '$(trash)');
+    }
+    if (id.startsWith('rename')) assert.match(byId.get(command).title, /显示名称/);
+  }
+  for (const action of [...items, ...menus['view/title']]) {
+    if (['unimap.newMap', 'unimap.newMapInFolder', 'unimap.newDiagram'].includes(action.command)) {
+      assert.match(action.when, /!unimap\.storageViewActive/);
+    }
+    if (action.command === 'unimap.newFolder') assert.doesNotMatch(action.when, /storageViewActive/);
+  }
 });
 
 test('positive: rewrites colliding relative asset paths per-module and records legal sharing', () => {
@@ -371,7 +422,7 @@ test('positive: CLI check & write --stage-assets succeed on real repo into isola
     const parsed = JSON.parse(writeRes.stdout);
     assert.equal(parsed.ok, true);
     assert.equal(parsed.moduleCount, 18);
-    assert.equal(parsed.reconciliation.actualCounts.commands, 351);
+    assert.equal(parsed.reconciliation.actualCounts.commands, 353);
 
     const checkRes = spawnSync(process.execPath, [BUILD_CLI, '--check', '--out', outDir, '--json'], {
       cwd: REPO_ROOT,

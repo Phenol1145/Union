@@ -14,6 +14,7 @@
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { StorageVfsStore } from './vfs.js';
 import type { IDbKernel } from '../kernels/index.js';
 import type { MaterialItemRecord, MaterialsSubengine } from '../materials/index.js';
 import {
@@ -233,6 +234,8 @@ export interface StorageBaseViewQueryOptions {
   limit?: number;
   maxFiles?: number;
   maxDepth?: number;
+  /** Filter before collecting metadata or descending into a directory. */
+  acceptEntry?: (relative: string, entry: fs.Dirent) => boolean;
 }
 
 export interface StorageBaseViewQueryResult {
@@ -266,6 +269,7 @@ CREATE TABLE IF NOT EXISTS storage_views (
   forms_json TEXT,
   active_form_id TEXT,
   file_path TEXT,
+  bindings_json TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 )
@@ -290,6 +294,7 @@ interface RawStorageViewRow {
   forms_json: string | null;
   active_form_id: string | null;
   file_path: string | null;
+  bindings_json: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -758,31 +763,9 @@ function legacyFilterToFilterGroup(filter: StorageBaseViewFilter | undefined): B
   return { combinator: 'and', rules };
 }
 
-/**
- * 校验任意解析后的对象是否符合标准 `.usv`（`UniStorageViewFileV1`）规范。
- */
-export function validateUsv(doc: unknown): UsvValidationResult {
-  const errors: string[] = [];
-  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
-    return { ok: false, errors: ['document must be a JSON object'] };
-  }
-  const obj = doc as Record<string, unknown>;
+type ViewBindings = Pick<StorageBaseView, 'plugin' | 'writableRoots' | 'pins'>;
 
-  if (obj.kind !== USV_KIND) {
-    errors.push(`kind must be "${USV_KIND}"`);
-  }
-  if (obj.version !== USV_VERSION) {
-    errors.push(`version must be ${USV_VERSION}`);
-  }
-  if (typeof obj.id !== 'string' || !STORAGE_VIEW_ID_RE.test(obj.id.trim())) {
-    errors.push('id must be a non-empty string matching ^[a-z0-9][a-z0-9-]*$');
-  }
-  if (typeof obj.name !== 'string' || obj.name.trim().length === 0) {
-    errors.push('name must be a non-empty string');
-  }
-  if (obj.description !== undefined && typeof obj.description !== 'string') {
-    errors.push('description must be a string when provided');
-  }
+function validateViewBindings(obj: Partial<Record<keyof ViewBindings, unknown>>, errors: string[]): void {
   if (obj.plugin !== undefined && (typeof obj.plugin !== 'string' || obj.plugin.trim().length === 0)) {
     errors.push('plugin must be a non-empty string when provided');
   }
@@ -826,6 +809,58 @@ export function validateUsv(doc: unknown): UsvValidationResult {
       }
     }
   }
+}
+
+function normalizeViewBindings(input: ViewBindings, existing?: ViewBindings): ViewBindings {
+  const errors: string[] = [];
+  validateViewBindings(input, errors);
+  if (errors.length) throw new Error(errors.join('; '));
+  // Older clients send no binding fields. Empty arrays are explicit revocations.
+  const plugin = input.plugin ?? existing?.plugin;
+  const roots = input.writableRoots ?? existing?.writableRoots;
+  const pins = input.pins ?? existing?.pins;
+  const bindings: ViewBindings = {};
+  if (plugin !== undefined) bindings.plugin = plugin.trim();
+  if (roots !== undefined) bindings.writableRoots = roots.map(root => root.trim());
+  if (pins !== undefined) {
+    bindings.pins = pins.map(pin => ({
+      physicalId: pin.physicalId.trim(),
+      access: pin.access,
+      ...(pin.label !== undefined ? { label: pin.label } : {}),
+      ...(pin.absPath !== undefined ? { absPath: pin.absPath } : {}),
+      ...(pin.relPath !== undefined ? { relPath: pin.relPath } : {}),
+      ...(pin.addedAt !== undefined ? { addedAt: pin.addedAt } : {}),
+    }));
+  }
+  return bindings;
+}
+
+/**
+ * 校验任意解析后的对象是否符合标准 `.usv`（`UniStorageViewFileV1`）规范。
+ */
+export function validateUsv(doc: unknown): UsvValidationResult {
+  const errors: string[] = [];
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+    return { ok: false, errors: ['document must be a JSON object'] };
+  }
+  const obj = doc as Record<string, unknown>;
+
+  if (obj.kind !== USV_KIND) {
+    errors.push(`kind must be "${USV_KIND}"`);
+  }
+  if (obj.version !== USV_VERSION) {
+    errors.push(`version must be ${USV_VERSION}`);
+  }
+  if (typeof obj.id !== 'string' || !STORAGE_VIEW_ID_RE.test(obj.id.trim())) {
+    errors.push('id must be a non-empty string matching ^[a-z0-9][a-z0-9-]*$');
+  }
+  if (typeof obj.name !== 'string' || obj.name.trim().length === 0) {
+    errors.push('name must be a non-empty string');
+  }
+  if (obj.description !== undefined && typeof obj.description !== 'string') {
+    errors.push('description must be a string when provided');
+  }
+  validateViewBindings(obj, errors);
 
   // scope
   if (!obj.scope || typeof obj.scope !== 'object' || Array.isArray(obj.scope)) {
@@ -1042,31 +1077,13 @@ export function serializeUsv(view: StorageBaseView): string {
       ? view.updatedAt
       : Date.now();
 
-  const plugin = normalizeOptionalString(view.plugin);
-  const writableRoots =
-    Array.isArray(view.writableRoots) && view.writableRoots.length > 0
-      ? view.writableRoots.map((r) => r.trim()).filter(Boolean)
-      : undefined;
-  const pins = Array.isArray(view.pins)
-    ? view.pins.map((pin) => ({
-        physicalId: pin.physicalId,
-        access: pin.access === 'rw' ? ('rw' as const) : ('ro' as const),
-        ...(pin.label !== undefined ? { label: pin.label } : {}),
-        ...(pin.absPath !== undefined ? { absPath: pin.absPath } : {}),
-        ...(pin.relPath !== undefined ? { relPath: pin.relPath } : {}),
-        ...(pin.addedAt !== undefined ? { addedAt: pin.addedAt } : {}),
-      }))
-    : undefined;
-
   const doc: UniStorageViewFileV1 = {
     kind: USV_KIND,
     version: USV_VERSION,
     id,
     name,
     ...(description !== undefined ? { description } : {}),
-    ...(plugin !== undefined ? { plugin } : {}),
-    ...(writableRoots !== undefined ? { writableRoots } : {}),
-    ...(pins !== undefined ? { pins } : {}),
+    ...normalizeViewBindings(view),
     scope,
     filter,
     forms,
@@ -1146,24 +1163,7 @@ export function parseUsv(raw: string, fallbackId?: string): StorageBaseView {
     updatedAt: doc.updatedAt,
   };
   if (description !== undefined) view.description = description;
-  if (typeof doc.plugin === 'string' && doc.plugin.trim()) {
-    view.plugin = doc.plugin.trim();
-  }
-  if (Array.isArray(doc.writableRoots)) {
-    view.writableRoots = doc.writableRoots.map((r) => r.trim()).filter(Boolean);
-  }
-  if (Array.isArray(doc.pins)) {
-    view.pins = doc.pins.map((pin) => ({
-      physicalId: pin.physicalId.trim(),
-      access: pin.access === 'rw' ? 'rw' : 'ro',
-      ...(typeof pin.label === 'string' ? { label: pin.label } : {}),
-      ...(typeof pin.absPath === 'string' ? { absPath: pin.absPath } : {}),
-      ...(typeof pin.relPath === 'string' ? { relPath: pin.relPath } : {}),
-      ...(typeof pin.addedAt === 'number' && Number.isFinite(pin.addedAt)
-        ? { addedAt: pin.addedAt }
-        : {}),
-    }));
-  }
+  Object.assign(view, normalizeViewBindings(doc));
   if (activeForm.columns !== undefined) view.columns = activeForm.columns;
   if (activeForm.groupBy !== undefined) view.groupBy = activeForm.groupBy;
   if (activeForm.sortBy !== undefined) view.sortBy = activeForm.sortBy;
@@ -1196,6 +1196,7 @@ export function normalizeAdHocBaseView(raw: unknown): StorageBaseView {
   const view: StorageBaseView = {
     id,
     name,
+    ...normalizeViewBindings(obj),
     source,
     layout,
     createdAt: typeof obj.createdAt === 'number' ? obj.createdAt : now,
@@ -1270,6 +1271,9 @@ export class StorageViewsStore {
     }
     if (!colNames.has('file_path')) {
       this.db.sqlExec('ALTER TABLE storage_views ADD COLUMN file_path TEXT');
+    }
+    if (!colNames.has('bindings_json')) {
+      this.db.sqlExec('ALTER TABLE storage_views ADD COLUMN bindings_json TEXT');
     }
     this.db.sqlExec(CREATE_STORAGE_VIEWS_INDEX_SQL);
   }
@@ -1358,12 +1362,13 @@ export class StorageViewsStore {
       return;
     }
 
+    const bindings = JSON.stringify(normalizeViewBindings(normalized));
     if (existingRows.length > 0) {
       this.db.sqlExec(
         `UPDATE storage_views
          SET name = ?, description = ?, builtin = 0, source_json = ?, filter_json = ?,
              filter_group_json = ?, layout = ?, columns_json = ?, group_by = ?, sort_by = ?,
-             forms_json = ?, active_form_id = ?, file_path = ?, updated_at = ?
+             forms_json = ?, active_form_id = ?, file_path = ?, bindings_json = ?, updated_at = ?
          WHERE id = ?`,
         [
           normalized.name,
@@ -1378,6 +1383,7 @@ export class StorageViewsStore {
           normalized.forms ? JSON.stringify(normalized.forms) : null,
           normalized.activeFormId ?? null,
           normalized.filePath ?? viewFileRelPath(normalized.id),
+          bindings,
           normalized.updatedAt,
           normalized.id,
         ]
@@ -1387,8 +1393,8 @@ export class StorageViewsStore {
         `INSERT INTO storage_views (
           id, name, description, builtin, source_json, filter_json, filter_group_json,
           layout, columns_json, group_by, sort_by, forms_json, active_form_id, file_path,
-          created_at, updated_at
-        ) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          bindings_json, created_at, updated_at
+        ) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           normalized.id,
           normalized.name,
@@ -1403,6 +1409,7 @@ export class StorageViewsStore {
           normalized.forms ? JSON.stringify(normalized.forms) : null,
           normalized.activeFormId ?? null,
           normalized.filePath ?? viewFileRelPath(normalized.id),
+          bindings,
           normalized.createdAt,
           normalized.updatedAt,
         ]
@@ -1589,6 +1596,7 @@ export class StorageViewsStore {
     const view: StorageBaseView = {
       id: row.id,
       name: row.name,
+      ...(row.bindings_json ? normalizeViewBindings(JSON.parse(row.bindings_json)) : {}),
       builtin: row.builtin === 1,
       source: parseJsonSafe<StorageBaseViewSource>(row.source_json, { spaces: [] }),
       layout: VALID_LAYOUTS.has(row.layout as BaseViewLayout)
@@ -1707,9 +1715,13 @@ export class StorageViewsStore {
     const forms = normalizeForms(input.forms);
     const activeFormId = normalizeOptionalString(input.activeFormId);
 
+    // The first request after a restart can be an edit from an older client.
+    // Read the current .usv before merging any omitted access settings.
+    this.syncDiskViewsToDb();
     const now = Date.now();
     const saved = this.db.transaction(() => {
       const existing = this.getViewFromDb(id);
+      const bindings = JSON.stringify(normalizeViewBindings(input, existing ?? undefined));
       const createdAt = existing?.createdAt ?? now;
       const builtin = existing?.builtin ? 1 : input.builtin ? 1 : 0;
       const filePath =
@@ -1720,7 +1732,7 @@ export class StorageViewsStore {
           `UPDATE storage_views
            SET name = ?, description = ?, builtin = ?, source_json = ?, filter_json = ?,
                filter_group_json = ?, layout = ?, columns_json = ?, group_by = ?, sort_by = ?,
-               forms_json = ?, active_form_id = ?, file_path = ?, updated_at = ?
+               forms_json = ?, active_form_id = ?, file_path = ?, bindings_json = ?, updated_at = ?
            WHERE id = ?`,
           [
             name,
@@ -1736,6 +1748,7 @@ export class StorageViewsStore {
             forms ? JSON.stringify(forms) : null,
             activeFormId ?? null,
             filePath,
+            bindings,
             now,
             id,
           ]
@@ -1745,8 +1758,8 @@ export class StorageViewsStore {
           `INSERT INTO storage_views (
             id, name, description, builtin, source_json, filter_json, filter_group_json,
             layout, columns_json, group_by, sort_by, forms_json, active_form_id, file_path,
-            created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            bindings_json, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             id,
             name,
@@ -1762,6 +1775,7 @@ export class StorageViewsStore {
             forms ? JSON.stringify(forms) : null,
             activeFormId ?? null,
             filePath,
+            bindings,
             createdAt,
             now,
           ]
@@ -1790,7 +1804,11 @@ export class StorageViewsStore {
     if (existing.builtin) {
       throw new Error(`deleteView: 不能删除内置视图 "${normalizedId}"`);
     }
-    const res = this.db.sqlExec('DELETE FROM storage_views WHERE id = ?', [normalizedId]);
+    const res = this.db.transaction(() => {
+      const result = this.db.sqlExec('DELETE FROM storage_views WHERE id = ?', [normalizedId]);
+      if (result.changes) new StorageVfsStore(this.db).removeView(normalizedId);
+      return result;
+    });
     if (this.workspaceRoot) {
       this.removeViewFile(normalizedId, existing.filePath);
     }
@@ -1890,7 +1908,8 @@ function walkPhysicalSpace(
   maxDepth: number,
   includeFolders: boolean,
   recordsByPhysicalId: Map<string, StorageEntryRecord>,
-  mountContext?: MountWalkContext
+  mountContext?: MountWalkContext,
+  acceptEntry?: StorageBaseViewQueryOptions['acceptEntry']
 ): void {
   let rootStat: fs.Stats;
   try {
@@ -1921,6 +1940,7 @@ function walkPhysicalSpace(
       const absEntry = path.join(current.absDir, entry.name);
       const relEntry = current.relDir ? `${current.relDir}/${entry.name}` : entry.name;
 
+      if (acceptEntry && !acceptEntry(relEntry, entry)) continue;
       let fileStat: fs.Stats | null = null;
       if (entry.isSymbolicLink()) {
         // 允许指向常规文件的符号链接（例如 UniPapers/zotero/papers.json），跳过目录符号链接避免环路
@@ -2565,12 +2585,14 @@ export function queryBaseView(
       maxFiles,
       maxDepth,
       includeFolders,
-      recordsByPhysicalId
+      recordsByPhysicalId,
+      undefined,
+      options?.acceptEntry
     );
     const walkedRoots = new Set<string>([defaultSpaceRoot]);
     for (const mount of userMounts) {
       if (recordsByPhysicalId.size >= maxFiles) break;
-      if (mount.role !== space || mount.builtin) continue;
+      if (mount.role !== space || mount.builtin || mount.enabled === false) continue;
       const resolvedMountRoot = path.resolve(mount.absPath);
       if (walkedRoots.has(resolvedMountRoot)) continue;
       walkedRoots.add(resolvedMountRoot);
@@ -2584,7 +2606,8 @@ export function queryBaseView(
         {
           mountId: mount.id,
           zoneSlug: mount.zoneSlug,
-        }
+        },
+        options?.acceptEntry
       );
     }
   }
@@ -2624,7 +2647,14 @@ export function queryBaseView(
     : null;
 
   const matched: StorageEntryRecord[] = [];
+  // Material and folder metadata can produce entries independently of the
+  // filesystem walk, including records without an explicit mountId.
+  const disabledMounts = new Set(userMounts.filter(m => !m.builtin && m.enabled === false).map(m => m.id));
   for (const rec of recordsByPhysicalId.values()) {
+    if (disabledMounts.size) {
+      const id = rec.mountId ?? /^[^:]+:\/\/mount\/([^/]+)(?:\/|$)/.exec(rec.physicalId)?.[1];
+      if (id && disabledMounts.has(id)) continue;
+    }
     if (
       matchesView(
         rec,

@@ -46,9 +46,11 @@ import {
 } from '../cards/index.js';
 import { UniDatabase } from '../db/index.js';
 import { UniVault, VaultRegistry } from '../vault/index.js';
+import { StorageVfsResources } from '../storage/vfsResources.js';
+import type { VfsAction } from '../storage/vfs.js';
 import { parseUmFile } from '../map/index.js';
 import { mountOfficeNamespace, UniOfficeService } from '../office/index.js';
-import { createEngineKernels, type EngineKernels } from '../kernels/index.js';
+import { computeSha256, createEngineKernels, type EngineKernels } from '../kernels/index.js';
 import {
   MaterialsStorageService,
   ProductExportService,
@@ -507,6 +509,7 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
   gateway.registerNamespace('storage.views', {
     list: async () => ({
       views: storageViewsStoreFor().listViews(),
+      vaultScope: 'vault=' + computeSha256(state.vault.root),
     }),
     get: async (p) => {
       if (typeof p.id !== 'string' || !p.id.trim()) {
@@ -1146,6 +1149,104 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
     return GatewayError.internal(msg);
   };
 
+  function validateMapText(file: string, text: unknown): asserts text is string {
+    if (!/\.(um|olook|mmd|mermaid)$/i.test(file)) {
+      throw GatewayError.invalidParams('`file` 仅支持 .um / .olook / .mmd / .mermaid 导图文件');
+    }
+    if (typeof text !== 'string' || !text.trim()) {
+      throw GatewayError.invalidParams('`text` 必须为非空字符串');
+    }
+    if (!/\.(mmd|mermaid)$/i.test(file)) {
+      try {
+        parseUmFile(text, file);
+      } catch (e) {
+        throw GatewayError.invalidParams(
+          `文本不是有效的 .um 内容（${e instanceof Error ? e.message : String(e)}）`
+        );
+      }
+    }
+  }
+
+  let vfsCache: { kernels: EngineKernels; resources: StorageVfsResources } | undefined;
+  const vfsFor = () => {
+    const kernels = kernelsFor();
+    if (vfsCache?.kernels !== kernels) vfsCache = { kernels, resources: new StorageVfsResources(kernels) };
+    return vfsCache.resources;
+  };
+
+  type VfsRequest = Record<string, unknown>;
+  const checkedVfs = (p: VfsRequest) => {
+    if (p.expectedVaultRoot !== state.vault.root || kernelsFor().vault.vaultRoot !== state.vault.root) {
+      throw GatewayError.conflict('当前资料库已切换，请重新选择视图');
+    }
+    return vfsFor();
+  };
+  const syncView = (p: VfsRequest) => {
+    const resources = checkedVfs(p);
+    if (typeof p.viewId !== 'string' || !p.viewId.trim()) throw GatewayError.invalidParams('请选择视图');
+    const view = storageViewsStoreFor().getView(p.viewId);
+    if (!view) throw GatewayError.notFound('UniStorage 视图不存在');
+    return resources.syncMaps(currentStorageRoots(), view, storageMetaStoreFor());
+  };
+  const readResource = (p: VfsRequest) => {
+    const resources = checkedVfs(p);
+    const file = normalizeInside(p.file, 'file');
+    if (p.file !== file || !/\.(um|olook|mmd|mermaid)$/i.test(file) ||
+        typeof p.resourceId !== 'string' || !resources.verified(file, p.resourceId)) {
+      throw GatewayError.conflict('导图原件已移走或被替换，请刷新后重新打开');
+    }
+    const text = kernelsFor().vault.readProjectionText(file);
+    if (text === null) throw GatewayError.conflict('导图原件已不存在');
+    return { file, text, hash: computeSha256(text) };
+  };
+
+  // Directory operations only update SQLite. Saving an open document uses its original
+  // resource binding independently of subsequent view changes, renames and unlinks.
+  gateway.registerNamespace('storage.vfs', {
+    list: async p => syncView(p),
+    resolve: async p => {
+      const entry = syncView(p).entries.find(item => item.kind === 'file' && item.id === p.id &&
+        item.resourceId === p.resourceId);
+      if (!entry) throw GatewayError.conflict('视图中的引用已变更，请刷新');
+      return entry;
+    },
+    change: async p => {
+      const { expectedRevision, action } = p;
+      if (typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision) ||
+          !action || typeof action !== 'object' || Array.isArray(action)) {
+        throw GatewayError.invalidParams('请提供视图版本和逻辑操作');
+      }
+      try {
+        const snapshot = syncView(p);
+        return vfsFor().tree.change(snapshot.viewId, expectedRevision, action as VfsAction);
+      } catch (error) {
+        if (error instanceof Error && 'code' in error) {
+          if (error.code === 'CONFLICT') throw GatewayError.conflict(error.message);
+          if (error.code === 'INVALID_PARAMS') throw GatewayError.invalidParams(error.message);
+          if (error.code === 'NOT_FOUND') throw GatewayError.notFound(error.message);
+        }
+        throw wrap(error);
+      }
+    },
+    read: async p => readResource(p),
+    write: async p => {
+      const { file, text: previous, hash } = readResource(p);
+      if (hash !== p.expectedHash) throw GatewayError.conflict('导图内容已变更，请先重新打开');
+      validateMapText(file, p.text);
+      try {
+        const saved = kernelsFor().vault.writeTextAtomic(file, p.text, previous);
+        vfsFor().saved(file, p.resourceId as string);
+        state.vault.suppressor.recordWrite(file, computeContentHash(p.text));
+        return { file, hash: saved.contentHash };
+      } catch (error) {
+        if (error instanceof Error && error.message.includes('投影目标已变更')) {
+          throw GatewayError.conflict('导图内容已变更，请先重新打开');
+        }
+        throw wrap(error);
+      }
+    },
+  });
+
   gateway.registerNamespace('vault', {
     listEntries: async (p) => {
       const dirRel = typeof p.dir === 'string' && p.dir.trim() ? normalizeInside(p.dir, 'dir') : '';
@@ -1233,21 +1334,7 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
      */
     writeText: async (p) => {
       const file = normalizeInside(p.file, 'file');
-      if (!/\.(um|olook|mmd|mermaid)$/i.test(file)) {
-        throw GatewayError.invalidParams('`file` 仅支持 .um / .olook / .mmd / .mermaid 导图文件');
-      }
-      if (typeof p.text !== 'string' || !p.text.trim()) {
-        throw GatewayError.invalidParams('`text` 必须为非空字符串');
-      }
-      if (!/\.(mmd|mermaid)$/i.test(file)) {
-        try {
-          parseUmFile(p.text, file);
-        } catch (e) {
-          throw GatewayError.invalidParams(
-            `文本不是有效的 .um 内容（${e instanceof Error ? e.message : String(e)}）`
-          );
-        }
-      }
+      validateMapText(file, p.text);
       const vault = state.vault;
       if (p.expectedVaultRoot !== undefined) {
         if (typeof p.expectedVaultRoot !== 'string' || !p.expectedVaultRoot.trim()) {
@@ -1264,7 +1351,8 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
       }
       const hash = computeContentHash(p.text);
       try {
-        if (p.create === false || p.overwrite === false) {
+        const boundResource = vfsFor().verified(file);
+        if (p.create === false || p.overwrite === false || boundResource) {
           // 同步检查并原子替换，避免两个新建请求在 await 期间都判定文件不存在。
           const kernel = kernelsFor().vault;
           if (kernel.vaultRoot !== vault.root) throw GatewayError.conflict('当前资料库已切换');
@@ -1272,6 +1360,7 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
           if (previous === null && p.create === false) throw GatewayError.notFound(`文件不存在: ${file}`);
           if (previous !== null && p.overwrite === false) throw GatewayError.conflict(`文件已存在: ${file}`);
           kernel.writeTextAtomic(file, p.text, previous);
+          if (boundResource) vfsFor().saved(file, boundResource);
           vault.suppressor.recordWrite(file, hash);
         } else {
           vault.suppressor.recordWrite(file, hash);

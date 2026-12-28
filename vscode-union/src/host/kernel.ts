@@ -175,6 +175,7 @@ export class SingleHostKernel {
   readonly #commandFallbacks = new Map<string, ResolvedCommandOwner[]>()
   readonly #reservedHostCommands = new Set<string>(RESERVED_HOST_COMMAND_IDS)
   #mapFs?: import('./types.js').VscodeFileSystemProxy
+  #mapDrop?: (source: unknown, target?: unknown) => Promise<unknown>
   readonly #treeRefresh = new Map<string, () => void>()
   readonly #treeSelection = new Map<string, () => unknown>()
   readonly #viewToOwner = new Map<string, { readonly shortId: string; readonly canonicalId: string; readonly type: 'tree' | 'webview' }>()
@@ -331,6 +332,13 @@ export class SingleHostKernel {
     }
 
     const uiFacade = Object.freeze({
+      getMapView: () => this.#adapter.workspaceState.get('union.unimap.logicalView'),
+      setMapView: (value?: { viewId: string; scope: string }) =>
+        this.#adapter.workspaceState.update('union.unimap.logicalView', value),
+      bindMapDrop: (drop: (source: unknown, target?: unknown) => Promise<unknown>) => {
+        this.#mapDrop = drop
+        return { dispose: () => { if (this.#mapDrop === drop) this.#mapDrop = undefined } }
+      },
       bindMapFileSystem: (provider: import('vscode').FileSystemProvider) => this.#mapFs?.bind(provider),
       refreshTreeView: (id: string) => this.#treeRefresh.get(id)?.(),
       selectedTreeItem: (id: string) => this.#treeSelection.get(id)?.(),
@@ -595,7 +603,12 @@ export class SingleHostKernel {
         }
 
         if (this.#adapter.createTreeView) {
-          const tv = this.#adapter.createTreeView(viewId, { treeDataProvider: treeProvider })
+          const tv = this.#adapter.createTreeView(viewId, {
+            treeDataProvider: treeProvider,
+            drop: viewId === 'unimap.maps'
+              ? async (source, target) => this.#mapDrop?.(source, target)
+              : undefined,
+          })
           this.#treeSelection.set(viewId, () => tv.selection?.[0])
           this.#disposables.push(tv)
           this.#disposables.push(
