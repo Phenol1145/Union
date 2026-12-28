@@ -48,6 +48,7 @@ type Instance = {
   id: string; label: string; typeId: string; preview: string; reason: string;
   valueType?: Slot['valueType'];
   suggestions?: TemplateField[];
+  shape?: { role: string; targetType?: string; valueType?: string }[];
 };
 
 /** Only the trusted host issues grants. Do not query a graph or accept a scope from the RPC client. */
@@ -72,6 +73,15 @@ export function instancesFor(workspace: string, scope?: EditorScope): Instance[]
         preview: JSON.stringify(snapshot.content, (key, value) => key === 'workspace' ? undefined : value).slice(0, 1024),
         reason: '已授权的 ' + schema.id + ' @' + schema.revision + '，实例修订 ' + pin.revision,
       };
+      // Only summarize complete authorized records. Never infer a shape from a truncated preview.
+      if (snapshot.content.kind === 'record' && snapshot.content.fields.length <= 4096) {
+        item.shape = snapshot.content.fields.map(({ roleId, input }) => ({
+          role: roleId,
+          ...(input.kind === 'value' && { valueType: input.type }),
+          ...(input.kind === 'record' && { targetType: input.schema.id }),
+          ...(input.kind === 'block' && { targetType: input.block.kind }),
+        }));
+      }
       if (schema.id === 'Torsion' && schema.revision === '1') {
         item.suggestions = proposeType([snapshot]).roles.map(({ roleId, samples, optional }) => {
           const value = samples[0][0];

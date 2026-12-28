@@ -1,7 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { isDeepStrictEqual } from 'node:util'
 import type { SubpluginApi } from '@uni/subplugin-sdk'
 import { listAllMacros, normalizeMacroPrefix, removeCustomMacroKey } from '../../../vscode-unidit/src/ghost/macroRegistry'
 import {
@@ -30,7 +29,8 @@ import type {
   VscodeDisposable,
   VscodeWebviewPanelLike,
 } from '../host/types.js'
-import type { TypeDraftPayload, TypeSessionEvent } from '../services/typeEditorService.js'
+import { prepareRecompile } from './typeCompilation.js'
+import type { CompileDraft, TypeDraftPayload, TypeSessionEvent } from '../services/typeEditorService.js'
 import {
   FrontendServiceError,
   type CommandForwardResult,
@@ -106,8 +106,12 @@ interface TypeEditorFacade {
     readonly version: number
     readonly revision?: string
   }): DraftRecord<TypeDraftPayload>
+  generations(): Record<string, number>
+  listDrafts(): Array<TypeDraftPayload & { draftVersion: number }>
   getDraft(typeId: string): DraftRecord<TypeDraftPayload> | undefined
   saveType(input: {
+    readonly compile?: CompileDraft
+    readonly submission?: { version: number; entry: TypeSchema; revision?: string }
     readonly typeId: string
     readonly panelId?: string
     readonly retry?: boolean
@@ -309,19 +313,6 @@ export async function setup(api: SubpluginApi): Promise<void> {
     return snap
   }
 
-  const buildDraftListForInit = (catalog: TypeCatalogSnapshot) => {
-    const ids = new Set<string>(catalog.types.map(t => t.id))
-    if (activeSelection.typeId) ids.add(activeSelection.typeId)
-    const out: Array<TypeDraftPayload & { draftVersion: number }> = []
-    for (const id of ids) {
-      const rec = typeEditor.getDraft(id)
-      if (rec) {
-        out.push({ ...rec.payload, draftVersion: rec.draftVersion })
-      }
-    }
-    return out
-  }
-
   const postToPanel = (message: unknown): void => {
     if (!activePanel) return
     void activePanel.webview.postMessage?.(message)
@@ -331,8 +322,10 @@ export async function setup(api: SubpluginApi): Promise<void> {
   // Never call openOrRefresh() inside 'catalog-loaded' (that would recurse infinitely).
   api.registerDisposable(
     typeEditor.subscribe(api.id, evt => {
-      if (evt.type === 'saved' || evt.type === 'catalog-updated') {
-        if (cachedCatalog && activePanel) {
+      if (evt.type === 'catalog-updated' && evt.catalog) {
+        cachedCatalog = evt.catalog
+        cachedTypes = evt.catalog.types as unknown as UnionTypeSchema[]
+        if (activePanel) {
           postToPanel({
             type: 'catalog',
             entries: cachedCatalog.types,
@@ -376,12 +369,14 @@ export async function setup(api: SubpluginApi): Promise<void> {
       readonly typeId?: string
       readonly version?: number
       readonly entry?: SharedTypeSchema
+      readonly compile?: unknown
       readonly revision?: string
     }
 
     if (msg.type === 'ready') {
       const snap = await refreshCatalogFromHost(activeSelection.typeId)
       const typeId = activeSelection.typeId ?? snap.types[0]?.id
+      const drafts = typeEditor.listDrafts()
       postToPanel({
         type: 'init',
         typeId,
@@ -393,8 +388,8 @@ export async function setup(api: SubpluginApi): Promise<void> {
         instances: cachedInstances,
         pending: snap.pending,
         revisions: snap.revisions,
-        versions: {},
-        drafts: buildDraftListForInit(snap),
+        versions: typeEditor.generations(),
+        drafts,
         providerMode: providerModeForHost(),
       })
       activeSelection = {}
@@ -435,30 +430,39 @@ export async function setup(api: SubpluginApi): Promise<void> {
       return
     }
 
-    if (msg.type === 'discard') {
-      typeEditor.discardDraft(msg.typeId)
-      postToPanel({ type: 'discarded', typeId: msg.typeId })
-      return
-    }
+    try {
+      if (msg.type === 'discard') {
+        typeEditor.discardDraft(msg.typeId)
+        postToPanel({ type: 'discarded', typeId: msg.typeId })
+        return
+      }
 
-    if (msg.type === 'draft' && msg.entry && typeof msg.version === 'number') {
-      const validation = validateSharedTypeEntry(msg.entry, {
-        catalog: (cachedCatalog?.types ?? []) as unknown as SharedTypeSchema[],
-        instances: cachedInstances,
-      })
-      const savedDraft = typeEditor.stageDraft({
-        typeId: msg.typeId,
-        entry: roundtripTypeEntry(msg.entry) as unknown as TypeSchema,
-        version: msg.version,
-        revision: msg.revision,
-      })
+      if (msg.type === 'draft' && msg.entry && typeof msg.version === 'number') {
+        const validation = validateSharedTypeEntry(msg.entry, {
+          catalog: (cachedCatalog?.types ?? []) as unknown as SharedTypeSchema[],
+          instances: cachedInstances,
+        })
+        const savedDraft = typeEditor.stageDraft({
+          typeId: msg.typeId,
+          entry: roundtripTypeEntry(msg.entry) as unknown as TypeSchema,
+          version: msg.version,
+          revision: msg.revision,
+        })
+        postToPanel({
+          type: 'draft-ack',
+          typeId: msg.typeId,
+          version: msg.version,
+          draftVersion: savedDraft.draftVersion,
+          invalid: validation.invalid,
+          errors: validation.errors,
+        })
+        return
+      }
+    } catch (err) {
       postToPanel({
-        type: 'draft-ack',
-        typeId: msg.typeId,
-        version: msg.version,
-        draftVersion: savedDraft.draftVersion,
-        invalid: validation.invalid,
-        errors: validation.errors,
+        type: 'status', typeId: msg.typeId, version: msg.version, state: 'error',
+        code: err instanceof FrontendServiceError ? err.code : 'SAVE_FAILED',
+        message: err instanceof Error ? err.message : String(err),
       })
       return
     }
@@ -480,32 +484,11 @@ export async function setup(api: SubpluginApi): Promise<void> {
         })
         return
       }
-      const existing = typeEditor.getDraft(msg.typeId)
       const normalized = roundtripTypeEntry(msg.entry) as unknown as TypeSchema
-      if (!existing || msg.version > existing.payload.version) {
-        typeEditor.stageDraft({
-          typeId: msg.typeId,
-          entry: normalized,
-          version: msg.version,
-          revision: msg.revision,
-        })
-      } else if (
-        existing.payload.version === msg.version &&
-        !isDeepStrictEqual(existing.payload.entry, normalized)
-      ) {
-        postToPanel({
-          type: 'status',
-          typeId: msg.typeId,
-          version: msg.version,
-          state: 'error',
-          code: 'CONFLICT',
-          message: '相同草稿版本存在不一致内容',
-        })
-        return
-      }
-
       try {
         const receipt = await typeEditor.saveType({
+          submission: { version: msg.version, entry: normalized, revision: msg.revision },
+          compile: prepareRecompile(msg.compile, msg.version, normalized, () => cachedInstances),
           typeId: msg.typeId,
           panelId: activePanelId,
           preferFallback: !isUnimapEnabled(),
@@ -542,6 +525,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
           version: msg.version,
           entry: savedEntry,
           revision: receipt.revision,
+          compileMessage: receipt.compileMessage,
           providerMode: receipt.catalog.providerMode,
         })
       } catch (err) {
@@ -571,7 +555,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
         postToPanel({
           type: 'saved',
           typeId: msg.typeId,
-          version: msg.version ?? 0,
+          version: receipt.generation,
           entry: receipt.catalog.types.find(t => t.id === msg.typeId),
           revision: receipt.revision,
           providerMode: receipt.catalog.providerMode,
@@ -611,9 +595,16 @@ export async function setup(api: SubpluginApi): Promise<void> {
       })
     }
 
+    const modeBanner = unimapEnabled
+      ? snap.providerMode === 'local-fallback' ? '共享类型编辑器 · 保存在本机当前工作区的独立类型目录' : `共享类型编辑器 · ${sessionSummary}`
+      : 'UniMap 在当前工作区已停用：已切换至 UniDit 本地回退编辑模式 (local-fallback)'
     if (activePanel) {
+      postToPanel({ type: 'host-mode', providerMode: unimapEnabled ? snap.providerMode : 'local-fallback',
+        message: modeBanner, fallbackReason: unimapEnabled ? undefined : 'UNIMAP_DISABLED' })
       activeSelection = selection
       activePanel.reveal?.(undefined, false)
+      postToPanel({ type: 'catalog', entries: snap.types, instances: cachedInstances, revisions: snap.revisions,
+        pending: snap.pending, versions: typeEditor.generations(), components: DEFAULT_SHARED_COMPONENTS })
       postToPanel({
         type: 'select',
         typeId: targetTypeId,
@@ -666,9 +657,6 @@ export async function setup(api: SubpluginApi): Promise<void> {
 
     const nonce = randomBytes(16).toString('base64')
     const baseHtml = renderSharedTypeEditorHtml({ nonce })
-    const modeBanner = unimapEnabled
-      ? `共享类型编辑器 · ${sessionSummary}`
-      : 'UniMap 在当前工作区已停用：已切换至 UniDit 本地回退编辑模式 (local-fallback)'
     panel.webview.html = injectHostBanner(baseHtml, {
       providerMode: unimapEnabled ? snap.providerMode : 'local-fallback',
       message: modeBanner,

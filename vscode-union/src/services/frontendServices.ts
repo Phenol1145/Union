@@ -2,6 +2,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { WorkspaceDocumentBus } from './contextBus.js'
 import { DraftRecoveryService } from './draftRecovery.js'
+import { createLocalTypeBackend } from './localTypeBackend.js'
 import { KeybindingPriorityService } from './keybindingService.js'
 import { ModuleCapabilityRegistry } from './moduleRegistry.js'
 import {
@@ -83,68 +84,6 @@ export interface FrontendHostServicesBundle {
   dispose(): Promise<void>
 }
 
-function createDefaultTypeBackend(): SharedTypeBackend {
-  const catalogs = new Map<string, TypeCatalogSnapshot>()
-  return {
-    async getCatalog(workspaceId: string, endpoint: string): Promise<TypeCatalogSnapshot> {
-      const key = `${endpoint}::${workspaceId}`
-      const existing = catalogs.get(key)
-      if (existing) return existing
-      const initial: TypeCatalogSnapshot = {
-        workspaceId,
-        endpoint,
-        filePath: 'UniMap/node-types.umt',
-        types: [],
-        revisions: {},
-        pending: [],
-        diagnostics: {},
-        providerMode: 'local-fallback',
-      }
-      catalogs.set(key, initial)
-      return initial
-    },
-    async saveType(params): Promise<SharedTypeSaveReceipt> {
-      const key = `${params.endpoint}::${params.workspaceId}`
-      const current = await this.getCatalog(params.workspaceId, params.endpoint)
-      const head = Object.hasOwn(current.revisions, params.typeId) ? current.revisions[params.typeId] : 'new'
-      if (head !== params.revision) {
-        return {
-          status: 'conflict',
-          workspaceId: params.workspaceId,
-          endpoint: params.endpoint,
-          typeId: params.typeId,
-          requestId: params.requestId,
-          generation: params.generation,
-          revision: head,
-          catalog: current,
-          message: '类型版本冲突，已保留本地草稿',
-        }
-      }
-      const nextRev = `rev-${Date.now()}-${params.generation}`
-      const nextTypes = params.type
-        ? [...current.types.filter(t => t.id !== params.typeId), params.type]
-        : [...current.types]
-      const nextCatalog: TypeCatalogSnapshot = {
-        ...current,
-        types: nextTypes,
-        revisions: { ...current.revisions, [params.typeId]: nextRev },
-        pending: current.pending.filter(id => id !== params.typeId),
-      }
-      catalogs.set(key, nextCatalog)
-      return {
-        status: 'saved',
-        workspaceId: params.workspaceId,
-        endpoint: params.endpoint,
-        typeId: params.typeId,
-        requestId: params.requestId,
-        generation: params.generation,
-        revision: nextRev,
-        catalog: nextCatalog,
-      }
-    },
-  }
-}
-
 export function createFrontendServices(
   options: CreateFrontendServicesOptions = {},
 ): FrontendHostServicesBundle {
@@ -166,7 +105,7 @@ export function createFrontendServices(
   const typeEditor = new SharedTypeEditorService({
     bus,
     drafts,
-    backend: options.typeBackend ?? createDefaultTypeBackend(),
+    backend: options.typeBackend ?? createLocalTypeBackend(draftDir),
     fallbackBackend: options.typeFallbackBackend,
     endpoint: options.endpoint,
   })
@@ -297,8 +236,10 @@ export function createFrontendServices(
           selectType: (typeId: string, panelId?: string) => typeEditor.selectType(typeId, panelId),
           stageDraft: (input: { typeId: string; entry: TypeSchema; version: number; revision?: string }) =>
             typeEditor.stageDraft(input),
+          generations: () => typeEditor.generations(),
+          listDrafts: () => typeEditor.listDrafts(),
           getDraft: (typeId: string) => typeEditor.getDraft(typeId),
-          saveType: (input: { typeId: string; panelId?: string; retry?: boolean; preferFallback?: boolean }) =>
+          saveType: (input: Parameters<SharedTypeEditorService['saveType']>[0]) =>
             typeEditor.saveType(input),
           discardDraft: (typeId: string) => typeEditor.discardDraft(typeId),
           subscribe: (moduleId: string, fn: (evt: TypeSessionEvent) => void) =>

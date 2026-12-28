@@ -77,8 +77,14 @@ test('shared editor recovers a typed draft, saves both projections and clears a 
     const { patch } = panel.typeOptions(panel.active.entry.slots[1]).get('concept')
     panel.changeSlot(1, { ...patch, input: { kind: 'hole' } })
     panel.applyTemplate()
-    panel.save()
+    const beforeRevision = panel.active.revision
+    const withLean = process.env.UNION_TEST_LEAN === '1'
+    panel.save(withLean ? { scope: 'current', strict: false, instances: 'references', keep: true } : undefined)
     await flush()
+    if (withLean) {
+        assert.match(panel.active.compileMessage, /已保留 .*\.olean/)
+        assert.notEqual(panel.active.revision, beforeRevision)
+    }
     for (const { slots } of projections()) {
         assert.equal(slots[1].valueType, undefined)
         assert.equal(slots[1].targetType, 'concept')

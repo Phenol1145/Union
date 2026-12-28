@@ -47,6 +47,135 @@ function makeType(id, name, valueType = 'number') {
   }
 }
 
+function localTypeServices(t) {
+  const dir = makeTempDir('union-private-types-')
+  const hosts = []
+  t.after(async () => {
+    await Promise.all(hosts.map(h => h.dispose()))
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  return {
+    dir,
+    async open(workspaceId = 'ws', endpoint = 'local://test') {
+      const host = createFrontendServices({
+        draftStorageDir: dir,
+        initialWorkspace: { workspaceId, workspaceRoot: path.join(dir, 'workspace') },
+        endpoint,
+      })
+      hosts.push(host)
+      await host.typeEditor.openOrRefresh({ typeId: 'torsion' })
+      return host.typeEditor
+    },
+  }
+}
+
+async function saveLocalType(editor, name, version = 1, valueType = 'number') {
+  const entry = makeType('torsion', name, valueType)
+  editor.stageDraft({ typeId: entry.id, entry, version })
+  return editor.saveType({ typeId: entry.id })
+}
+
+test('local types survive a host restart, including a new revision of an existing definition', async t => {
+  const { open, dir } = localTypeServices(t)
+  const editor = await open()
+  const first = await saveLocalType(editor, '角度')
+  const second = await saveLocalType(editor, '二面角', 2, 'integer')
+  assert.equal(first.status, 'saved')
+  assert.equal(second.status, 'saved')
+  assert.notEqual(first.revision, second.revision)
+  assert.equal(editor.getDraft('torsion'), undefined)
+  const after = await open()
+  assert.deepEqual(after.currentCatalog.types, [makeType('torsion', '二面角', 'integer')])
+  assert.equal(after.currentCatalog.revisions.torsion, second.revision)
+  assert.equal(after.currentCatalog.providerMode, 'local-fallback')
+  const history = fs.readdirSync(dir, { recursive: true })
+    .filter(f => f.endsWith('.json')).map(f => path.join(dir, f))
+  assert.ok(history.some(f => fs.readFileSync(f, 'utf8').includes('角度')), 'retain the previous definition')
+  for (const file of history) {
+    if (process.platform !== 'win32') {
+      assert.equal(fs.statSync(file).mode & 0o077, 0)
+      assert.equal(fs.statSync(path.dirname(file)).mode & 0o077, 0)
+    }
+  }
+})
+
+test('local type scopes isolate workspaces and endpoints even with delimiter collisions', async t => {
+  const { open } = localTypeServices(t)
+  await saveLocalType(await open('a::b', 'local://server'), 'A')
+  for (const [workspaceId, endpoint] of [
+    ['b', 'local://server::a'], ['b', 'local://server'], ['a::b', 'local://other'],
+  ]) {
+    const editor = await open(workspaceId, endpoint)
+    assert.deepEqual(editor.currentCatalog.types, [])
+    await saveLocalType(editor, 'B')
+  }
+  assert.equal((await open('a::b', 'local://server')).currentCatalog.types[0]?.name, 'A')
+})
+
+test('another host cannot overwrite a newer local type using its stale base revision', async t => {
+  const { open } = localTypeServices(t)
+  const a = await open()
+  const b = await open()
+  const saved = await saveLocalType(a, '已提交')
+  const conflict = await saveLocalType(b, '需合并')
+  assert.equal(conflict.status, 'conflict')
+  assert.equal(conflict.revision, saved.revision)
+  assert.equal(conflict.catalog.types[0].name, '已提交')
+  assert.equal((await open()).currentCatalog.types[0].name, '已提交')
+  assert.equal(b.getDraft('torsion').payload.entry.name, '需合并')
+})
+
+test('a failed local type write retains the recoverable draft and the prior committed revision', async t => {
+  const { open, dir } = localTypeServices(t)
+  const editor = await open()
+  const saved = await saveLocalType(editor, '原类型')
+  const target = path.join(dir, 'union-local-types-v1')
+  const backup = path.join(dir, 'before')
+  if (fs.existsSync(target)) fs.renameSync(target, backup)
+  fs.writeFileSync(target, 'blocked')
+  await assert.rejects(saveLocalType(editor, '失败后保留', 2))
+  assert.equal(fs.readFileSync(target, 'utf8'), 'blocked')
+  fs.unlinkSync(target)
+  fs.renameSync(backup, target)
+  const after = await open()
+  assert.equal(after.currentCatalog.revisions.torsion, saved.revision)
+  assert.equal(after.currentCatalog.types[0].name, '原类型')
+  assert.equal(after.getDraft('torsion').payload.entry.name, '失败后保留')
+  assert.ok(after.getDraft('torsion').lastSaveError)
+})
+
+test('local type storage rejects a symlink to a folder outside the host storage', async t => {
+  const { open, dir } = localTypeServices(t)
+  const editor = await open()
+  const outside = path.join(dir, 'other')
+  fs.mkdirSync(outside, { mode: 0o700 })
+  fs.symlinkSync(outside, path.join(dir, 'union-local-types-v1'), 'junction')
+  await assert.rejects(saveLocalType(editor, '新定义'))
+  assert.deepEqual(fs.readdirSync(outside), [])
+  assert.equal(editor.getDraft('torsion').payload.entry.name, '新定义')
+})
+
+test('local type storage refuses to overwrite a damaged committed definition', async t => {
+  const { open, dir } = localTypeServices(t)
+  const editor = await open()
+  await saveLocalType(editor, '已保存的定义')
+  const file = fs.readdirSync(dir, { recursive: true }).find(f => f.endsWith('.json'))
+  assert.ok(file, 'a committed type has a durable representation')
+  const target = path.join(dir, file)
+  fs.writeFileSync(target, fs.readFileSync(target, 'utf8').replace('已保存的定义', '损坏'))
+  await assert.rejects(editor.openOrRefresh())
+  await assert.rejects(saveLocalType(editor, '未保存的定义', 2))
+  assert.equal(editor.getDraft('torsion').payload.entry.name, '未保存的定义')
+  assert.ok(fs.readFileSync(target, 'utf8').includes('损坏'))
+})
+
+test('local type retry cannot invent a revision for an absent definition', async t => {
+  const { open } = localTypeServices(t)
+  const editor = await open()
+  await assert.rejects(editor.saveType({ typeId: 'torsion', retry: true }))
+  assert.equal(editor.currentCatalog.revisions.torsion, undefined)
+})
+
 test('1. workspace/document/selection/version bus isolates same-filename files across directories and workspaces', () => {
   const dir = makeTempDir('union-bus-')
   try {
@@ -974,4 +1103,143 @@ test('9. integrates cleanly with @uni/subplugin-sdk createFrontendHost with capa
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('type draft generations on disk protect unsaved work even after restart', async t => {
+  const { open } = localTypeServices(t)
+  const first = await open()
+  const typeId = 'custom-type'
+  first.stageDraft({ typeId, version: 7, entry: makeType(typeId, '本地未保存') })
+  const second = await open()
+  assert.throws(() => second.stageDraft({
+    typeId, version: 1, entry: makeType(typeId, '新类型'),
+  }), { code: 'STALE_VERSION' })
+  assert.equal(first.getDraft(typeId).payload.entry.name, '本地未保存')
+})
+
+test('new type drafts are discoverable only in their own workspace and endpoint', async t => {
+  const { open } = localTypeServices(t)
+  const typeId = 'custom-type'
+  for (const [workspace, endpoint, name] of [
+    ['a', 'local://test', 'visible'], ['a', 'local://other', 'other endpoint'],
+    ['b', 'local://test', 'other workspace'],
+  ]) {
+    const host = await open(workspace, endpoint)
+    host.stageDraft({ typeId, version: 7, entry: makeType(typeId, name) })
+  }
+  const editor = await open('a')
+  assert.deepEqual(editor.listDrafts().map(d => d.entry.name), ['visible'])
+  assert.equal(editor.generations()[typeId], 7)
+  assert.equal(editor.currentCatalog.types.length, 0)
+})
+
+test('two type sessions cannot overwrite, submit or discard an unseen draft from another window', async t => {
+  const { open } = localTypeServices(t)
+  const first = await open()
+  const typeId = 'torsion'
+  first.stageDraft({ typeId, version: 1, entry: makeType(typeId, '共同草稿') })
+  const other = await open()
+  other.listDrafts()
+  first.stageDraft({ typeId, version: 2, entry: makeType(typeId, '另一窗口刚刚输入') })
+  assert.throws(() => other.stageDraft({ typeId, version: 3, entry: makeType(typeId, '没有看到新草稿') }), { code: 'CONFLICT' })
+  await assert.rejects(other.saveType({ typeId }), { code: 'CONFLICT' })
+  assert.throws(() => other.discardDraft(typeId), { code: 'CONFLICT' })
+  assert.equal(first.getDraft(typeId).payload.entry.name, '另一窗口刚刚输入')
+  assert.equal((await open()).currentCatalog.types.length, 0)
+})
+
+test('an older pending receipt preserves later edits and successful retry only clears the submitted generation', async t => {
+  const { open } = localTypeServices(t)
+  const editor = await open()
+  const typeId = 'torsion'
+  const base = editor.currentCatalog
+  const entry = makeType(typeId, '等待投影')
+  const newer = makeType(typeId, '保存期间用户输入')
+  const catalog = { ...base, types: [entry], revisions: { [typeId]: 'r1' }, pending: [typeId] }
+  editor.setBackend({
+    async saveType(params) {
+      return { ...params, status: params.retry ? 'saved' : 'pending', revision: 'r1',
+        catalog: { ...catalog, pending: params.retry ? [] : [typeId] } }
+    },
+  })
+  editor.stageDraft({ typeId, version: 1, entry })
+  const pending = editor.saveType({ typeId })
+  editor.stageDraft({ typeId, version: 2, entry: newer })
+  await pending
+  assert.deepEqual(editor.getDraft(typeId).payload.entry, newer)
+  assert.equal(editor.getDraft(typeId).payload.pendingVersion, 1)
+  await editor.saveType({ typeId, retry: true })
+  assert.deepEqual(editor.getDraft(typeId).payload.entry, newer)
+  assert.equal(editor.getDraft(typeId).payload.pendingVersion, undefined)
+  assert.equal(editor.getDraft(typeId).payload.revision, 'r1')
+})
+
+test('receipt must confirm the submitted type, scope and revision before retiring the draft', async t => {
+  const { open } = localTypeServices(t)
+  const editor = await open()
+  const typeId = 'torsion'
+  const entry = makeType(typeId, '保留原文')
+  editor.stageDraft({ typeId, version: 1, entry })
+  const catalog = { ...editor.currentCatalog, types: [entry], revisions: { [typeId]: 'r1' } }
+  for (const patch of [
+    { types: [] }, { types: [{ ...entry, name: '旧名称' }] },
+    { workspaceId: 'other' }, { endpoint: 'other' }, { revisions: { [typeId]: 'other' } },
+  ]) {
+    editor.setBackend({
+      async saveType(params) {
+        return { ...params, status: 'saved', revision: 'r1', catalog: { ...catalog, ...patch } }
+      },
+    })
+    await assert.rejects(editor.saveType({ typeId }), { code: 'SAVE_FAILED' })
+    assert.deepEqual(editor.getDraft(typeId).payload.entry, entry)
+  }
+})
+
+test('reopening after another window saves can edit against the newly committed revision', async t => {
+  const { open } = localTypeServices(t)
+  const first = await open()
+  const other = await open()
+  first.stageDraft({ typeId: 'torsion', version: 1, entry: makeType('torsion', '初稿') })
+  other.listDrafts()
+  await other.saveType({ typeId: 'torsion' })
+  await first.openOrRefresh()
+  assert.deepEqual(first.listDrafts(), [])
+  const receipt = await saveLocalType(first, '修订稿', 2)
+  assert.equal(receipt.status, 'saved')
+})
+
+test('two hosts entering a type draft write together cannot both succeed', async t => {
+  const { open, dir } = localTypeServices(t)
+  const a = await open()
+  const b = createFrontendServices({
+    draftStorageDir: dir, initialWorkspace: { workspaceId: 'ws', workspaceRoot: '/workspace' }, endpoint: 'local://test',
+  })
+  t.after(() => b.dispose())
+  const typeId = 'torsion'
+  await b.typeEditor.openOrRefresh({ typeId })
+  const save = b.drafts.saveDraft.bind(b.drafts)
+  b.drafts.saveDraft = (...args) => {
+    assert.throws(() => a.stageDraft({ typeId, version: 1, entry: makeType(typeId, '并发写入') }), { code: 'CONFLICT' })
+    return save(...args)
+  }
+  b.typeEditor.stageDraft({ typeId, version: 1, entry: makeType(typeId, '已拿到写权限') })
+  assert.equal(a.getDraft(typeId).payload.entry.name, '已拿到写权限')
+})
+
+test('a crashed host does not permanently lock its type draft', async t => {
+  const { open, dir } = localTypeServices(t)
+  const a = await open()
+  const typeId = 'torsion'
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import { createFrontendServices } from ${JSON.stringify(pathToFileURL(path.join(servicesDir, 'dist/frontendServices.js')).href)}
+    const b = createFrontendServices({
+      draftStorageDir: ${JSON.stringify(dir)}, initialWorkspace: { workspaceId: 'ws', workspaceRoot: '/workspace' }, endpoint: 'local://test',
+    })
+    await b.typeEditor.openOrRefresh({ typeId: 'torsion' })
+    b.drafts.saveDraft = () => process.exit(42)
+    b.typeEditor.stageDraft({ typeId: 'torsion', version: 1, entry: { id: 'torsion', name: '测试', slots: [] } })
+  `])
+  assert.equal(child.status, 42, child.stderr.toString())
+  a.stageDraft({ typeId, version: 1, entry: makeType(typeId, '重启后') })
+  assert.equal(a.getDraft(typeId).payload.entry.name, '重启后')
 })

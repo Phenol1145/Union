@@ -88,6 +88,7 @@ export interface SharedTypeInstance {
   label: string
   reason: string
   preview: string
+  shape?: { role: string; targetType?: string; valueType?: string }[]
   pointerId?: string
   suggestions?: Array<
     Pick<SharedTypeSlot, 'role' | 'targetType' | 'valueType' | 'multiplicity'>

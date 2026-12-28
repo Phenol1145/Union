@@ -1,4 +1,5 @@
 import type { UnionTypeSchema, UnionTypeSlot } from './volFs'
+import type { RecompileOptions } from './typeRecompilePlan'
 
 type InitialInput = { kind: 'hole' | 'value' | 'construct' | 'ref' | 'template', value?: string, instanceId?: string }
 export interface EditorSlot extends UnionTypeSlot { input?: InitialInput }
@@ -13,6 +14,7 @@ export interface EditorInstance {
     label: string
     reason: string
     preview: string
+    shape?: { role: string; targetType?: string; valueType?: string }[]
     suggestions?: Pick<EditorSlot, 'role' | 'targetType' | 'valueType' | 'multiplicity'>[]
 }
 export interface EditorEntry extends UnionTypeSchema {
@@ -21,6 +23,7 @@ export interface EditorEntry extends UnionTypeSchema {
     template?: unknown
 }
 interface Draft { typeId: string, entry: EditorEntry, version: number, revision?: string }
+export type EditorCompile = Required<RecompileOptions>
 interface Selection { typeId?: string, create?: boolean, role?: string, addSlot?: boolean }
 interface Catalog {
     entries: EditorEntry[]
@@ -36,12 +39,13 @@ export type HostMessage =
     | ({ type: 'catalog' } & Catalog)
     | ({ type: 'select' } & Selection)
     | { type: 'save-active' }
-    | { type: 'saved', typeId: string, version: number, entry?: EditorEntry, pending?: boolean, revision?: string }
+    | { type: 'host-mode', providerMode: string, message: string, fallbackReason?: string }
+    | { type: 'saved', typeId: string, version: number, entry?: EditorEntry, pending?: boolean, revision?: string, compileMessage?: string }
     | { type: 'status', typeId: string, version?: number, state: 'pending' | 'conflict' | 'error' | 'repaired',
         message: string, remote?: EditorEntry, revision?: string, pending?: boolean }
 
 type WebMessage =
-    | ({ type: 'draft' | 'save' } & Draft)
+    | ({ type: 'draft' | 'save', compile?: EditorCompile } & Draft)
     | { type: 'select' | 'recover' | 'discard' | 'retry', typeId: string }
     | { type: 'open-source' | 'ready' }
 
@@ -53,6 +57,8 @@ interface DocumentState extends Draft {
     retrying?: boolean
     conflict?: { message: string, remote?: EditorEntry }
     error?: string
+    compiling?: boolean
+    compileMessage?: string
 }
 
 // This factory is embedded verbatim in the isolated webview. Keep runtime dependencies inside it.
@@ -211,9 +217,9 @@ export function createSharedEditor(post: (message: WebMessage) => void) {
         return { name, slots, component, template, invalid: !!(name || template || component || slots.some(Boolean)) }
     }
 
-    function send(type: 'draft' | 'save', doc: DocumentState) {
+    function send(type: 'draft' | 'save', doc: DocumentState, compile?: EditorCompile) {
         const { typeId, version, entry, revision } = doc
-        post({ type, typeId, version, entry, ...(revision && { revision }) })
+        post({ type, typeId, version, entry, ...(revision && { revision }), ...(compile && { compile }) })
     }
     function edit(patch: Partial<Omit<EditorEntry, 'id'>>) {
         if (!active || active.recovery) return
@@ -222,6 +228,7 @@ export function createSharedEditor(post: (message: WebMessage) => void) {
         generations.set(active.typeId, active.version)
         active.dirty = true
         active.error = undefined
+        active.compileMessage = undefined
         send('draft', active)
     }
     function changeSlot(index: number, patch: Partial<EditorSlot>) {
@@ -265,14 +272,25 @@ export function createSharedEditor(post: (message: WebMessage) => void) {
         if (name || component || slots.some(Boolean)) return
         edit({ slots: proposedSlots(exampleId), template: previewTemplate(exampleId) })
     }
-    function canSave(invalid = errors().invalid) {
-        return !!active?.dirty && !active.recovery && active.saving === undefined && active.pending === undefined && !active.conflict && !invalid
+    function canRecompile(invalid = errors().invalid) {
+        return !!active && !active.recovery && active.saving === undefined && active.pending === undefined && !active.conflict && !invalid
     }
-    function save() {
-        if (!active || !canSave()) return
+    function canSave(invalid = errors().invalid) {
+        return !!active?.dirty && canRecompile(invalid)
+    }
+    function save(compile?: EditorCompile) {
+        if (!active || !(compile ? canRecompile() : canSave())) return
+        // Even an unchanged definition needs a fresh generation for each attempt.
+        if (compile) {
+            active.version++
+            generations.set(active.typeId, active.version)
+            active.dirty = true
+        }
+        active.compiling = !!compile
+        active.compileMessage = undefined
         active.saving = active.version
         active.error = undefined
-        send('save', active)
+        send('save', active, compile)
     }
     function retry() {
         if (!active || active.recovery || active.conflict || active.retrying || active.pending === undefined) return
@@ -338,6 +356,7 @@ export function createSharedEditor(post: (message: WebMessage) => void) {
             if (!doc) documents.set(typeId, { typeId, entry, revision, version: generations.get(typeId) ?? 0, dirty: false })
             else if (!doc.dirty && !doc.recovery) {
                 doc.entry = entry
+                if (doc.revision !== revision) doc.compileMessage = undefined
                 doc.revision = revision
             }
         }
@@ -382,6 +401,8 @@ export function createSharedEditor(post: (message: WebMessage) => void) {
             return
         }
 
+        // The single host also emits draft acknowledgements. They never settle a save.
+        if (message.type !== 'status' && message.type !== 'saved') return
         const doc = documents.get(message.typeId)
         if (!doc) return
         const version = message.version ?? doc.version
@@ -391,7 +412,10 @@ export function createSharedEditor(post: (message: WebMessage) => void) {
         const receipt = message.type === 'saved' || message.state === 'repaired' || message.state === 'pending'
         if (receipt && !submitted && !retried) return
         if (!submitted && !retried && doc.version !== version) return
-        if (submitted) doc.saving = undefined
+        if (submitted) {
+            doc.saving = undefined
+            doc.compiling = false
+        }
         doc.retrying = false
         if (receipt && message.revision) {
             heads.set(doc.typeId, message.revision)
@@ -403,6 +427,7 @@ export function createSharedEditor(post: (message: WebMessage) => void) {
             if (retried) doc.error = undefined
             if (doc.version === version && doc.pending === undefined) {
                 if (message.type === 'saved' && message.entry) doc.entry = message.entry
+                doc.compileMessage = message.type === 'saved' ? message.compileMessage : undefined
                 doc.dirty = false
                 doc.recovery = undefined
                 doc.error = undefined
@@ -422,7 +447,8 @@ export function createSharedEditor(post: (message: WebMessage) => void) {
     }
     return {
         documents, catalog, builtins, kinds, get active() { return active }, get notice() { return notice },
-        receive, select, create, edit, changeSlot, addSlot, multiplicity, errors, canSave, save, retry, recover, discard,
+        receive, select, create, edit, changeSlot, addSlot, multiplicity, errors, canSave, canRecompile, save, retry, recover, discard,
+        get instances() { return instances },
         matchingComponents, matchingInstances, targets, typeOptions, typeKey, candidates, supports, examples, previewTemplate, applyTemplate,
     }
 }

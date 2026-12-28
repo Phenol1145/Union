@@ -1,3 +1,4 @@
+import { recompileType } from './typeRecompile'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { TypeDrafts, type TypeDraft } from './typeDrafts'
@@ -174,7 +175,7 @@ export class SharedTypeSession {
                 if (type === 'draft') return
             } else if (type !== 'retry') return
             if (this.busy.has(typeId)) return
-            await this.commit(typeId, type)
+            await this.commit(typeId, type, type === 'save' ? (raw as { compile?: unknown }).compile : undefined)
         } catch (error) {
             this.status(typeId, error instanceof Error ? error.message : String(error), version)
         }
@@ -184,7 +185,7 @@ export class SharedTypeSession {
         return Object.hasOwn(this.catalog.revisions, typeId) ? this.catalog.revisions[typeId] : 'new'
     }
 
-    private async commit(typeId: string, method: 'save' | 'retry') {
+    private async commit(typeId: string, method: 'save' | 'retry', compile?: unknown) {
         const draft = this.drafts.get(typeId)
         const retry = method === 'retry'
         if (this.endpoint !== this.deps.endpoint()) throw new Error('网关已切换，请重新打开类型编辑器。')
@@ -203,6 +204,23 @@ export class SharedTypeSession {
         this.busy.set(typeId, { saving: generation, retrying: retry })
         ++this.sequence
         try {
+            let compileMessage: string | undefined
+            if (compile !== undefined && !retry && draft) {
+                const snapshot = this.catalog
+                compileMessage = await recompileType({
+                    entries: snapshot.config.types, instances: snapshot.instances ?? [],
+                    workspace: JSON.stringify([this.endpoint, this.workspace]), storageDir: this.deps.storage.fsPath,
+                    pending: snapshot.pending, diagnostics: snapshot.diagnostics ?? {},
+                }, draft.entry, compile)
+                const current = await fetchCatalog(this.deps, { workspace: this.workspace, endpoint: this.endpoint })
+                if (this.disposed || this.active !== typeId || this.drafts.get(typeId) !== draft ||
+                    this.catalog !== snapshot || !isDeepStrictEqual(current.revisions, snapshot.revisions) ||
+                    !isDeepStrictEqual(current.pending, snapshot.pending) ||
+                    !isDeepStrictEqual(current.diagnostics, snapshot.diagnostics) ||
+                    !isDeepStrictEqual(current.instances, snapshot.instances)) {
+                    throw new Error('编译期间类型、实例授权或当前草稿已变化。已保留草稿，请刷新后再编译。')
+                }
+            }
             const reply = await this.deps.call(method, {
                 workspace: this.workspace, typeId, requestId, generation, revision,
                 ...(!retry && { type: draft!.entry }),
@@ -255,7 +273,8 @@ export class SharedTypeSession {
             if (reply.status === 'pending') {
                 this.publish({ type: 'status', typeId, version: generation, state: 'pending', revision: reply.revision,
                     message: reply.message ?? '语义已保存，文件待修复。' })
-            } else this.publish({ type: 'saved', typeId, version: generation, entry: remote, revision: reply.revision })
+            } else this.publish({ type: 'saved', typeId, version: generation, entry: remote, revision: reply.revision,
+                ...(compileMessage && { compileMessage }) })
             if (retry && !draft) this.publish({ type: 'catalog', ...this.data() })
             void Promise.resolve(this.deps.changed()).catch(() => this.status(typeId, '保存完成，目录刷新失败。'))
         } finally {

@@ -446,6 +446,8 @@ export interface KeyPressInput {
 }
 
 export interface KeybindingContext {
+  readonly panelId?: string
+  readonly docKey?: string
   readonly focusTarget: FocusTarget
   readonly isComposing: boolean
   readonly unikeysMode: 'normal' | 'insert' | 'disabled'
@@ -515,6 +517,7 @@ export interface SharedTypeSaveReceipt {
   readonly generation: number
   readonly revision: string
   readonly catalog: TypeCatalogSnapshot
+  readonly compileMessage?: string
   readonly message?: string
 }
 

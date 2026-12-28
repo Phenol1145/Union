@@ -300,6 +300,7 @@ test('2. UniMap and UniDit reuse single Type Editor panel & session, focus exist
     const initMsg = panel.postedMessages.find(m => m.type === 'init')
     assert.ok(initMsg, 'Webview must receive init message after ready')
 
+    const originalHtml = panel.webview.html
     // Entry 2: open via UniDit while UniMap panel is open -> must reuse and focus the SAME panel
     const ditRes = await kernel.dispatchCommand('unidit.types.edit', { id: 'observation' })
     assert.equal(ditRes.ok, true)
@@ -307,6 +308,7 @@ test('2. UniMap and UniDit reuse single Type Editor panel & session, focus exist
     assert.equal(ditRes.value.delegatedTo, 'union.unimap')
     assert.equal(adapter.openedPanels.length, 1)
     assert.equal(panel.revealCount, 1)
+    assert.ok(panel.webview.html === originalHtml, 'refocusing the same type panel must not reload the webview and interrupt an edit')
     assert.equal(kernel.getLoadStats('unidit').loadCount, 1)
 
     // Entry 3: repeated entry via unidit.types.addSlot / editSlot / create also focuses same panel
@@ -490,8 +492,9 @@ test('4. disabling UniDit switches UniMap cleanly to explicit local-fallback and
     assert.equal(fallbackRes.value.sourceFilePath, 'UniMap/node-types.umt')
 
     const panel = adapter.openedPanels[0]
-    assert.match(panel.webview.html, /data-provider-mode="local-fallback"/)
-    assert.match(panel.webview.html, /data-fallback-reason="UNIDIT_DISABLED"/)
+    const mode = panel.postedMessages.findLast(m => m.type === 'host-mode')
+    assert.equal(mode?.providerMode, 'local-fallback')
+    assert.equal(mode.fallbackReason, 'UNIDIT_DISABLED')
 
     // Basic edit & save in UniMap works even while UniDit is disabled
     await kernel.getPublicApi().invokeContribution('event', 'unimap.typeSession', {
@@ -881,4 +884,176 @@ test('6. clean listener, command, and panel disposal when UniMap or UniDit is di
 
 test.after(() => {
   fs.rmSync(compileDir, { recursive: true, force: true })
+})
+
+test('UniMap/UniDit panel recompilation cannot silently skip strict checks or clear the draft on failure', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'union-type-compile-'))
+  const adapter = createMockVscodeAdapter({
+    globalStoragePath: dir,
+    workspaceFolders: [{name: 'types', uri: { fsPath: path.join(dir, 'ws'), toString: () => 'file:///types' }}],
+  })
+  const kernel = new SingleHostKernel({ adapter, manifestReport, packageManifest, builtinBaseDir: path.join(compileDir, 'dist') })
+  try {
+    await kernel.start()
+    await kernel.dispatchCommand('unimap.editNodeTypes', {typeId: 'A'})
+    const panel = adapter.openedPanels[0]
+    await panel.simulateMessage({type: 'ready'})
+    const entry = { id:'A', name:'样本', slots:[{role:'mass',label:'质量',valueType:'number', multiplicity:'1'}] }
+    const changed = { ...entry, slots: [] }
+    const compile = { scope:'current', strict:true, keep:false, instances:'references' }
+    const editor = kernel.getPublicApi().frontendServices.typeEditor
+    await panel.simulateMessage({type:'save', typeId:'A', version:1, entry})
+    const saved = panel.postedMessages.at(-1)
+    assert.equal(saved.type,'saved')
+    await panel.simulateMessage({type:'save', typeId:'A', version:2, revision:saved.revision, entry:changed,compile})
+    assert.equal(panel.postedMessages.at(-1).state,'error')
+    assert.match(panel.postedMessages.at(-1).message,/mass/)
+    assert.equal(editor.currentCatalog.revisions.A,saved.revision)
+    assert.deepEqual(editor.getDraft('A').payload.entry,changed)
+    if (process.env.UNION_TEST_LEAN === '1') {
+      await panel.simulateMessage({type:'save',typeId:'A',version:3,revision:saved.revision,entry:changed,
+        compile:{...compile,strict:false,keep:true}})
+      const receipt = panel.postedMessages.at(-1)
+      assert.equal(receipt.type,'saved', receipt.message)
+      assert.match(receipt.compileMessage,/\.olean/)
+      assert.match(receipt.compileMessage,/mass/)
+      assert.notEqual(receipt.revision,saved.revision)
+      assert.equal(editor.getDraft('A'),undefined)
+      assert.equal(fs.readdirSync(dir,{recursive:true,encoding:'utf8'}).filter(name=>name.endsWith('.olean')).length,1)
+    }
+  } finally {
+    await kernel.dispose()
+    fs.rmSync(dir,{recursive:true,force:true})
+  }
+})
+
+test('reopening either editor panel in the same host inherits the last draft generation', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'union-type-reopen-'))
+  const adapter = createMockVscodeAdapter({
+    globalStoragePath: dir,
+    workspaceFolders: [{ name:'types', uri:{fsPath:path.join(dir,'ws'), toString:()=>'file:///types'} }],
+  })
+  const kernel = new SingleHostKernel({ adapter, manifestReport, packageManifest, builtinBaseDir:path.join(compileDir,'dist') })
+  try {
+    await kernel.start()
+    const typeId = 'sample'
+    const entry = {id:typeId,name:'首个定义',slots:[]}
+    await kernel.dispatchCommand('unimap.editNodeTypes', { typeId })
+    const first = adapter.openedPanels.at(-1)
+    await first.simulateMessage({ type:'ready' })
+    await first.simulateMessage({ type:'save',typeId,entry,version:7 })
+    const saved = first.postedMessages.at(-1)
+    assert.equal(saved.type, 'saved')
+    first.dispose()
+    await kernel.dispatchCommand('unidit.types.edit',{id:typeId})
+    const second = adapter.openedPanels.at(-1)
+    assert.notEqual(first,second)
+    await second.simulateMessage({ type:'ready' })
+    const init = second.postedMessages.find(m => m.type === 'init')
+    const version = (init.versions[typeId] ?? 0) + 1
+    const revision = init.revisions[typeId]
+    const updated = { ...entry, name:'再次修改' }
+    await second.simulateMessage({type:'draft',version,typeId,revision,entry:updated})
+    await second.simulateMessage({type:'save',version,typeId,revision,entry:updated})
+    assert.equal(second.postedMessages.at(-1).entry.name,'再次修改')
+    assert.notEqual(second.postedMessages.at(-1).revision,saved.revision)
+    const latest = second.postedMessages.filter(m=>m.type==='catalog').at(-1)
+    assert.equal(latest.entries.find(t=>t.id===typeId).name, '再次修改')
+  } finally {
+    await kernel.dispose()
+    fs.rmSync(dir,{recursive:true,force:true})
+  }
+})
+
+async function draftPanel(dir, command) {
+  const adapter = createMockVscodeAdapter({
+    globalStoragePath: dir,
+    workspaceFolders: [{ name: 'types', uri: { fsPath: path.join(dir, 'ws'), toString: () => 'file:///types' } }],
+  })
+  const kernel = new SingleHostKernel({ adapter, manifestReport, packageManifest, builtinBaseDir: path.join(compileDir, 'dist') })
+  await kernel.start()
+  await kernel.dispatchCommand(command)
+  const panel = adapter.openedPanels.at(-1)
+  await panel.simulateMessage({ type: 'ready' })
+  return { kernel, panel, editor: kernel.getPublicApi().frontendServices.typeEditor }
+}
+
+for (const command of ['unimap.editNodeTypes', 'unidit.types.edit']) {
+  test(command + ' recovers unsaved new types and failed recompilations after restart', async t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'union-new-type-'))
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+    const { kernel, panel } = await draftPanel(dir, command)
+    const first = { id: 'custom-type', name: '未保存的新类型', slots: [] }
+    const second = { id: 'custom-type-2', name: '严格编译失败', slots: [
+      { role: 'mass', label: '质量', valueType: 'number', multiplicity: '1', input: { kind: 'hole' } },
+    ] }
+    try {
+      await panel.simulateMessage({ type: 'select', typeId: first.id })
+      await panel.simulateMessage({ type: 'draft', typeId: first.id, entry: first, version: 5, revision: 'new' })
+      await panel.simulateMessage({ type: 'select', typeId: second.id })
+      await panel.simulateMessage({
+        type: 'save', typeId: second.id, entry: second, version: 8, revision: 'new',
+        compile: { scope: 'current', strict: true, keep: false, instances: 'references' },
+      })
+      assert.match(panel.postedMessages.at(-1).message, /待补全/)
+    } finally {
+      await kernel.dispose()
+    }
+    const reopened = await draftPanel(dir, command)
+    t.after(() => reopened.kernel.dispose())
+    const init = reopened.panel.postedMessages.find(m => m.type === 'init')
+    assert.deepEqual(init.entries, [])
+    assert.deepEqual(init.drafts.find(d => d.typeId === first.id)?.entry, first)
+    assert.deepEqual(init.drafts.find(d => d.typeId === second.id)?.entry, second)
+    assert.equal(init.versions[first.id], 5)
+    assert.equal(init.versions[second.id], 8)
+    await reopened.panel.simulateMessage({ type: 'select', typeId: first.id })
+    await reopened.panel.simulateMessage({ type: 'recover', typeId: first.id })
+    await reopened.panel.simulateMessage({ type: 'save', typeId: first.id, entry: first, version: 5, revision: 'new' })
+    assert.equal(reopened.panel.postedMessages.at(-1).type, 'saved')
+    assert.equal(reopened.editor.getDraft(first.id), undefined)
+    assert.deepEqual(reopened.editor.getDraft(second.id).payload.entry, second)
+  })
+
+  test(command + ' rejects stale save messages without committing another draft', async t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'union-old-save-'))
+    const { kernel, panel, editor } = await draftPanel(dir, command)
+    t.after(async () => {
+      await kernel.dispose()
+      fs.rmSync(dir, { recursive: true, force: true })
+    })
+    const typeId = 'custom-type'
+    const entry = { id: typeId, name: '尚未确认的草稿', slots: [] }
+    await panel.simulateMessage({ type: 'select', typeId })
+    await panel.simulateMessage({ type: 'draft', typeId, entry, version: 5, revision: 'new' })
+    await panel.simulateMessage({ type: 'save', typeId, entry: { ...entry, name: '旧输入' }, version: 4, revision: 'new' })
+    const result = panel.postedMessages.at(-1)
+    assert.equal(result.type, 'status')
+    assert.equal(result.state, 'error')
+    assert.equal(result.version, 4)
+    assert.equal(editor.currentCatalog.types.length, 0)
+    assert.deepEqual(editor.getDraft(typeId).payload.entry, entry)
+  })
+}
+
+test('both panels report cross-window draft conflicts without losing the other draft', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'union-parallel-editors-'))
+  const a = await draftPanel(dir, 'unimap.editNodeTypes')
+  const b = await draftPanel(dir, 'unidit.types.edit')
+  t.after(async () => {
+    await a.kernel.dispose()
+    await b.kernel.dispose()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  for (const [writer, other, typeId] of [[a, b, 'A'], [b, a, 'B']]) {
+    const entry = { id: typeId, name: '另一窗口原稿', slots: [] }
+    await writer.panel.simulateMessage({ type: 'draft', typeId, version: 1, entry })
+    await other.panel.simulateMessage({ type: 'draft', typeId, version: 2, entry: { ...entry, name: '误覆盖' } })
+    const message = other.panel.postedMessages.at(-1)
+    assert.equal(message.type, 'status')
+    assert.equal(message.state, 'error')
+    assert.equal(message.version, 2)
+    assert.match(message.message, /另一窗口/)
+    assert.deepEqual(writer.editor.getDraft(typeId).payload.entry, entry)
+  }
 })

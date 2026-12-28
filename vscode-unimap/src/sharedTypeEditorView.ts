@@ -1,11 +1,12 @@
 /// <reference lib="dom" />
-import { createSharedEditor, type EditorSlot, type HostMessage } from './sharedTypeEditorState'
+import { createSharedEditor, type EditorCompile, type EditorSlot, type HostMessage } from './sharedTypeEditorState'
+import { createTypeRecompilePlan } from './typeRecompilePlan'
 
 type Editor = ReturnType<typeof createSharedEditor>
 type Post = Parameters<typeof createSharedEditor>[0]
 
 // Runs inside the webview only. All workspace content goes through textContent or value.
-function mount(editor: Editor, post: Post) {
+function mount(editor: Editor, post: Post, planCompile: typeof createTypeRecompilePlan) {
     const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
     const el = <T extends keyof HTMLElementTagNameMap>(tag: T, text = '', className = '') => {
         const node = document.createElement(tag)
@@ -47,6 +48,9 @@ function mount(editor: Editor, post: Post) {
     const form = byId<HTMLFieldSetElement>('form')
     const dialog = byId<HTMLDialogElement>('template')
     const finder = byId<HTMLDialogElement>('find')
+    const recompile = byId<HTMLButtonElement>('recompile')
+    const compileDialog = byId<HTMLDialogElement>('compile-dialog')
+    const confirmCompile = byId<HTMLButtonElement>('confirm-compile')
     const key = (component: { id: string, version: string }) => component.id + '@' + component.version
 
     function sidebar() {
@@ -72,13 +76,15 @@ function mount(editor: Editor, post: Post) {
         sidebar()
         const doc = editor.active
         const status = byId('status')
+        byId('compile-result').textContent = doc?.compileMessage ?? ''
         if (!doc) {
-            save.disabled = true
+            save.disabled = recompile.disabled = true
             status.textContent = editor.notice || '请选择类型或新建类型。'
             return
         }
         const errors = editor.errors()
         save.disabled = !editor.canSave(errors.invalid)
+        recompile.disabled = !editor.canRecompile(errors.invalid)
         const invalidFields = errors.slots.filter(Boolean).length + Number(!!errors.name) + Number(!!errors.component)
         const count = invalidFields + Number(!!errors.template)
         byId('name-error').textContent = errors.name
@@ -91,6 +97,7 @@ function mount(editor: Editor, post: Post) {
             : doc.conflict ? doc.conflict.message
             : pending ? '语义已保存，文件待修复'
             : doc.error || (count ? '请检查 ' + count + ' 处问题'
+            : doc.compiling ? '正在重编译…'
             : doc.saving !== undefined ? '正在保存…'
             : doc.dirty ? '有未保存的更改' : '已保存')
         status.textContent = message
@@ -257,6 +264,7 @@ function mount(editor: Editor, post: Post) {
     function render() {
         dialog.close()
         finder.close()
+        compileDialog.close()
         const doc = editor.active
         form.hidden = !doc
         form.disabled = !!doc?.recovery
@@ -295,10 +303,55 @@ function mount(editor: Editor, post: Post) {
         if (current instanceof HTMLInputElement && start != null && end != null) current.setSelectionRange(start, end)
     }
     function saveActive() {
-        if (dialog.open || finder.open) return
+        if (dialog.open || finder.open || compileDialog.open) return
         editor.save()
         feedback()
     }
+    function compileOptions(): EditorCompile {
+        return {
+            strict: byId<HTMLSelectElement>('compile-mode').value === 'strict',
+            scope: byId<HTMLSelectElement>('compile-scope').value as EditorCompile['scope'],
+            instances: byId<HTMLSelectElement>('compile-instances').value as EditorCompile['instances'],
+            keep: byId<HTMLInputElement>('compile-keep').checked,
+        }
+    }
+    function previewCompile() {
+        const doc = editor.active
+        confirmCompile.disabled = true
+        if (!doc || !editor.canRecompile()) return
+        const options = compileOptions()
+        const plan = planCompile([...editor.catalog.values()], doc.entry, editor.instances, options)
+        byId('compile-note').textContent = options.strict
+            ? '严格验证会拦截兼容性风险、未完成的占位和无法核验的引用。'
+            : '非严格验证允许带警告继续。字段错误和 Lean 编译错误仍会阻止保存。'
+        byId('compile-coverage').textContent = editor.instances.length
+            ? '只检查已授权且可见的实例，不改写实例数据。可见数量不能代表全库总数。'
+            : '当前目录没有提供可见实例。本次只能检查类型定义，无法确认已有数据是否兼容。'
+        byId('compile-summary').textContent = '将检查 ' + plan.ids.length + ' 个类型 · ' + plan.instanceCount + ' 个可见实例'
+        const names = plan.ids.map(id => id === doc.typeId ? doc.entry.name : editor.catalog.get(id)?.name ?? id)
+        byId('compile-names').textContent = names.join('、')
+        function lines(id: string, list: string[]) {
+            byId(id).replaceChildren(...list.map(text => el('li', text)))
+        }
+        lines('compile-changes', plan.changes.length ? plan.changes : ['未发现名称或字段约束变化，将按所选范围重新验证。'])
+        lines('compile-errors', plan.errors)
+        lines('compile-warnings', plan.warnings)
+        confirmCompile.disabled = plan.errors.length > 0
+    }
+    recompile.addEventListener('click', () => {
+        if (!editor.canRecompile()) return
+        byId<HTMLInputElement>('compile-keep').checked = false
+        previewCompile()
+        compileDialog.showModal()
+    })
+    compileDialog.addEventListener('change', previewCompile)
+    byId('cancel-compile').addEventListener('click', () => compileDialog.close())
+    confirmCompile.addEventListener('click', () => {
+        if (!compileDialog.open || !editor.canRecompile() || confirmCompile.disabled) return
+        compileDialog.close()
+        editor.save(compileOptions())
+        feedback()
+    })
     save.addEventListener('click', saveActive)
     byId('new').addEventListener('click', () => { editor.create(); render(); byId<HTMLInputElement>('name').select() })
     byId('source').addEventListener('click', () => post({ type: 'open-source' }))
@@ -346,6 +399,16 @@ function mount(editor: Editor, post: Post) {
     })
     window.addEventListener('message', ({ data }: MessageEvent<HostMessage>) => {
         if (!data || typeof data !== 'object') return
+        if (data.type === 'host-mode') {
+            const banner = document.getElementById('union-host-mode-banner')
+            if (banner) {
+                banner.textContent = data.message
+                banner.dataset.providerMode = data.providerMode
+                if (data.fallbackReason) banner.dataset.fallbackReason = data.fallbackReason
+                else delete banner.dataset.fallbackReason
+            }
+            return
+        }
         if (data.type === 'save-active') return saveActive()
         const before = editor.active
         const entry = before?.entry
@@ -425,6 +488,14 @@ pre{white-space:pre-wrap;overflow:auto;max-height:38vh;padding:8px;background:va
 .warning{color:var(--vscode-editorWarning-foreground)}
 dialog{margin:auto;width:min(90%,520px);background:var(--vscode-editorWidget-background,Canvas);color:inherit}
 dialog p{margin-top:8px}
+#compile-dialog{width:min(94%,590px)}
+#compile-dialog ul{margin:6px 0;padding-left:1.5em}
+#compile-dialog ul:empty,#compile-result:empty{display:none}
+#compile-impact,#compile-result{border-left:3px solid var(--vscode-focusBorder,Highlight);
+  margin-top:12px;padding:6px 10px;overflow:auto;max-height:30vh}
+#compile-result{white-space:pre-wrap;user-select:text}
+#compile-keep{width:auto;margin:0}
+#compile-dialog footer{justify-content:flex-end;margin-top:14px}
 #preview{max-height:42vh;overflow:auto;padding-left:2em}
 #preview li{padding-bottom:6px}
 #candidates{display:grid;gap:6px;max-height:55vh;overflow:auto;margin-top:10px}
@@ -451,7 +522,9 @@ dialog::backdrop{background:var(--vscode-widget-shadow,transparent)}
   </aside>
   <main>
     <header><span id="status" role="status">正在读取目录…</span><button id="source">打开源码</button>
+      <button id="recompile" disabled aria-haspopup="dialog">重编译…</button>
       <button class="primary" id="save" disabled title="保存当前类型 (Ctrl / Cmd + S)">保存</button></header>
+    <div id="compile-result" role="status"></div>
     <div id="banner"></div>
     <fieldset id="form" hidden>
       <div class="line"><h2>类型信息</h2><code id="type-id"></code></div>
@@ -474,6 +547,34 @@ dialog::backdrop{background:var(--vscode-widget-shadow,transparent)}
     </fieldset>
   </main>
 </div>
+<dialog id="compile-dialog" aria-labelledby="compile-title">
+  <h2 id="compile-title">重编译类型</h2>
+  <p>编译通过后保存当前定义，其他类型按已保存的版本检查。编译失败时保留原修订和本机草稿。</p>
+  <div class="grid">
+    <label><span>验证程度</span>
+      <select id="compile-mode"><option value="strict">严格</option><option value="relaxed">非严格</option></select>
+    </label>
+    <label><span>类型范围</span>
+      <select id="compile-scope"><option value="current">仅当前类型</option>
+        <option value="dependents">含直接或间接引用它的类型</option><option value="all">当前目录全部类型</option></select>
+    </label>
+    <label><span>实例范围</span>
+      <select id="compile-instances"><option value="references">仅定义引用的实例</option>
+        <option value="visible">所有可见的匹配实例</option></select>
+    </label>
+  </div>
+  <small id="compile-note"></small>
+  <small id="compile-coverage"></small>
+  <div id="compile-impact" aria-live="polite">
+    <strong id="compile-summary"></strong><small id="compile-names"></small>
+    <ul id="compile-changes"></ul>
+    <ul id="compile-errors" class="error"></ul>
+    <ul id="compile-warnings" class="warning"></ul>
+  </div>
+  <p><label class="line"><input type="checkbox" id="compile-keep">在本机保留本次编译的 .olean 和字段映射</label></p>
+  <footer class="line"><button id="cancel-compile">取消</button>
+    <button id="confirm-compile" class="primary" disabled>重编译并保存</button></footer>
+</dialog>
 <dialog id="find" aria-labelledby="find-title">
   <div class="line"><h2 id="find-title">查找类型或实例</h2><button id="close-search">关闭</button></div>
   <input id="candidate-search" aria-label="查找类型或实例" type="search" placeholder="搜索类型、内容块或兼容实例">
@@ -491,7 +592,7 @@ dialog::backdrop{background:var(--vscode-widget-shadow,transparent)}
 function boot(){
     const vscode = acquireVsCodeApi()
     const post = message => vscode.postMessage(message)
-    ;(${mount.toString()})((${createSharedEditor.toString()})(post), post)
+    ;(${mount.toString()})((${createSharedEditor.toString()})(post), post, (${createTypeRecompilePlan.toString()}))
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot)
 else boot()

@@ -399,6 +399,9 @@ test('instance previews use server grants, fixed IDs and T3 suggestions, and rec
   assert.match(candidate.preview, /-4500/);
   assert.equal(candidate.preview.includes(root), false);
   assert.ok(candidate.id.includes(origin.target.revision));
+  assert.equal(candidate.shape.filter(f => f.role === 'atom').length, 4);
+  assert.equal(candidate.shape.some(f => 'value' in f || 'content' in f || 'input' in f), false);
+  assert.equal(JSON.stringify(candidate.shape).includes(root), false);
   assert.ok(candidate.suggestions.some(s => s.role === 'atom' && s.multiplicity === '+'));
   const type = { ...sample, slots: [{ role: 'measurement', label: '观测', targetType: candidate.typeId,
     input: { kind: 'ref', instanceId: candidate.id } }] };

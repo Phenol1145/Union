@@ -142,6 +142,37 @@ export class DraftRecoveryService {
     }
   }
 
+  /** Short synchronous read/check/write only. Each writer owns a unique marker,
+   * so clearing a dead process's marker cannot remove a successor's lock. */
+  withDraftMutation<T>(scope: DraftScope, update: () => T): T {
+    this.#ensureDir()
+    const prefix = digestValue(scopeTuple(scope).scopeKey) + '.writer.'
+    const mine = prefix + process.pid + '.' + randomUUID()
+    const marker = path.join(this.#dir, mine)
+    fs.closeSync(fs.openSync(marker, 'wx', 0o600))
+    try {
+      for (const name of fs.readdirSync(this.#dir)) {
+        if (name === mine || !name.startsWith(prefix)) continue
+        const pid = Number(name.slice(prefix.length).split('.')[0])
+        if (!Number.isSafeInteger(pid) || pid < 1) continue
+        try {
+          process.kill(pid, 0) // Existence probe only. No signal is delivered.
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === 'ESRCH') {
+            fs.rmSync(path.join(this.#dir, name), { force: true })
+            continue
+          }
+        }
+        throw new FrontendServiceError('CONFLICT', {
+          phase: 'draft', path: 'draft.writer', message: '另一窗口正在写入此草稿，请稍后重试。',
+        })
+      }
+      return update()
+    } finally {
+      fs.rmSync(marker, { force: true })
+    }
+  }
+
   saveDraft<T>(
     scope: DraftScope,
     payload: T,

@@ -1,3 +1,4 @@
+import { dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { WorkspaceDocumentBus } from './contextBus.js'
@@ -15,12 +16,20 @@ import {
   type TypeSchema,
 } from './types.js'
 
+export type CompileDraft = (catalog: TypeCatalogSnapshot, draft: TypeDraftPayload, storageDir: string) => Promise<string>
+
 export interface TypeDraftPayload {
   readonly typeId: string
   readonly entry: TypeSchema
   readonly version: number
   readonly revision: string
   readonly pendingVersion?: number
+}
+
+interface TypeSubmission {
+  readonly version: number
+  readonly entry: TypeSchema
+  readonly revision?: string
 }
 
 export interface TypeSessionEvent {
@@ -42,6 +51,7 @@ export interface TypeSessionEvent {
   readonly message?: string
   readonly revision?: string
   readonly remote?: TypeSchema
+  readonly catalog?: TypeCatalogSnapshot
   readonly draft?: TypeDraftPayload
 }
 
@@ -69,6 +79,9 @@ export class SharedTypeEditorService {
   #sequence = 0
   #busy = new Map<string, { saving: number; retrying: boolean }>()
   #versions = new Map<string, number>()
+  // A webview generation is local to that editor. A different window may have
+  // replaced the draft on disk even if its generation number is lower.
+  #draftHeads = new Map<string, string>()
 
   constructor(deps: {
     readonly bus: WorkspaceDocumentBus
@@ -208,12 +221,35 @@ export class SharedTypeEditorService {
     })
   }
 
-  stageDraft(input: {
-    readonly typeId: string
-    readonly entry: TypeSchema
-    readonly version: number
-    readonly revision?: string
-  }): DraftRecord<TypeDraftPayload> {
+  #checkDraft(key: string, record?: DraftRecord<TypeDraftPayload>): void {
+    if (this.#draftHeads.get(key) !== record?.contentDigest) {
+      throw new FrontendServiceError('CONFLICT', {
+        phase: 'type-editor', path: 'typeDraft',
+        message: '另一窗口已修改或处理此草稿。请先复制当前修改，再重新打开类型编辑器核对。',
+      })
+    }
+  }
+
+  /** Unsaved new types have no catalog entry yet. Discover them from the recovery store. */
+  listDrafts() {
+    const { workspaceId } = this.#bus.activeWorkspace
+    const records = this.#drafts.listRecoverableDrafts({ workspaceId, moduleId: 'union.sharedTypeEditor' })
+    for (const key of this.#draftHeads.keys()) {
+      const [workspace, endpoint] = JSON.parse(key)
+      if (workspace === workspaceId && endpoint === this.#endpoint) this.#draftHeads.delete(key)
+    }
+    return records.flatMap(record => {
+      const draft = record.payload as TypeDraftPayload
+      if (record.kind !== 'type-schema' || !draft?.typeId ||
+          record.docKey !== typeDraftScope(workspaceId, this.#endpoint, draft.typeId).docKey) return []
+      const key = this.#scopeKey(workspaceId, this.#endpoint, draft.typeId)
+      this.#versions.set(key, Math.max(this.#versions.get(key) ?? 0, draft.version))
+      this.#draftHeads.set(key, record.contentDigest)
+      return [{ ...draft, draftVersion: record.draftVersion, ...this.#busy.get(key) }]
+    })
+  }
+
+  stageDraft(input: TypeSubmission & { readonly typeId: string }): DraftRecord<TypeDraftPayload> {
     if (!input.typeId || input.entry?.id !== input.typeId || !Array.isArray(input.entry.slots)) {
       throw new FrontendServiceError('INVALID_INPUT', {
         phase: 'type-editor',
@@ -230,7 +266,9 @@ export class SharedTypeEditorService {
     }
     const ws = this.#bus.activeWorkspace
     const versionKey = this.#scopeKey(ws.workspaceId, this.#endpoint, input.typeId)
-    const prevVersion = this.#versions.get(versionKey) ?? 0
+    const scope = typeDraftScope(ws.workspaceId, this.#endpoint, input.typeId)
+    const existing = this.#drafts.readDraft<TypeDraftPayload>(scope)
+    const prevVersion = Math.max(this.#versions.get(versionKey) ?? 0, existing?.payload.version ?? 0)
     if (input.version < prevVersion) {
       throw new FrontendServiceError('STALE_VERSION', {
         phase: 'type-editor',
@@ -239,9 +277,9 @@ export class SharedTypeEditorService {
       })
     }
 
-    const scope = typeDraftScope(ws.workspaceId, this.#endpoint, input.typeId)
-    const existing = this.#drafts.readDraft<TypeDraftPayload>(scope)
-    if (existing && existing.payload.version === input.version && !isDeepStrictEqual(existing.payload.entry, input.entry)) {
+    this.#checkDraft(versionKey, existing)
+    if (existing && existing.payload.version === input.version) {
+      if (isDeepStrictEqual(existing.payload.entry, JSON.parse(JSON.stringify(input.entry)))) return existing
       throw new FrontendServiceError('CONFLICT', {
         phase: 'type-editor',
         path: 'stageDraft.version',
@@ -257,8 +295,12 @@ export class SharedTypeEditorService {
       revision,
       pendingVersion: existing?.payload.pendingVersion,
     }
-    const saved = this.#drafts.saveDraft(scope, payload, { baseRevision: revision })
+    const saved = this.#drafts.withDraftMutation(scope, () => {
+      this.#checkDraft(versionKey, this.#drafts.readDraft<TypeDraftPayload>(scope))
+      return this.#drafts.saveDraft(scope, payload, { baseRevision: revision })
+    })
     this.#versions.set(versionKey, input.version)
+    this.#draftHeads.set(versionKey, saved.contentDigest)
 
     this.#emit({
       type: 'draft-saved',
@@ -269,6 +311,16 @@ export class SharedTypeEditorService {
       draft: payload,
     })
     return saved
+  }
+
+  /** A webview may have been destroyed while the extension host stayed alive. */
+  generations(): Record<string, number> {
+    const versions: Record<string, number> = Object.create(null)
+    for (const [key, version] of this.#versions) {
+      const [workspace, endpoint, typeId] = JSON.parse(key) as [string, string, string]
+      if (workspace === this.#bus.activeWorkspace.workspaceId && endpoint === this.#endpoint) versions[typeId] = version
+    }
+    return versions
   }
 
   getDraft(typeId: string): DraftRecord<TypeDraftPayload> | undefined {
@@ -286,8 +338,13 @@ export class SharedTypeEditorService {
         message: '类型正在保存中，禁止丢弃草稿',
       })
     }
-    const removed = this.#drafts.discardDraft(typeDraftScope(ws.workspaceId, this.#endpoint, typeId))
+    const scope = typeDraftScope(ws.workspaceId, this.#endpoint, typeId)
+    const removed = this.#drafts.withDraftMutation(scope, () => {
+      this.#checkDraft(busyKey, this.getDraft(typeId))
+      return this.#drafts.discardDraft(scope)
+    })
     if (removed) {
+      this.#draftHeads.delete(busyKey)
       this.#emit({
         type: 'draft-discarded',
         typeId,
@@ -300,6 +357,8 @@ export class SharedTypeEditorService {
   }
 
   async saveType(input: {
+    readonly compile?: CompileDraft
+    readonly submission?: TypeSubmission
     readonly typeId: string
     readonly panelId?: string
     readonly retry?: boolean
@@ -345,8 +404,12 @@ export class SharedTypeEditorService {
     }
 
     const scope = typeDraftScope(ws.workspaceId, this.#endpoint, input.typeId)
-    const draftRecord = this.#drafts.readDraft<TypeDraftPayload>(scope)
     const retry = input.retry === true
+    if (input.submission && !retry) this.stageDraft({ ...input.submission, typeId: input.typeId })
+    // Use the serialized snapshot for both compile and commit. Optional undefined
+    // properties are omitted on disk and must not count as a concurrent edit.
+    const draftRecord = this.#drafts.readDraft<TypeDraftPayload>(scope)
+    this.#checkDraft(busyKey, draftRecord)
     if (!retry && !draftRecord) {
       throw new FrontendServiceError('NOT_FOUND', {
         phase: 'type-editor',
@@ -392,6 +455,27 @@ export class SharedTypeEditorService {
       : this.#backend
 
     try {
+      let compileMessage: string | undefined
+      if (input.compile && !retry && draftRecord) {
+        const snapshot = this.#catalog
+        compileMessage = await input.compile(snapshot, draftRecord.payload, dirname(this.#drafts.storageRoot))
+        const recent = await provider.getCatalog(capturedWorkspaceId, capturedEndpoint)
+        const draft = this.#drafts.readDraft<TypeDraftPayload>(scope)
+        // A compile may take several seconds. Commit only the checked revision, never a newer draft.
+        if (ws.epoch !== this.#bus.activeWorkspace.epoch || this.#endpoint !== capturedEndpoint ||
+            capturedWorkspaceId !== recent.workspaceId || capturedEndpoint !== recent.endpoint ||
+            this.#catalog !== snapshot || (this.#activeTypeId && this.#activeTypeId !== input.typeId) ||
+            (input.panelId && input.panelId !== this.#activePanelId) ||
+            draft?.draftVersion !== capturedDraftVersion || !isDeepStrictEqual(draft?.payload, draftRecord.payload) ||
+            !isDeepStrictEqual({ ...recent.revisions }, { ...snapshot.revisions }) ||
+            !isDeepStrictEqual(recent.pending, snapshot.pending) ||
+            !isDeepStrictEqual({ ...recent.diagnostics }, { ...snapshot.diagnostics })) {
+          throw new FrontendServiceError('CONFLICT', {
+            phase: 'type-editor', path: 'saveType.compile',
+            message: '编译期间工作区、目录或草稿有变化，未提交。请刷新后重新编译。',
+          })
+        }
+      }
       const receipt = await provider.saveType({
         workspaceId: capturedWorkspaceId,
         endpoint: capturedEndpoint,
@@ -408,7 +492,9 @@ export class SharedTypeEditorService {
         receipt.endpoint !== this.#endpoint ||
         receipt.typeId !== input.typeId ||
         receipt.requestId !== requestId ||
-        receipt.generation !== generation
+        receipt.generation !== generation ||
+        receipt.catalog.workspaceId !== capturedWorkspaceId ||
+        receipt.catalog.endpoint !== capturedEndpoint
       ) {
         throw new FrontendServiceError('SAVE_FAILED', {
           phase: 'type-editor',
@@ -418,16 +504,14 @@ export class SharedTypeEditorService {
       }
 
       const remoteType = receipt.catalog.types.find(t => t.id === input.typeId)
-      if (remoteType && receipt.status !== 'conflict' && draftRecord && !retry) {
-        const valueConstraints = (slots: readonly TypeSchema['slots'][number][]) =>
-          new Map(slots.filter(s => s.valueType !== undefined).map(s => [s.role, s.valueType]))
-        if (!isDeepStrictEqual(valueConstraints(remoteType.slots), valueConstraints(draftRecord.payload.entry.slots))) {
-          throw new FrontendServiceError('SAVE_FAILED', {
-            phase: 'type-editor',
-            path: 'saveType.valueTypeRoundtrip',
-            message: '回执中的字段类型约束与提交不一致，本地草稿已保留',
-          })
-        }
+      if (receipt.status !== 'conflict' && (!remoteType ||
+          receipt.catalog.revisions[input.typeId] !== receipt.revision ||
+          (!retry && !isDeepStrictEqual(remoteType, draftRecord?.payload.entry)))) {
+        throw new FrontendServiceError('SAVE_FAILED', {
+          phase: 'type-editor',
+          path: 'saveType.roundtrip',
+          message: '保存回执中的类型定义或修订与提交不一致，本地草稿已保留',
+        })
       }
 
       this.#catalog = receipt.catalog
@@ -447,9 +531,23 @@ export class SharedTypeEditorService {
         return receipt
       }
 
-      if (receipt.status === 'saved' && capturedDraftVersion !== undefined) {
-        // Clears ONLY if no newer draft version was written during the in-flight save.
-        this.#drafts.confirmSaved(scope, capturedDraftVersion)
+      this.#drafts.endSave(scope)
+      this.#drafts.withDraftMutation(scope, () => {
+        const latest = this.#drafts.readDraft<TypeDraftPayload>(scope)
+        if (!latest || latest.contentDigest !== this.#draftHeads.get(busyKey)) return
+        if (receipt.status === 'saved' && latest.payload.version === generation &&
+            latest.draftVersion === capturedDraftVersion) {
+          if (this.#drafts.confirmSaved(scope, capturedDraftVersion)) this.#draftHeads.delete(busyKey)
+        } else if (latest.payload.revision === baseRevision) {
+          // Only advance the base of our own newer edits, preserving their content.
+          const updated = this.#drafts.saveDraft(scope, {
+            ...latest.payload, revision: receipt.revision,
+            pendingVersion: receipt.status === 'pending' ? generation : undefined,
+          }, { baseRevision: receipt.revision })
+          this.#draftHeads.set(busyKey, updated.contentDigest)
+        }
+      })
+      if (receipt.status === 'saved') {
         this.#emit({
           type: 'saved',
           typeId: input.typeId,
@@ -459,12 +557,6 @@ export class SharedTypeEditorService {
           revision: receipt.revision,
         })
       } else if (receipt.status === 'pending' && draftRecord) {
-        this.#drafts.endSave(scope)
-        this.#drafts.saveDraft(scope, {
-          ...draftRecord.payload,
-          revision: receipt.revision,
-          pendingVersion: generation,
-        }, { baseRevision: receipt.revision })
         this.#emit({
           type: 'pending',
           typeId: input.typeId,
@@ -478,6 +570,7 @@ export class SharedTypeEditorService {
 
       this.#emit({
         type: 'catalog-updated',
+        catalog: receipt.catalog,
         typeId: input.typeId,
         workspaceId: capturedWorkspaceId,
         endpoint: capturedEndpoint,
@@ -485,16 +578,22 @@ export class SharedTypeEditorService {
         revision: receipt.revision,
       })
 
-      return receipt
+      return compileMessage && receipt.status === 'saved' ? { ...receipt, compileMessage } : receipt
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error)
-      this.#drafts.recordSaveFailure(scope, msg)
+      this.#drafts.endSave(scope)
+      try {
+        this.#drafts.withDraftMutation(scope, () => {
+          const latest = this.#drafts.readDraft<TypeDraftPayload>(scope)
+          if (latest && latest.contentDigest === draftRecord?.contentDigest) this.#drafts.recordSaveFailure(scope, msg)
+        })
+      } catch { /* Do not mask the original failure or overwrite another writer. */ }
       this.#emit({
         type: 'save-failed',
         typeId: input.typeId,
         workspaceId: capturedWorkspaceId,
         endpoint: capturedEndpoint,
-        providerMode: this.#catalog.providerMode,
+        providerMode: this.#catalog?.providerMode ?? 'local-fallback',
         message: msg,
       })
       throw error
