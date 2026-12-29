@@ -1,6 +1,7 @@
 import type { MindMapNode, NodeData } from '@/types'
 import { previewCode, sliceContent } from '@/services/codeViews'
 import { extractMathFormula } from './latex'
+import { canvasMathOutput, measureFormula } from './formulaMeasurement'
 import { hasCellMath } from './tableCell'
 
 /**
@@ -159,7 +160,15 @@ export function getTableGeometry(node: MindMapNode): TableGeometry | null {
                 width = Math.max(width, 160, Math.min(CODE_MAX_WIDTH, longest + 38))
                 rowHeights[r + 1] = Math.max(rowHeights[r + 1], Math.min(CODE_MAX_HEIGHT, 36 + lines.length * CODE_LINE_HEIGHT))
             } else if (type?.kind === 'formula' || (node.data?.tableView && hasCellMath(value))) {
-                const size = mathGeometry(value)
+                const display = type?.kind === 'formula'
+                const measured = measureFormula(value, {
+                    kind: display ? 'display' : 'cell', fontSize: 13, lineHeight: display ? undefined : 28,
+                })
+                // LinkedTableView has 8px horizontal + 4px vertical inset, and collapsed borders.
+                const size = measured ? {
+                    width: Math.min(MATH_MAX_WIDTH, Math.ceil(measured.width) + 17),
+                    height: Math.min(MATH_MAX_HEIGHT, Math.ceil(measured.height) + 9),
+                } : mathGeometry(value)
                 width = Math.max(width, size.width)
                 rowHeights[r + 1] = Math.max(rowHeights[r + 1], size.height)
             } else {
@@ -326,7 +335,15 @@ function estimateMathLineWidth(line: string): number {
 
 /** 公式节点尺寸（布局、拖拽包围盒与画布渲染共用） */
 export function getMathGeometry(node: MindMapNode): { width: number; height: number } {
-    return mathGeometry(node.text || '')
+    const measured = measureFormula(node.text || '', {
+        kind: 'node', fontSize: 14, output: canvasMathOutput,
+    })
+    if (!measured) return mathGeometry(node.text || '')
+    // Keep the 14 × 10 px canvas padding. Ordinary nodes have a 60 × 36 px hit target.
+    return {
+        width: Math.max(60, Math.min(MATH_MAX_WIDTH, Math.ceil(measured.width) + 28)),
+        height: Math.max(36, Math.min(MATH_MAX_HEIGHT, Math.ceil(measured.height) + 20)),
+    }
 }
 
 function mathGeometry(text: string): { width: number; height: number } {

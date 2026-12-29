@@ -34,7 +34,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onScopeDispose, ref } from 'vue'
+import { onFormulaMetricsChange } from '@/utils/formulaMeasurement'
 import type { MindMapNode } from '@/types'
 import { useDatasetStore } from '@/stores/datasetStore'
 import { materializeViewTable } from '@/services/tableViews'
@@ -48,7 +49,12 @@ const view = computed(() => props.node.data!.tableView!)
 const dataset = computed(() => store.byId(view.value.datasetId))
 const live = computed(() => materializeViewTable(dataset.value, view.value))
 const table = computed(() => props.node.data?.table)
-const geometry = computed(() => getTableGeometry(props.node))
+const fontRevision = ref(0)
+onScopeDispose(onFormulaMetricsChange(() => fontRevision.value++))
+const geometry = computed(() => {
+  void fontRevision.value
+  return getTableGeometry(props.node)
+})
 
 function language(r: number, c: number) {
   const type = table.value?.cellTypes?.[r]?.[c]
@@ -80,7 +86,7 @@ th {
   margin: 0; padding: 0; white-space: pre; tab-size: 4; line-height: 19px;
   font-family: 'SF Mono', 'Menlo', 'Consolas', monospace;
 }
-.tn-formula { display: grid; align-items: center; min-height: 100%; }
+.tn-formula { display: grid; align-items: center; min-height: 100%; min-width: max-content; }
 .tn-body :deep(.katex-display) { margin: 4px 0; }
 .tn-missing { color: var(--color-error, #c2410c); padding: 6px; font-size: 12px; }
 </style>

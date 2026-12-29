@@ -1,5 +1,8 @@
 import type { MindMapNode, PolymorphicProjection } from '@/types'
 import { getCodeGeometry, getCodeViewGeometry, getExcerptGeometry, getTableGeometry, getGraphGeometry, getMathGeometry, isMathNode } from './specialNodes'
+import { canvasMathOutput, measureFormula } from './formulaMeasurement'
+import { hasLatex } from './latex'
+import { renderMarkdown } from './markdown'
 import { isEdgeTypeNode } from './typedNodes'
 
 const POINTER_REF_PROJECTION_MIN_SIZES: Readonly<Record<PolymorphicProjection, { width: number; height: number }>> = {
@@ -368,6 +371,21 @@ export function calculateNodeSize(node: MindMapNode): { width: number; height: n
     const markdownImageCount = getMarkdownImageCount(node.text)
     const hasDataImage = hasNodeDataImage(node)
     const imageCount = markdownImageCount + (hasDataImage ? 1 : 0)
+    // Measure the rendered paragraph, including surrounding text and line breaks, once.
+    if (!imageCount && !node.data?.pointerRef && hasLatex(node.text)) {
+        const px = node.style?.fontSize || 13
+        const measured = measureFormula(node.text, {
+            kind: 'markdown', fontSize: px, lineHeight: px * LINE_HEIGHT_RATIO,
+            output: canvasMathOutput, bold: node.style?.fontWeight === 'bold',
+            textWidth: MAX_TEXT_NODE_WIDTH - totalPaddingX - iconWidth,
+            maxWidth: MAX_FORMULA_NODE_WIDTH - totalPaddingX - iconWidth,
+            render: () => renderMarkdown(node.text, { mathOutput: canvasMathOutput }),
+        })
+        if (measured) return {
+            width: Math.max(MIN_NODE_WIDTH, Math.min(MAX_FORMULA_NODE_WIDTH, Math.ceil(measured.width) + totalPaddingX + iconWidth)),
+            height: Math.max(MIN_NODE_HEIGHT, Math.ceil(measured.height) + totalPaddingY),
+        }
+    }
     const measuredText = stripMarkdownForMeasure(node.text)
     const textWidth = estimateTextWidth(measuredText) * fontScale
     const latex = analyzeLatex(node.text, fontSize)

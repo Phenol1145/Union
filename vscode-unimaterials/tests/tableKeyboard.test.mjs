@@ -5,8 +5,11 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { tableRendererDefines } from '../scripts/tableRenderer.mjs'
 
+const define = await tableRendererDefines()
+define.__TABLE_RENDERER_JS__ = JSON.stringify(JSON.parse(define.__TABLE_RENDERER_JS__) +
+  '\nif (window.metrics) UniTableRenderer = { ...UniTableRenderer, ...window.metrics };')
 const { outputFiles } = await build({
-  define: await tableRendererDefines(),
+  define,
   entryPoints: [fileURLToPath(new URL('../src/datasets/editorHtml.ts', import.meta.url))],
   bundle: true, format: 'cjs', write: false,
 })
@@ -16,7 +19,7 @@ const html = module.exports.buildEditorHtml('table', 'tables', 'TableDB', 'test'
 const script = new vm.Script(/<script nonce="test">([\s\S]*?)<\/script>/.exec(html)[1])
 
 // Exercise the Webview's own keyboard listeners and save messages on a two-by-two table.
-function table(initialRows) {
+function table(initialRows, metrics) {
   const messages = []
   class Element {
     children = []
@@ -50,6 +53,7 @@ function table(initialRows) {
     }
   }
   const window = new Element('window')
+  window.metrics = metrics
   const elements = Object.fromEntries([...html.matchAll(/<(\w+) id="(\w+)"/g)].map(([, tag, id]) => [id, new Element(tag)]))
   const document = { getElementById: id => elements[id], createElement: tag => new Element(tag), addEventListener() {} }
   script.runInNewContext({ window, document, acquireVsCodeApi: () => ({ postMessage: m => messages.push(structuredClone(m)) }) })
@@ -79,6 +83,50 @@ function table(initialRows) {
     },
   }
 }
+
+test('font changes resize rendered formulas in place without editing the draft or measuring code', () => {
+  // The VM has no layout engine. Supply browser measurements, leaving the real renderer and editor intact.
+  let remeasure
+  let width = 370
+  const grid = table([
+    { id: 'x', cells: { a: 'x^2', b: 'value $x$' }, cellTypes: { a: { kind: 'formula' } } },
+    { id: 'y', cells: { a: '$code$', b: 'plain' }, cellTypes: { a: { kind: 'code' } } },
+  ], {
+    measureFormula(text, { kind }) {
+      if (text === 'x^2' && kind === 'display') return { width, height: 61 }
+      if (text === 'value $x$' && kind === 'cell') return { width: width + 50, height: 25 }
+      assert.fail('unexpected measurement ' + kind + ' ' + text)
+    },
+    onFormulaMetricsChange(cb) { remeasure = cb; return () => {} },
+  })
+  const cell = grid.find('.cell[data-r="x"][data-c="a"]')
+  const display = cell.parentElement.querySelector('.cell-math-display')
+  const mixed = grid.find('.cell[data-r="x"][data-c="b"]').parentElement.querySelector('.cell-math-display')
+  assert.equal(display.style.minWidth, '390px', 'formula plus horizontal padding')
+  assert.equal(display.style.minHeight, '75px', 'formula plus vertical padding')
+  assert.equal(mixed.style.minWidth, '440px')
+  cell.focus()
+  grid.press('F2', false)
+  cell.value = 'draft'
+  cell.oninput()
+  width = 740
+  remeasure()
+  assert.equal(mixed.style.minWidth, '810px')
+  assert.equal(grid.focused, cell)
+  assert.equal(cell.value, 'draft')
+  assert.equal(grid.find('.ds-math-preview').hidden, false)
+  grid.press('Escape', false)
+  assert.equal(display.style.minWidth, '760px')
+  assert.equal(cell.value, 'x^2')
+  grid.press('ArrowRight', false)
+  grid.press('F2', false)
+  grid.focused.value = 'plain'
+  grid.focused.oninput()
+  grid.press('Enter', false)
+  remeasure()
+  assert.equal(mixed.style.minWidth, '')
+  assert.equal(mixed.style.minHeight, '')
+})
 
 test('live math follows the draft, hides on Tab and saves only the original source', () => {
   const grid = table()

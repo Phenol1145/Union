@@ -183,15 +183,17 @@ export function buildEditorHtml(kind: EditorKind, category: string, categoryLabe
   .ds-grid td.has-rendering:not(.is-editing) .cell::selection { background: transparent; color: transparent; }
   .cell-math-display {
     display: none; position: relative; padding: 7px 10px; pointer-events: none;
-    font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; overflow: hidden;
+    font-size: 13px; line-height: 1.45; overflow-wrap: anywhere;
   }
   .ds-grid td.has-rendering:not(.is-editing) .cell-math-display { display: block; }
   .ds-grid .cell[data-kind="code"] + .cell-math-display {
     white-space: pre-wrap; font-family: var(--vscode-editor-font-family, monospace);
-    tab-size: 4; text-align: left !important; max-height: 15em;
+    tab-size: 4; text-align: left !important; max-height: 15em; overflow: hidden;
   }
-  .cell-math-display .katex-display, .ds-preview-body .katex-display { margin: .18em 0; }
-  .ds-grid td:has(.katex-display), .ds-grid td:has([data-kind="code"]) { max-width: min(520px, 65vw); }
+  .cell-math-display .katex-display { margin: 0; }
+  .ds-preview-body .katex-display { margin: .18em 0; min-width: max-content; }
+  .ds-grid td:has(.katex, .katex-error) { max-width: none; }
+  .ds-grid td:has([data-kind="code"]) { max-width: min(520px, 65vw); }
   .ds-cell-controls {
     display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 5px 12px 8px;
   }
@@ -822,10 +824,30 @@ ${rendererJs}
     return UniTableRenderer.hasCellMath(text) ? UniTableRenderer.renderCellMathHtml(text) : '';
   }
 
+  // Let the grid scroll as a whole. Keep the input in front for navigation and editing.
+  var formulaCells = new Map();
+  function sizeFormulaCell(source, displayEl) {
+    var size = source && UniTableRenderer.measureFormula(source.text, {
+      kind: source.kind, fontSize: 13, lineHeight: 13 * 1.45,
+      textWidth: source.kind === 'cell' ? 260 : undefined
+    });
+    // The renderer excludes padding. The display box uses border-box and 7px 10px padding.
+    displayEl.style.minWidth = size ? Math.ceil(size.width + 20) + 'px' : '';
+    // Mixed text can reflow when another row sets a wider column.
+    displayEl.style.minHeight = size && source.kind === 'display' ? Math.ceil(size.height + 14) + 'px' : '';
+  }
+  if (kind === 'table') {
+    var stopMeasuring = UniTableRenderer.onFormulaMetricsChange(function () {
+      formulaCells.forEach(sizeFormulaCell);
+    });
+    window.addEventListener('pagehide', stopMeasuring);
+  }
+
   function syncCellDisplay(td, input, text, align) {
     var displayEl = td.querySelector('.cell-math-display');
     displayEl.style.textAlign = align;
-    var html = text && input.getAttribute('data-kind') === 'code'
+    var cellKind = input.getAttribute('data-kind');
+    var html = text && cellKind === 'code'
       ? UniTableRenderer.renderCode(text, input.getAttribute('data-language'))
       : mathMarkup(input, text);
     if (html) {
@@ -834,6 +856,13 @@ ${rendererJs}
     } else {
       displayEl.textContent = '';
       td.classList.remove('has-rendering');
+    }
+    if (html && cellKind !== 'code') {
+      var source = { text: text, kind: cellKind === 'formula' ? 'display' : 'cell' };
+      formulaCells.set(displayEl, source);
+      sizeFormulaCell(source, displayEl);
+    } else if (formulaCells.delete(displayEl)) {
+      sizeFormulaCell(null, displayEl);
     }
   }
 
@@ -1250,6 +1279,7 @@ ${rendererJs}
 
   function renderTableView() {
     cancelEdit(false);
+    formulaCells.clear();
     bodyEl.textContent = '';
 
     var bar = el('div', 'ds-editor-bar');

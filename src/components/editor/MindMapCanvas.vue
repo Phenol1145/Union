@@ -201,6 +201,7 @@
               <div
                 xmlns="http://www.w3.org/1999/xhtml"
                 class="math-node-view"
+                @wheel="scrollFormula"
                 v-html="renderDisplayMath(node.node.text, { output: nodeLatexOutput })"
               ></div>
             </foreignObject>
@@ -403,6 +404,7 @@
               <div
                 xmlns="http://www.w3.org/1999/xhtml"
                 class="md-content"
+                @wheel="scrollFormula"
                 :class="{ 'md-content-image': hasNodePhoto(node) || hasMarkdownImage(node.node.text) }"
                 :style="getRichContentStyle(node)"
               >
@@ -786,6 +788,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { canvasMathOutput as nodeLatexOutput, onFormulaMetricsChange } from '@/utils/formulaMeasurement'
 import { useMapStore } from '@/stores/mapStore'
 import type { MindMapNode, PolymorphicProjection } from '@/types'
 import { isMindMapDocument, type MindMapDocument } from '@/types'
@@ -1566,6 +1569,7 @@ watch(
 
 // 图数据集节点数变化 → 图视图节点自适应尺寸变化 → 重跑布局（不触碰文档数据）
 watch(graphViewLayoutVersion, () => updateLayout())
+onUnmounted(onFormulaMetricsChange(updateLayout))
 
 // 可见的多态指针节点自动按需解析投影（纯运行时缓存，不污染 .um）
 watch(
@@ -2484,13 +2488,13 @@ function shouldRenderRichContent(node: LayoutNode): boolean {
   return hasMarkdownFormat(node.node.text) || hasNodePhoto(node) || willTextWrap(node.node.text)
 }
 
-// WebKit（WKWebView/Safari）不绘制 SVG foreignObject 内的 KaTeX HTML 子树，
-// 节点必须改用原生 MathML；Chromium 下保留 KaTeX HTML 以获得完整排版（矩阵等）。
-const IS_WEBKIT = typeof navigator !== 'undefined'
-  && /AppleWebKit/i.test(navigator.userAgent)
-  && !/(Chrome|Chromium|Edg|OPR)\//i.test(navigator.userAgent)
-
-const nodeLatexOutput = IS_WEBKIT ? 'mathml' : 'html'
+function scrollFormula(event: WheelEvent) {
+  const el = event.currentTarget as HTMLElement
+  if (!event.ctrlKey && (el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth)
+      && getComputedStyle(el).overflow === 'auto') {
+    event.stopPropagation()
+  }
+}
 
 function getRenderedMarkdown(text: string): string {
   return renderMarkdown(text, { mathOutput: nodeLatexOutput })
@@ -4412,6 +4416,16 @@ onUnmounted(() => {
   color: var(--color-text);
 }
 
+.md-content:not(.md-content-image):has(.katex-block) {
+  overflow: auto;
+  justify-content: safe center;
+  align-items: safe center;
+}
+
+.md-content:not(.md-content-image) :deep(.katex-block > .katex-display) {
+  min-width: max-content;
+}
+
 /* 节点内 MathML 模式：KaTeX 默认把 .katex-mathml 视觉隐藏，这里要显示 */
 .md-content :deep(.katex-mathml-node .katex-mathml) {
   position: static;
@@ -4753,19 +4767,18 @@ onUnmounted(() => {
   width: 100%;
   height: 100%;
   display: flex;
-  align-items: center;
-  justify-content: center;
   padding: 10px 14px;
   box-sizing: border-box;
-  overflow: hidden;
+  overflow: auto;
   color: var(--color-text);
   font-size: 14px;
 }
 
 .math-node-view :deep(.math-node-katex) {
-  width: 100%;
+  flex: none;
+  width: max-content;
+  margin: auto;
   text-align: center;
-  overflow: hidden;
 }
 
 .math-node-view :deep(.katex-display) {
