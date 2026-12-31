@@ -665,6 +665,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
 
   const editors = new UniMapEditors({
     extensionPath: ui.extensionPath,
+    logicalName: uri => logical?.sidebarName(uri),
     catalog: async () => (cachedCatalog ?? await refreshCatalog()).types,
     notify: message => ui.showNotification(message),
     openPlain: async uri => { await ui.openWithDefaultEditor?.(uri) },
@@ -1099,7 +1100,10 @@ export async function setup(api: SubpluginApi): Promise<void> {
 
   // ---------- Views & CustomEditors ----------
   const code = tryGetVscodeApi()
-  const refreshMaps = () => ui.refreshTreeView?.('unimap.maps')
+  const refreshMaps = () => {
+    editors.refreshSidebarName()
+    ui.refreshTreeView?.('unimap.maps')
+  }
   const tree = (() => {
     if (!code?.workspace?.registerFileSystemProvider) return
     const fs = createMapFileSystem(code, getGatewayClient, refreshMaps)
@@ -1127,7 +1131,11 @@ export async function setup(api: SubpluginApi): Promise<void> {
   const isLogicalRow = (row: unknown) => typeof (row as {viewId?: unknown})?.viewId === 'string'
   api.registerContribution('view', 'unimap.maps', async (parent?: unknown) => {
     await restoreMapView()
-    if (logical?.active()) return logical.children(parent)
+    if (logical?.active()) {
+      const rows = await logical.children(parent)
+      if (parent == null) editors.refreshSidebarName()
+      return rows
+    }
     return isLogicalRow(parent) ? [] : tree?.children(parent) ?? []
   })
 
@@ -1141,7 +1149,10 @@ export async function setup(api: SubpluginApi): Promise<void> {
 
   for (const ceType of meta.registry.customEditors) {
     api.registerContribution('customEditor', ceType, (rawPayload: unknown) => {
-      return editors.resolve(ceType, rawPayload as Parameters<UniMapEditors['resolve']>[1])
+      const payload = rawPayload as Parameters<UniMapEditors['resolve']>[1]
+      const result = editors.resolve(ceType, payload)
+      if (payload.document?.uri?.scheme === 'unimap-vault') void restoreMapView()
+      return result
     })
   }
 

@@ -117,16 +117,23 @@
             >{{ getIconEmoji(node.node.data.icon) }}</text>
 
 
+            <foreignObject
+              v-if="entityRender(node.node)?.kind === 'source' && editingNodeId !== node.id"
+              :x="-node.width / 2" :y="-node.height / 2" :width="node.width" :height="node.height"
+            >
+              <pre class="entity-source" @wheel="scrollFormula">{{ node.node.text }}</pre>
+            </foreignObject>
+
             <!-- 表格节点 -->
             <foreignObject
-              v-if="isTableNode(node.node) && editingNodeId !== node.id"
+              v-else-if="isTableNode(node.node) && editingNodeId !== node.id"
               :x="-node.width / 2"
               :y="-node.height / 2"
               :width="node.width"
               :height="node.height"
             >
               <div xmlns="http://www.w3.org/1999/xhtml" class="table-node">
-                <LinkedTableView v-if="node.node.data?.tableView" :node="node.node" />
+                <LinkedTableView v-if="node.node.data?.tableView || entityRender(node.node)?.kind === 'table'" :node="node.node" />
                 <table v-else class="tn-table">
                   <thead>
                     <tr>
@@ -280,7 +287,7 @@
             </foreignObject>
 
             <!-- 表格选中时的行列控制条 -->            <foreignObject
-              v-if="isTableNode(node.node) && selectedIds.includes(node.id)"
+              v-if="isTableNode(node.node) && entityRender(node.node)?.kind !== 'table' && selectedIds.includes(node.id)"
               :x="-node.width / 2"
               :y="-node.height / 2 - 30"
               :width="node.width"
@@ -395,7 +402,7 @@
 
 
             <foreignObject
-              v-else-if="!isTableNode(node.node) && !isCodeNode(node.node) && !isMathNode(node.node) && !isGraphViewNode(node.node) && !isCodeViewNode(node.node) && !isExcerptViewNode(node.node) && !isPointerRefNode(node.node) && shouldRenderRichContent(node) && editingNodeId !== node.id"
+              v-else-if="entityRender(node.node)?.kind !== 'source' && !isTableNode(node.node) && !isCodeNode(node.node) && !isMathNode(node.node) && !isGraphViewNode(node.node) && !isCodeViewNode(node.node) && !isExcerptViewNode(node.node) && !isPointerRefNode(node.node) && shouldRenderRichContent(node) && editingNodeId !== node.id"
               :x="-node.width / 2"
               :y="-node.height / 2"
               :width="node.width"
@@ -433,7 +440,7 @@
             
             
             <text
-              v-else-if="!isTableNode(node.node) && !isCodeNode(node.node) && !isMathNode(node.node) && !isGraphViewNode(node.node) && !isCodeViewNode(node.node) && !isExcerptViewNode(node.node) && !isPointerRefNode(node.node) && editingNodeId !== node.id"
+              v-else-if="entityRender(node.node)?.kind !== 'source' && !isTableNode(node.node) && !isCodeNode(node.node) && !isMathNode(node.node) && !isGraphViewNode(node.node) && !isCodeViewNode(node.node) && !isExcerptViewNode(node.node) && !isPointerRefNode(node.node) && editingNodeId !== node.id"
               class="node-text" 
               :x="node.node.data?.icon ? 8 : 0"
               text-anchor="middle" 
@@ -447,8 +454,13 @@
             <g
               v-if="getNodeTypeBadge(node.node) && editingNodeId !== node.id"
               class="node-type-badge"
+              :class="{ 'has-issue': entityRender(node.node)?.issue, selectable: canChooseDisplay(node.node) }"
+              @mousedown.stop
+              @click.stop="openDisplayPicker(node.id)"
+              @dblclick.stop
               :transform="`translate(${-node.width / 2 + 6}, ${-node.height / 2 - 9})`"
             >
+              <title>{{ entityRender(node.node)?.issue || entityRender(node.node)?.label || '显示方式' }}</title>
               <rect
                 x="0"
                 y="0"
@@ -676,6 +688,7 @@
       @add-child="handleTypedAddChild"
       @add-sibling="handleTypedAddSibling"
       @assign-type="openAssignTypePicker"
+      @choose-display="openDisplayPicker"
       @untype="handleUntypeNode"
       @insert-view="openViewPicker('child')"
       @insert-math="handleInsertMathNode"
@@ -686,6 +699,11 @@
       @yank-shallow="yankNodeShallow"
       @yank-deep-typed="yankTypedNodeDeep"
     />
+    <EntityViewPicker v-if="displayTarget" :node="displayTarget"
+      :schema="typeCatalog.find(s => s.id === displayTarget?.data?.typeId)"
+      :issue="entityRender(layoutNodes.find(n => n.id === displayTarget?.id)?.node ?? displayTarget)?.issue"
+      @select="applyDisplay" @close="displayTargetId = null"
+      @manage="displayTargetId = null; handleManageNodeTypes()" />
     <TypePickerPopover
       :open="typePicker !== null"
       :mode="typePicker?.mode ?? 'assign-type'"
@@ -877,6 +895,8 @@ import {
 import NodeEditor from './NodeEditor.vue'
 import ContextMenu from './ContextMenu.vue'
 import TypePickerPopover from './TypePickerPopover.vue'
+import EntityViewPicker from './EntityViewPicker.vue'
+import { canChooseDisplay, entityRender, projectEntityTree } from '@/utils/entityViews'
 import MindMapRadar from './MindMapRadar.vue'
 import { typeCatalog, refreshTypeCatalog } from '@/services/typeCatalog'
 import {
@@ -1260,7 +1280,9 @@ const activeBranchIds = computed<string[]>(() => {
 
 const editingNode = computed(() => {
   if (!editingNodeId.value) return null
-  return layoutNodes.value.find(n => n.id === editingNodeId.value)
+  const layout = layoutNodes.value.find(n => n.id === editingNodeId.value)
+  const original = mapStore.findNode(editingNodeId.value)
+  return layout && original ? { ...layout, node: original } : null
 })
 
 const RAINBOW_COLORS = [
@@ -1514,7 +1536,7 @@ const summaries = computed<SummaryData[]>(() => {
 
 function updateLayout() {
   const result = layoutMindMap(
-    mapStore.document.root,
+    projectEntityTree(mapStore.document.root, typeCatalog.value),
     mapStore.document.layout,
     {
       ...layoutOptions,
@@ -1569,6 +1591,7 @@ watch(
 
 // 图数据集节点数变化 → 图视图节点自适应尺寸变化 → 重跑布局（不触碰文档数据）
 watch(graphViewLayoutVersion, () => updateLayout())
+watch(typeCatalog, updateLayout)
 onUnmounted(onFormulaMetricsChange(updateLayout))
 
 // 可见的多态指针节点自动按需解析投影（纯运行时缓存，不污染 .um）
@@ -2153,8 +2176,9 @@ function getNodeRadius(node: LayoutNode): number {
 }
 
 function getNodeTypeBadge(node: MindMapNode): { label: string; width: number; color?: string } | null {
-  const label = getTypeBadgeLabel(node, typeCatalog.value)
-  if (!label) return null
+  const name = getTypeBadgeLabel(node, typeCatalog.value)
+  if (!name) return null
+  const label = entityRender(node)?.issue ? '⚠ ' + name : name
   let textW = 0
   for (const ch of label) {
     textW += /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/.test(ch) ? 10 : 6
@@ -2208,6 +2232,23 @@ function getNodeScreenAnchor(nodeId: string): { x: number; y: number } {
     x: (rect?.left ?? 0) + (rect?.width ?? 600) / 2 - 120,
     y: (rect?.top ?? 0) + (rect?.height ?? 400) / 2 - 80,
   }
+}
+
+const displayTargetId = ref<string | null>(null)
+const displayTarget = computed(() => displayTargetId.value ? mapStore.findNode(displayTargetId.value) : null)
+watch(() => mapStore.document.id, () => { displayTargetId.value = null })
+
+function openDisplayPicker(nodeId: string) {
+  if (!canChooseDisplay(mapStore.findNode(nodeId))) return
+  mapStore.selectNode(nodeId)
+  displayTargetId.value = nodeId
+}
+
+function applyDisplay(id: string) {
+  const node = displayTarget.value
+  displayTargetId.value = null
+  if (!node || !canChooseDisplay(node) || (node.data?.entityView?.id ?? '') === id) return
+  mapStore.updateNodeData(node.id, { entityView: id ? {id} : undefined })
 }
 
 function openAssignTypePicker(nodeId: string) {
@@ -3945,20 +3986,11 @@ function handleToggleMathNode(nodeId?: string) {
   if (!targetId) return
   const node = mapStore.findNode(targetId)
   if (!node) return
-  if (isMathNode(node)) {
-    if (node.data) {
-      delete node.data.math
-    }
-    mapStore.document.updatedAt = Date.now()
-    setKeymapMessage('已转为 Markdown 节点')
-  } else {
-    node.data = {
-      ...(node.data || {}),
-      math: defaultMathData(),
-    }
-    mapStore.document.updatedAt = Date.now()
-    setKeymapMessage('已转为公式节点')
-  }
+  if (isTypedBlockNode(node)) return openDisplayPicker(node.id)
+  if (isEdgeTypeNode(node)) return
+  const wasMath = isMathNode(node)
+  mapStore.updateNodeData(node.id, { math: wasMath ? undefined : defaultMathData() })
+  setKeymapMessage(wasMath ? '已转为 Markdown 节点' : '已转为公式节点')
 }
 
 /** 键盘（m 键）打开节点菜单：定位于节点屏幕坐标 */
@@ -4243,6 +4275,12 @@ onUnmounted(() => {
 
 .node-type-badge {
   pointer-events: none;
+}
+.node-type-badge.selectable { pointer-events: auto; cursor: pointer; }
+.node-type-badge.has-issue .node-type-badge-bg { stroke: var(--vscode-editorWarning-foreground, #c47c21); }
+.entity-source {
+  margin: 0; padding: 8px 12px; height: 100%; overflow: auto; box-sizing: border-box;
+  font: 13px/19px var(--vscode-editor-font-family, monospace); color: var(--color-text);
 }
 
 .node-type-badge-bg {

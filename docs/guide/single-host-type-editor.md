@@ -1,5 +1,7 @@
 # Union 2.1 合并 UniMap 与 UniDit 的共享类型编辑会话 (`#85` / `OPEN-3.b`)
 
+要为类型设置默认显示、绑定字段或在单个节点切换公式与表格，请参阅[实体与显示方式](entity-views.md)。
+
 对应 [**#85 (`OPEN-3.b`)**](https://github.com/Phenol1145/Union/issues/85)（母题 [#67](https://github.com/Phenol1145/Union/issues/67)，独立验收 [#73](https://github.com/Phenol1145/Union/issues/73)，衔接 [#81](https://github.com/Phenol1145/Union/issues/81)、[#84](https://github.com/Phenol1145/Union/issues/84)）。
 
 ## 1. 架构与宿主服务替代旧扩展 ID 探测

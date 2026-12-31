@@ -22,7 +22,8 @@ entry = dict(id='lab', name='实验', badgeColor='#ccddee', slots=[
 other = dict(id='card', name='卡片', slots=[])
 markup = render()
 with sync_playwright() as pw:
-    browser = pw.chromium.launch(headless=True, chromium_sandbox=True)
+    browser = pw.chromium.launch(headless=True, chromium_sandbox=True,
+                                 args=['--use-mock-keychain', '--password-store=basic', '--disable-background-networking'])
     try:
         context = browser.new_context(offline=True, service_workers='block')
         page = context.new_page()
@@ -66,6 +67,33 @@ with sync_playwright() as pw:
         assert '<img' in page.inner_text('body') and page.locator('img').count() == 0
         page.select_option('#component', 'report@1')
         assert '适用所有记录' in page.inner_text('body')
+        page.click('#add-view')
+        page.fill('[name=view-label]', ' 公式 ')
+        page.select_option('[name=view-kind]', 'math')
+        page.select_option('[name=view-role]', 'title')
+        formula = page.evaluate('sent.at(-1).entry.entityViews[0]')
+        assert formula['label'] == '公式' and formula['role'] == 'title'
+        page.click('#add-view')
+        page.locator('[name=view-label]').last.fill('公式')
+        assert page.is_disabled('#save') and page.is_disabled('#recompile')
+        page.locator('[name=view-label]').last.fill('正文')
+        page.locator('[name=view-kind]').last.select_option('code')
+        page.fill('[name=view-language]', 'x y')
+        assert page.is_disabled('#save')
+        page.fill('[name=view-language]', 'C++')
+        assert page.is_enabled('#save')
+        page.locator('[name=view-kind]').last.select_option('table')
+        assert 'language' not in page.evaluate('sent.at(-1).entry.entityViews[1]')
+        assert '全部字段' in page.locator('[name=view-role]').last.inner_text()
+        page.locator('[name=view-kind]').last.select_option('markdown')
+        page.get_by_role('button', name='设为默认').click()
+        page.fill('[name=role]', 'caption')
+        assert page.is_disabled('#save') and '字段' in page.inner_text('#views-error')
+        page.locator('[name=view-role]').last.select_option('caption')
+        assert page.is_enabled('#save')
+        page.fill('[name=role]', 'title')
+        page.locator('[name=view-role]').last.select_option('title')
+        assert page.is_enabled('#save')
         page.click('#extract')
         page.select_option('#template-source', 'old')
         assert 'atom' in page.inner_text('#preview')
@@ -80,6 +108,9 @@ with sync_playwright() as pw:
         assert saved['type'] == 'save' and saved['typeId'] == 'lab'
         assert saved['entry']['slots'][0]['ankiField'] == 'Front'
         assert saved['entry']['badgeColor'] == '#ccddee'
+        assert saved['entry']['entityViews'][0]['kind'] == 'markdown'
+        assert saved['entry']['entityViews'][1] == formula
+        assert saved['entry']['component'] == dict(id='report', version='1')
         assert saved['entry']['slots'][1]['role'] == 'atom'
         assert saved['entry']['template']['fields'][0]['input']['instanceId'] == 'old'
         send(type='status', state='pending', typeId='lab', version=saved['version'], message='文件待修复')
@@ -95,6 +126,10 @@ with sync_playwright() as pw:
         page.click('#discard')
         assert page.input_value('#name') == '实验'
         page.set_viewport_size(dict(width=370, height=720))
+        page.click('#add-view')
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        page.locator('#views').get_by_role('button', name='移除').click()
+        assert page.evaluate('sent.at(-1).entry.entityViews') == []
         page.click('#add-slot')
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         page.fill('[data-slot="1"] [name=label]', '刚改名')

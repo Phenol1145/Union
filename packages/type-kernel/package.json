@@ -9,7 +9,7 @@
       "import": "./dist/check.js"
     }
   },
-  "files": ["dist", "lean-toolchain", "Union/Check.lean"],
+  "files": ["dist", "lean-toolchain", "Union/Check.lean", "Union/Render.lean"],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test test/*.test.ts"

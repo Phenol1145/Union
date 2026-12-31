@@ -7,7 +7,7 @@ import type { GatewayRemoteClient, GatewayServerEvent, VaultListEntry } from '@u
 export const mapFile = /\.(um|olook|mmd|mermaid)$/i
 export const scopeOf = (root: string) => 'vault=' + createHash('sha256').update(root).digest('hex')
 
-const vaultQuery = /^(vault=[a-f0-9]{64})(?:&resource=([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}))?$/
+export const vaultQuery = /^(vault=[a-f0-9]{64})(?:&resource=([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}))?$/
 
 export function mapUri(code: typeof import('vscode'), file: string, scope: string, resourceId?: string) {
   const query = resourceId === undefined ? scope : scope + '&resource=' + resourceId

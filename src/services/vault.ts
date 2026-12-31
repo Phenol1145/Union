@@ -386,6 +386,8 @@ export function pasteNodeRef(): NodeRef | null {
 const REF_SNAPSHOT_KEYS = [
     'note', 'hyperlink', 'image', 'imageWidth', 'imageAspectRatio', 'icon',
     'priority', 'progress', 'tags', 'code', 'table',
+    // Capture logical structure on creation. Each occurrence follows its own display choice.
+    'nodeKind', 'typeId', 'valueType', 'edgeRole', 'targetType', 'math',
 ] as const
 
 /** 引用节点的负载快照（不含 ref / cellAnchor 等结构字段） */

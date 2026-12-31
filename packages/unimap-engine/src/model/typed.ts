@@ -102,6 +102,7 @@ export function assignNodeType(node: MindMapNode, typeSchema: TypedSchemaLike): 
     }
 
     const nextData: NodeData = { ...(node.data ?? {}) }
+    if (nextData.typeId !== typeId) delete nextData.entityView
     delete nextData.edgeRole
     delete nextData.targetType
     nextData.nodeKind = 'block'
@@ -234,6 +235,7 @@ export function untypeNode(node: MindMapNode): MindMapNode {
         const nextData: NodeData = { ...node.data }
         delete nextData.nodeKind
         delete nextData.typeId
+        delete nextData.entityView
         delete nextData.edgeRole
         delete nextData.targetType
         if (Object.keys(nextData).length === 0) {

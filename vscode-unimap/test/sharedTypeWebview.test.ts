@@ -27,6 +27,64 @@ function boot(options = {}) {
 }
 
 describe('共享编辑器 Webview', () => {
+    it('blocks save and recompile for invalid display bindings while keeping their drafts recoverable', () => {
+        const valid = { id: 'mass-view', kind: 'math', role: 'mass', label: '质量公式' }
+        for (const entityViews of [
+            [valid, { ...valid, label: '另一种' }],
+            [valid, { ...valid, id: 'eq' }],
+            [{ ...valid, label: ' ' }], [{ ...valid, label: 'a'.repeat(49) }],
+            [{ ...valid, id: 'A' }], [{ ...valid, id: 'x'.repeat(49) }],
+            [{ ...valid, kind: 'html' }], [{ ...valid, role: 'sorry' }], [{ ...valid, role: 'absent' }],
+            [{ ...valid, language: 'js' }], [{ ...valid, kind: 'code', language: 'a b' }],
+            [{ ...valid, kind: 'code', language: 'a'.repeat(33) }],
+            [null], 'invalid',
+            Array.from({ length: 17 }, (_, i) => ({ ...valid, id: 'v-' + i, label: '显示' + i })),
+        ]) {
+            const { editor, sent } = boot({ entries: [{ ...source, entityViews }] })
+            editor.edit({ description: '改动' })
+            expect(editor.canRecompile(), JSON.stringify(entityViews)).toBe(false)
+            editor.save()
+            expect(sent.at(-1)).toMatchObject({ type: 'draft', entry: { entityViews } })
+        }
+    })
+
+    it('keeps multiple displays with the type through refresh, field edits and explicit deletion', () => {
+        const component = { id: 'record', version: '1' }
+        const { editor, sent } = boot({ entries: [{ ...source, component }, other] })
+        editor.addEntityView()
+        editor.changeEntityView(0, { label: '  质量公式 ', kind: 'math', role: 'mass' })
+        const first = sent.at(-1).entry.entityViews[0]
+        expect(first).toMatchObject({ label: '质量公式', kind: 'math', role: 'mass' })
+        expect(first.id).toMatch(/^[a-z][a-z0-9-]{0,47}$/)
+        editor.addEntityView()
+        editor.changeEntityView(1, { kind: 'code', language: 'C++' })
+        expect(editor.canSave()).toBe(true)
+        editor.changeEntityView(1, { kind: 'table' })
+        expect(sent.at(-1).entry.entityViews[1]).not.toHaveProperty('language')
+        expect(editor.canSave()).toBe(true)
+        editor.changeEntityView(1, { label: '源码', kind: 'source' })
+        const second = sent.at(-1).entry.entityViews[1]
+        expect(second).not.toHaveProperty('role')
+        expect(second.id).not.toEqual(first.id)
+        editor.defaultEntityView(1)
+        editor.select('unit')
+        editor.receive({ type: 'catalog', entries: [source, other] })
+        editor.select('card')
+        editor.changeSlot(0, { label: '物体质量' })
+        expect(editor.canSave()).toBe(true)
+        editor.changeSlot(0, { role: 'weight' })
+        expect(editor.canSave()).toBe(false)
+        editor.changeEntityView(1, { role: 'weight' })
+        editor.save()
+        const saved = sent.at(-1)
+        expect(saved).toMatchObject({ type: 'save', entry: { component, entityViews: [second, { ...first, role: 'weight' }] } })
+        editor.receive({ type: 'saved', typeId: 'card', version: saved.version, entry: saved.entry })
+        editor.removeEntityView(1)
+        editor.removeEntityView(0)
+        editor.save()
+        expect(sent.at(-1)).toMatchObject({ type: 'save', entry: { component, entityViews: [] } })
+    })
+
     it('uses one picker for named combinations, same-ID workspace entries and value constraints', () => {
         const slot = { ...source.slots[0], targetType: 'date', valueType: 'integer' as const }
         const { editor, sent } = boot({ entries: [

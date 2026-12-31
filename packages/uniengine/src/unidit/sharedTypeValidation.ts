@@ -2,6 +2,7 @@ import { isDeepStrictEqual as equal } from 'node:util';
 import { isBasicType, parseBasic, readMedium } from '@uni/unidataset/medium';
 import { freezeSelection, type Scope, type SelectionGrant } from '../gateway/typedSelection.js';
 import { proposeType } from './abstract.js';
+import { checkEntityViews, type UniMapNodeTypeConfig } from './projection.js';
 import { UNION_TYPE_ID_RE } from './typeRegistry.js';
 import type { UnionTypeSlot, UnionTypeUpsertInput } from './types.js';
 
@@ -10,6 +11,7 @@ type Slot = UnionTypeSlot & { input?: Input; color?: string };
 type TemplateField = Pick<Slot, 'role' | 'targetType' | 'valueType' | 'multiplicity' | 'input'>;
 export type EditorType = Omit<UnionTypeUpsertInput, 'slots'> & {
   slots: Slot[];
+  entityViews?: UniMapNodeTypeConfig['entityViews'];
   component?: { id: string; version: string } | null;
   template?: { version: 1; fields: TemplateField[] };
 };
@@ -42,6 +44,7 @@ export function validateShape(type: EditorType) {
     if (slot.valueType !== undefined && !isBasicType(slot.valueType)) throw new Error('无效的字段 valueType');
     count(slot.multiplicity);
   }
+  checkEntityViews(type.entityViews, type.slots);
 }
 
 type Instance = {

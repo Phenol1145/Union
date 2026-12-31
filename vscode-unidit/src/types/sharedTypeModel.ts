@@ -50,6 +50,14 @@ export interface SharedTypeComponentRef {
   version: string
 }
 
+export interface SharedEntityView {
+  id: string
+  label: string
+  kind: 'math' | 'markdown' | 'source' | 'table' | 'code'
+  role?: string
+  language?: string
+}
+
 export interface SharedTypeTemplateField {
   role: string
   targetType?: string
@@ -69,6 +77,7 @@ export interface SharedTypeSchema {
   description?: string
   slots: SharedTypeSlot[]
   component?: SharedTypeComponentRef | null
+  entityViews?: SharedEntityView[]
   template?: SharedTypeTemplate
   badgeColor?: string
   edgeStyle?: string
@@ -450,6 +459,37 @@ function buildExpectedTemplateFields(
   })
 }
 
+// Recheck untrusted webview submissions before either host sends a save to the gateway.
+function validateEntityViews(views: SharedEntityView[] | undefined, roles: Map<string, number>): SharedTypeLocalizedError[] {
+  if (views === undefined) return []
+  if (!Array.isArray(views) || views.length > 16) {
+    return [{ path: 'entityViews', code: 'INVALID_VIEWS', message: '显示方式必须是至多 16 项的列表。' }]
+  }
+  const ids = new Set<string>()
+  const labels = new Set<string>()
+  const errors: SharedTypeLocalizedError[] = []
+  for (const [index, view] of views.entries()) {
+    const fail = (message: string) => errors.push({ path: 'entityViews[' + index + ']', code: 'INVALID_VIEW', message })
+    if (!view || typeof view.id !== 'string' || !/^[a-z][a-z0-9-]{0,47}$/.test(view.id)
+      || ids.has(view.id) || Object.keys(view).some(key => !['id', 'label', 'kind', 'role', 'language'].includes(key))) {
+      fail('显示方式的配置无效或标识重复。')
+      continue
+    }
+    ids.add(view.id)
+    if (typeof view.label !== 'string' || !view.label || view.label !== view.label.trim()
+      || /[\0\ud800-\udfff]/u.test(view.label) || [...view.label].length > 48 || labels.has(view.label)) {
+      fail('请为每种显示方式填写不同的名称，长度为 1 至 48 个字符。')
+    }
+    labels.add(view.label)
+    if (!['math', 'markdown', 'source', 'table', 'code'].includes(view.kind)) fail('无效的显示格式。')
+    if (view.role !== undefined && (typeof view.role !== 'string' || !view.role ||
+      view.role.toLowerCase() === 'sorry' || roles.get(view.role) !== 1)) fail('显示方式需要唯一、有效的来源字段。')
+    if (view.language !== undefined && (view.kind !== 'code' || typeof view.language !== 'string'
+      || !/^[a-zA-Z0-9_+#.-]{1,32}$/.test(view.language))) fail('显示方式的代码语言无效。')
+  }
+  return errors
+}
+
 export function validateSharedTypeEntry(
   entry: SharedTypeSchema,
   options: {
@@ -603,7 +643,9 @@ export function validateSharedTypeEntry(
     }
   }
 
-  const invalid = Boolean(nameError || componentError || templateError || slotErrors.some(Boolean))
+  const viewErrors = validateEntityViews(entry.entityViews, roleCounts)
+  errors.push(...viewErrors)
+  const invalid = Boolean(nameError || componentError || templateError || viewErrors.length || slotErrors.some(Boolean))
   return {
     valid: !invalid,
     invalid,

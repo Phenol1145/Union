@@ -1,5 +1,5 @@
 <template>
-  <div class="linked-table" :class="{ 'tn-cell-view': view.cell }">
+  <div class="linked-table" :class="{ 'tn-cell-view': view?.cell }">
     <div v-if="!table" class="tn-missing" role="status">单元格来源不可用</div>
     <table v-else>
       <colgroup>
@@ -8,9 +8,9 @@
       <thead>
         <tr>
           <th v-for="(title, c) in table.header" :key="c" :title="title">
-            <span v-if="view.revision && !c" class="tn-lang">固定 v{{ view.revision }} · </span>
-            <span v-else-if="!live && !c" class="tn-missing" role="status">来源不可用 · 缓存</span>
-            <template v-if="view.cell">{{ dataset?.name ?? view.datasetId }} · </template>{{ title }}
+            <span v-if="view?.revision && !c" class="tn-lang">固定 v{{ view.revision }} · </span>
+            <span v-else-if="view && !live && !c" class="tn-missing" role="status">来源不可用 · 缓存</span>
+            <template v-if="view?.cell">{{ dataset?.name ?? view.datasetId }} · </template>{{ title }}
           </th>
         </tr>
       </thead>
@@ -45,9 +45,9 @@ import { highlightCode, highlightVersion } from '@/utils/highlight'
 
 const props = defineProps<{ node: MindMapNode }>()
 const store = useDatasetStore()
-const view = computed(() => props.node.data!.tableView!)
-const dataset = computed(() => store.byId(view.value.datasetId))
-const live = computed(() => materializeViewTable(dataset.value, view.value))
+const view = computed(() => props.node.data?.tableView)
+const dataset = computed(() => view.value ? store.byId(view.value.datasetId) : undefined)
+const live = computed(() => view.value && materializeViewTable(dataset.value, view.value))
 const table = computed(() => props.node.data?.table)
 const fontRevision = ref(0)
 onScopeDispose(onFormulaMetricsChange(() => fontRevision.value++))

@@ -24,6 +24,7 @@ interface EditorPayload {
 
 interface Services {
   extensionPath: string
+  logicalName(uri: vscode.Uri): string | undefined
   catalog(): Promise<readonly unknown[]>
   dataset(operation: string, args: Record<string, unknown>): Promise<unknown>
   notify(message: string): Promise<void>
@@ -33,6 +34,7 @@ interface Services {
 interface MapSession {
   id: string
   uri: string
+  sidebarName(): string
   panel: EditorPayload['webviewPanel']
   state?: unknown
   editing: boolean
@@ -90,9 +92,38 @@ function decode(source: string, name: string): MapFile {
     const json = JSON.parse(raw)
     if (!json.document && typeof json.root?.data?.text === 'string') {
       const originals = new Map<string, KityNode>()
+      const assignedIds = new Set<string>()
+      type Data = NonNullable<MindMapNode['data']>
+      const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+      // Use the same allowlist in both directions. Kity owns the body and every
+      // unrelated extension. Never promote arbitrary fields into node.data.
+      const entity = (raw: unknown): Data | undefined => {
+        if (!record(raw)) return
+        const out: Data = {}
+        if (raw.nodeKind === 'block' || raw.nodeKind === 'edge-type') out.nodeKind = raw.nodeKind
+        for (const key of ['typeId', 'edgeRole', 'targetType'] as const) {
+          const value = raw[key]
+          if (typeof value === 'string' && value.trim() && value === value.trim()) out[key] = value
+        }
+        const value = raw.valueType
+        if (value === 'text' || value === 'integer' || value === 'number' ||
+            value === 'boolean' || value === 'date' || value === 'null') out.valueType = value
+        if (record(raw.math)) {
+          if (typeof raw.math.display === 'boolean') out.math = { display: raw.math.display }
+          else if (!Object.keys(raw.math).length) out.math = {}
+        }
+        if (record(raw.code) && typeof raw.code.language === 'string' && /^[a-zA-Z0-9_+#.-]{1,32}$/.test(raw.code.language)) {
+          out.code = { language: raw.code.language }
+        }
+        if (record(raw.entityView) && typeof raw.entityView.id === 'string' &&
+            /^(?:[a-z][a-z0-9-]{0,47}|@(?:native|math|markdown|table|code|source))$/.test(raw.entityView.id)) {
+          out.entityView = { id: raw.entityView.id }
+        }
+        return Object.keys(out).length ? out : undefined
+      }
       const read = (input: KityNode, parentId?: string): MindMapNode => {
         if (typeof input.data?.text !== 'string') throw new Error('无效的导图节点')
-        const node = createMindMapNode({ id: input.data.id, text: input.data.text, parentId,
+        const node = createMindMapNode({ id: input.data.id, text: input.data.text, parentId, data: entity(input.data.unionEntityV1),
           isExpanded: input.data.expandState !== 'collapse' })
         originals.set(node.id, input)
         node.children = (input.children ?? []).map(child => read(child, node.id))
@@ -102,7 +133,22 @@ function decode(source: string, name: string): MapFile {
       const write = (node: MindMapNode): KityNode => {
         const original = originals.get(node.id)
         const data: KityNode['data'] = { ...original?.data, text: node.text }
-        if (!original) data.id = node.id
+        const before = entity(data.unionEntityV1)
+        const after = entity(node.data)
+        if ((before || after) && data.id == null) assignedIds.add(node.id)
+        // Both sides have the same deterministic key order. Leave an unchanged
+        // namespace intact, including private fields inside legacy subobjects.
+        if ((before || after) && JSON.stringify(before) !== JSON.stringify(after)) {
+          if (data.unionEntityV1 !== undefined && !record(data.unionEntityV1)) {
+            throw new Error('旧导图中的实体数据格式不兼容，请另存为 UniMap 格式')
+          }
+          const merged = { ...data.unionEntityV1 }
+          for (const key of Object.keys(before ?? {})) delete merged[key]
+          if (after) Object.assign(merged, after)
+          if (Object.keys(merged).length) data.unionEntityV1 = merged
+          else delete data.unionEntityV1
+        }
+        if (!original || assignedIds.has(node.id)) data.id = node.id
         if (!node.isExpanded || original?.data.expandState) data.expandState = node.isExpanded ? 'expand' : 'collapse'
         return { ...original, data, children: node.children.map(write) }
       }
@@ -135,6 +181,7 @@ export class UniMapEditors {
   readonly #views = new Map<VscodeWebviewViewLike, string>()
   readonly #cleanup = new Set<() => void>()
   #active?: MapSession
+  #activeName?: string
   constructor(services: Services) { this.#services = services }
 
   #bind(subscriptions: VscodeDisposable[], onClose: () => void): () => void {
@@ -149,9 +196,19 @@ export class UniMapEditors {
 
   #syncFocus() {
     const editor = this.#active
+    this.#activeName = editor?.sidebarName()
     const api = tryGetVscodeApi()
     void api?.commands.executeCommand('setContext', 'unimap.editorActive', !!editor)
     void api?.commands.executeCommand('setContext', 'unimap.textInputActive', !!editor?.editing)
+    this.#updateSidebar()
+  }
+
+  // A view switch or alias change can happen without a new editor/session.
+  // Keep the directory lookup off the high-frequency canvas state path.
+  refreshSidebarName() {
+    const name = this.#active?.sidebarName()
+    if (name === this.#activeName) return
+    this.#activeName = name
     this.#updateSidebar()
   }
 
@@ -160,7 +217,7 @@ export class UniMapEditors {
     for (const [view, kind] of this.#views) {
       void view.webview.postMessage?.({
         __onelookSidebarState: true, view: kind, hostMode: editor ? 'map' : 'none',
-        active: editor?.uri, targetId: editor?.id, state: editor?.state,
+        active: this.#activeName, targetId: editor?.id, state: editor?.state,
       })
     }
   }
@@ -229,7 +286,9 @@ export class UniMapEditors {
           mermaidScriptSrc: files.toUri('mermaid.min.js'), nonce: randomBytes(16).toString('hex'),
         })
       : buildWebviewHtml({ ...files, source: files.source('index.html') })
-    const editor: MapSession = { id: randomUUID(), uri, panel, ready: false, pending: [], editing: false }
+    // VS Code already decoded fsPath. Decoding a second time changes literal % escapes.
+    const sidebarName = () => (doc?.uri && this.#services.logicalName(doc.uri)) || fileName
+    const editor: MapSession = { id: randomUUID(), uri, sidebarName, panel, ready: false, pending: [], editing: false }
     const subscriptions: VscodeDisposable[] = []
     let closed = false
     const cleanup = this.#bind(subscriptions, () => {

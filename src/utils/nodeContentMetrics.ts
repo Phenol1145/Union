@@ -4,6 +4,7 @@ import { canvasMathOutput, measureFormula } from './formulaMeasurement'
 import { hasLatex } from './latex'
 import { renderMarkdown } from './markdown'
 import { isEdgeTypeNode } from './typedNodes'
+import { entityRender } from './entityViews'
 
 const POINTER_REF_PROJECTION_MIN_SIZES: Readonly<Record<PolymorphicProjection, { width: number; height: number }>> = {
     badge: { width: 180, height: 38 },
@@ -334,6 +335,11 @@ export function hasMarkdownImage(text: string): boolean {
 }
 
 export function calculateNodeSize(node: MindMapNode): { width: number; height: number } {
+    if (entityRender(node)?.kind === 'source') {
+        const lines = node.text.split(/\r\n?|\n/)
+        const width = lines.reduce((w,line) => Math.max(w, estimateTextWidth(line)), 0)
+        return {width: clamp(width + 28, 80, 620), height: clamp(lines.length * 19 + 16, 36, 480)}
+    }
     // 表格/代码块节点：几何由 specialNodes 统一计算（布局锚点与渲染同源）
     if (node.data?.table || node.data?.tableView?.cell) {
         const geo = getTableGeometry(node)

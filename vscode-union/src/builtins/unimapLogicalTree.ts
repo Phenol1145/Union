@@ -1,6 +1,6 @@
 import type { GatewayRemoteClient } from '@uni/gateway-client'
 import { createViewTree, type LogicalEntry } from './logicalTree.js'
-import { mapFile, mapUri } from './unimapVaultFs.js'
+import { mapFile, mapUri, vaultQuery } from './unimapVaultFs.js'
 
 export function createLogicalTree(
   code: typeof import('vscode'),
@@ -8,7 +8,7 @@ export function createLogicalTree(
   refresh: () => void,
   open: (file: string, scope: string, resourceId: string) => Promise<unknown>,
 ) {
-  return createViewTree<LogicalEntry>(code, client, refresh, {
+  const tree = createViewTree<LogicalEntry>(code, client, refresh, {
     title: 'UniMap',
     noun: '导图',
     extension: mapFile,
@@ -42,4 +42,12 @@ export function createLogicalTree(
     },
     open: (entry, _root, scope) => open(entry.relPath!, scope, entry.resourceId!),
   })
+  return {
+    ...tree,
+    sidebarName(uri: import('vscode').Uri) {
+      if (uri.scheme !== 'unimap-vault' || uri.authority || uri.fragment || !uri.path.startsWith('/')) return
+      const match = vaultQuery.exec(uri.query)
+      if (match?.[2]) return tree.resourceName(match[1], match[2], uri.path.slice(1))
+    },
+  }
 }

@@ -6,6 +6,8 @@
  * - `.ud`（UniDit Canonical Standard Type）保持完全中立，不含任何插件视觉/渲染字段；
  * - 提供 `.ud` <-> `.uat`（UniAnki Template）与 `.ud` <-> `.umt`（UniMap Types Config）双向纯投影与提取函数。
  */
+import { checkEntityViews, type EntityView } from '@uni/presentation';
+export { checkEntityViews };
 import { isBasicType } from '@uni/unidataset/medium';
 import type {
   UniditClusterGroup,
@@ -152,6 +154,8 @@ export interface UniMapNodeTypeConfig {
   badgeColor?: string;
   edgeStyle?: 'solid' | 'dashed' | 'dotted';
   slots: UniMapNodeTypeSlotConfig[];
+  /** Ordered presentation choices. No rendered value, executable template or instance data. */
+  entityViews?: EntityView[];
 }
 
 export interface UniMapTypesArtifact {
@@ -504,6 +508,7 @@ export function extractStandardTypeFromUmt(
   const seenRoles = new Set<string>();
   const rawSlots = Array.isArray(umtEntry.slots) ? umtEntry.slots : [];
   checkTypedUmtSlots(rawSlots);
+  checkEntityViews(umtEntry.entityViews, rawSlots);
   const slots: UnionTypeSlot[] = [];
 
   for (let i = 0; i < rawSlots.length; i += 1) {

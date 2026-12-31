@@ -3,6 +3,7 @@ import { previewCode, sliceContent } from '@/services/codeViews'
 import { extractMathFormula } from './latex'
 import { canvasMathOutput, measureFormula } from './formulaMeasurement'
 import { hasCellMath } from './tableCell'
+import { entityRender } from './entityViews'
 
 /**
  * 特殊节点（表格/代码块/公式）的判定与共享几何。
@@ -159,7 +160,7 @@ export function getTableGeometry(node: MindMapNode): TableGeometry | null {
                 const longest = lines.reduce((max, line) => Math.max(max, estimateCellWidth(line)), 0)
                 width = Math.max(width, 160, Math.min(CODE_MAX_WIDTH, longest + 38))
                 rowHeights[r + 1] = Math.max(rowHeights[r + 1], Math.min(CODE_MAX_HEIGHT, 36 + lines.length * CODE_LINE_HEIGHT))
-            } else if (type?.kind === 'formula' || (node.data?.tableView && hasCellMath(value))) {
+            } else if (type?.kind === 'formula' || ((node.data?.tableView || entityRender(node)?.kind === 'table') && hasCellMath(value))) {
                 const display = type?.kind === 'formula'
                 const measured = measureFormula(value, {
                     kind: display ? 'display' : 'cell', fontSize: 13, lineHeight: display ? undefined : 28,

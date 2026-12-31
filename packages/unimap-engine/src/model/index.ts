@@ -92,6 +92,8 @@ export interface NodeData {
     valueType?: 'text' | 'integer' | 'number' | 'boolean' | 'date' | 'null'
     /** 类型化块节点绑定的 UniDit 类型 ID */
     typeId?: string
+    /** A local choice on this occurrence. Absence follows the type default. */
+    entityView?: { id: string }
     /** 边类型汇聚节点对应的槽位角色（如 'definition' / 'sorry'） */
     edgeRole?: string
     /** 边类型汇聚节点期望的子块类型 ID（省略或 '*' 表示任意类型） */

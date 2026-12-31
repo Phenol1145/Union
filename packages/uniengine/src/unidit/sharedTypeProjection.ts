@@ -34,7 +34,8 @@ export function readCatalog(text: string | null): Config {
 export function readUd(text: string | null, id: string): EditorType | null {
   if (text === null) return null;
   const type = JSON.parse(text);
-  if (type?.kind !== 'unidit.type' || type.version !== 1 || type.id !== id) throw new Error('无效的 .ud 类型');
+  if (type?.kind !== 'unidit.type' || type.version !== 1 || type.id !== id ||
+      type.entityViews !== undefined) throw new Error('无效的 .ud 类型');
   validateShape(type);
   return type;
 }

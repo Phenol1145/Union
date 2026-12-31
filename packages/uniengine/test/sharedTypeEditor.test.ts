@@ -19,6 +19,14 @@ const save = (state, type = sample) => ({
 });
 const retry = ({ workspace, revision, typeId }) => ({ ...request, requestId: 'retry-1', workspace, revision, typeId });
 
+const entityViews = [
+  { id: 'formula', label: '公式', kind: 'math', role: 'title' },
+  { id: 'summary', label: '说明', kind: 'markdown' },
+  { id: 'plain', label: '原文', kind: 'source' },
+  { id: 'cpp', label: '代码', kind: 'code', language: 'c++' },
+  { id: 'grid', label: '表格', kind: 'table' },
+];
+
 function workspace(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'shared-type-editor-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -31,6 +39,100 @@ function open(t: TestContext, root = workspace(t), scope?) {
   t.after(() => kernels.dispose());
   return { ...kernels, engine, editor: engine.editor, root };
 }
+
+test('ordered .umt views survive reopen without replacing logical fields or their source', t => {
+  const { editor, root, pointer, vault, engine, dispose } = open(t);
+  const input = { kind: 'value', value: '\\frac{x}{y} & <original>' };
+  const type = { ...sample, extension: { keep: true }, slots: [{ ...sample.slots[0], input }] };
+  const initial = editor.save(save(editor.get(), type));
+  const read = revision => pointer.typed.read({ workspace: root, id: 'unidit.type:sample', revision });
+  const before = read(initial.revision);
+  const neutral = vault.readText(ud);
+  const updated = editor.save({ ...save(initial, { ...type, entityViews }), requestId: 'views' });
+  assert.equal(updated.status, 'saved');
+  assert.deepEqual(JSON.parse(vault.readText(umt)).types[0].entityViews, entityViews);
+  assert.deepEqual(read(updated.revision).fields, before.fields);
+  assert.equal(vault.readText(ud), neutral);
+  assert.equal('entityViews' in engine.types.getType('sample'), false);
+  dispose();
+  const reopened = open(t, root);
+  const current = reopened.editor.get();
+  const entry = current.config.types.find(t => t.id === sample.id);
+  assert.deepEqual(entry.entityViews, entityViews);
+  assert.deepEqual(entry.slots[0].input, input);
+  assert.deepEqual(entry.extension, { keep: true });
+  const legacy = reopened.editor.save({ ...save(current, type), requestId: 'legacy' });
+  assert.deepEqual(legacy.config.types.find(t => t.id === sample.id).entityViews, entityViews);
+  assert.throws(() => reopened.editor.save({
+    ...save(legacy, { ...type, slots: [] }), requestId: 'dangling',
+  }), /显示/);
+  const cleared = reopened.editor.save({ ...save(legacy, { ...type, entityViews: [] }), requestId: 'clear' });
+  assert.equal(cleared.status, 'saved');
+  assert.deepEqual(JSON.parse(reopened.vault.readText(umt)).types[0].entityViews, []);
+  assert.equal(reopened.vault.readText(ud), neutral);
+});
+
+test('invalid entity views cannot publish, inject rendering code or refer to a missing field', t => {
+  const { editor, engine, vault } = open(t);
+  const state = editor.get();
+  const one = entityViews[0];
+  const valid = Array.from({ length: 16 }, (_, i) => ({
+    id: 'a'.repeat(46) + String(i), label: '📚'.repeat(46) + String(i), kind: 'code',
+  }));
+  for (const invalid of [
+    null, {}, 'html', [null], [false], [one, { ...one, label: '其他' }], [one, { ...one, id: 'new' }],
+    [...valid, { id: 'extra', label: '超限', kind: 'code' }],
+    ...[
+      { id: '1abc' }, { id: 'a'.repeat(49) }, { id: 'Upper' }, { id: null }, { id: 'a b' },
+      { label: '' }, { label: ' 公式' }, { label: '公式 ' }, { label: '项'.repeat(49) },
+      { role: '' }, { role: 'sorry' }, { role: 'missing' }, { role: null }, { kind: 'html' },
+      { language: 'cpp' }, { kind: 'code', language: '' }, { kind: 'code', language: 'a'.repeat(33) },
+      { kind: 'code', language: 'x<script>' }, { kind: 'code', language: 123 },
+      { html: '<b>payload</b>' }, { source: 'replaced' }, { template: '{{untrusted}}' },
+    ].map(patch => [{ ...one, ...patch }]),
+  ]) {
+    assert.throws(() => editor.save(save(state, { ...sample, entityViews: invalid })), /显示/, JSON.stringify(invalid));
+  }
+  assert.equal(engine.types.getType(sample.id), null);
+  assert.equal(vault.exists(umt), false);
+  assert.equal(vault.exists(ud), false);
+  const accepted = editor.save(save(state, { ...sample, entityViews: valid }));
+  assert.equal(accepted.status, 'saved');
+  assert.deepEqual(JSON.parse(vault.readText(umt)).types[0].entityViews, valid);
+});
+
+test('legacy .umt updates and re-projection preserve views but cannot import stale bindings', t => {
+  const { engine, vault } = open(t);
+  engine.upsertType({ type: sample });
+  const entry = { ...sample, entityViews };
+  const write = type => engine.saveUmtConfig({ config: catalog([type]) });
+  write(entry);
+  assert.deepEqual(engine.getUmtConfig().config.types[0].entityViews, entityViews);
+  write(sample);
+  assert.deepEqual(engine.getUmtConfig().config.types[0].entityViews, entityViews);
+  const projected = engine.projectType({ typeId: sample.id, target: 'umt', writeToWorkspace: true });
+  assert.deepEqual(projected.artifact.entityViews, entityViews);
+  const raw = vault.readText(umt);
+  assert.deepEqual(JSON.parse(raw).types[0].entityViews, entityViews);
+  const bad = { ...entry, slots: [] };
+  assert.throws(() => write(bad), /显示/);
+  assert.throws(() => engine.extractType({ source: 'umt', payload: bad, save: true }), /显示/);
+  assert.equal(vault.readText(umt), raw);
+  assert.equal(engine.types.getType(sample.id).slots[0].role, 'title');
+  write({ ...sample, entityViews: [] });
+  assert.deepEqual(engine.getUmtConfig().config.types[0].entityViews, []);
+});
+
+test('views found in a neutral .ud trigger a conflict and leave its bytes intact', t => {
+  const { editor, vault } = open(t);
+  const text = JSON.stringify({ ...sample, kind: 'unidit.type', version: 1, entityViews });
+  vault.writeTextAtomic(ud, text);
+  const state = editor.get();
+  assert.ok(state.diagnostics[sample.id]);
+  assert.equal(editor.save(save(state)).status, 'conflict');
+  assert.equal(vault.readText(ud), text);
+  assert.equal(vault.exists(umt), false);
+});
 
 test('editor reads the union of .ud, .umt and registry without initializing absent files', t => {
   const { editor, vault, root } = open(t);
@@ -572,6 +674,29 @@ test('a pending projection cannot override its fixed graph definition or redirec
   assert.equal(editor.retry(retry(result)).status, 'conflict');
   assert.equal(vault.exists('unrelated.txt'), false);
   assert.equal(vault.exists(umt), false);
+});
+
+test('retry cannot bypass entity view validation via a queued .umt or write views into a .ud', t => {
+  const { editor, vault, db } = open(t);
+  const write = vault.writeTextAtomic.bind(vault);
+  vault.writeTextAtomic = () => { throw Error('offline'); };
+  const result = editor.save(save(editor.get(), { ...sample, entityViews }));
+  assert.equal(result.status, 'pending');
+  vault.writeTextAtomic = write;
+  const [{ tasks }] = db.sqlQuery('SELECT tasks FROM unidit_editor_jobs');
+  for (const target of ['umt', 'ud']) {
+    const job = JSON.parse(tasks);
+    job[target].entry.entityViews = target === 'umt' ? [{ ...entityViews[0], role: 'missing' }] : entityViews;
+    db.sqlExec('UPDATE unidit_editor_jobs SET tasks=?', [JSON.stringify(job)]);
+    assert.equal(editor.retry(retry(result)).status, 'conflict');
+    assert.equal(vault.exists(umt), false);
+    assert.equal(vault.exists(ud), false);
+    assert.equal(editor.get().config.types.find(t => t.id === sample.id).entityViews, undefined);
+  }
+  db.sqlExec('UPDATE unidit_editor_jobs SET tasks=?', [tasks]);
+  assert.equal(editor.retry(retry(result)).status, 'saved');
+  assert.deepEqual(JSON.parse(vault.readText(umt)).types[0].entityViews, entityViews);
+  assert.equal('entityViews' in JSON.parse(vault.readText(ud)), false);
 });
 
 test('template confirmation uses the same initial value as the slot the user reviewed', t => {

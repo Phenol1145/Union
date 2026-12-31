@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from 'uuid'
 import type { MindMapNode } from '@/types'
+import type { EntityView } from '@uni/presentation'
 
 /**
  * UniMap Wave 1 增量类型化编辑（Block -> EdgeType -> Block + Sorry 边）纯函数模块
@@ -14,6 +15,7 @@ import type { MindMapNode } from '@/types'
 export type TypedNodeKind = 'block' | 'edge-type'
 
 export interface UnionTypeSlot {
+    valueType?: NonNullable<MindMapNode['data']>['valueType']
     role: string
     label: string
     targetType?: string
@@ -23,6 +25,7 @@ export interface UnionTypeSlot {
 }
 
 export interface UnionTypeSchema {
+    entityViews?: EntityView[]
     id: string
     name: string
     description?: string
@@ -326,6 +329,7 @@ export function assignNodeType(
     }
     const createId = options?.createId ?? (() => uuidv4())
     const nextData: Record<string, unknown> = { ...(node.data || {}) }
+    if (nextData.typeId !== typeId) delete nextData.entityView
     nextData.nodeKind = 'block'
     nextData.typeId = typeId
     delete nextData.edgeRole
@@ -472,6 +476,7 @@ export function untypeNode(node: MindMapNode): { flattenedCount: number; liftedC
         const d = node.data as Record<string, unknown>
         delete d.nodeKind
         delete d.typeId
+        delete d.entityView
         delete d.edgeRole
         delete d.targetType
         if (Object.keys(d).length === 0) {

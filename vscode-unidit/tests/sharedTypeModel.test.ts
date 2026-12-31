@@ -13,6 +13,36 @@ import {
 } from '../src/types/sharedTypeModel'
 
 describe('Shared Type Model: basic values, explicit-null, pointer, composite & no-coercion', () => {
+  it('keeps ordered display choices separate from semantic slots and rejects ambiguous or invalid views', () => {
+    const entry = {
+      id: 'lens', name: '透镜', slots: [{ role: 'f', label: '焦距', valueType: 'number' as const }],
+      component: { id: 'builtin.record', version: '1' },
+    }
+    const math = { id: 'focal', kind: 'math' as const, label: '公式', role: 'f' }
+    const views = [math, { id: 'raw', kind: 'source' as const, label: '原文' },
+      { id: 'grid', kind: 'table' as const, label: '表格' },
+      { id: 'script', kind: 'code' as const, label: '代码', language: 'C++' }]
+    const full = { ...entry, entityViews: views }
+    assert.equal(validateSharedTypeEntry(full).valid, true)
+    assert.deepEqual(roundtripTypeEntry(full), full)
+    assert.deepEqual(roundtripTypeEntry({ ...entry, entityViews: [] }).entityViews, [])
+    assert.equal(validateSharedTypeEntry({ ...entry, entityViews: Array.from({ length: 16 }, (_, i) =>
+      ({ ...math, id: 'v-' + i, label: '名称' + i })) }).valid, true)
+    for (const entityViews of [
+      null, {}, [null], [math, { ...math, id: 'other' }], [math, { ...math, label: '替代公式' }],
+      [{ ...math, label: '' }], [{ ...math, label: ' 公式' }], [{ ...math, label: 'a'.repeat(49) }],
+      [{ ...math, role: '' }], [{ ...math, role: 'missing' }], [{ ...math, role: 'sorry' }],
+      [{ ...math, kind: 'script' }], [{ ...math, id: 'BAD' }], [{ ...math, id: 'a'.repeat(49) }],
+      [{ ...math, language: 'js' }], [{ ...math, kind: 'code', language: 'a b' }],
+      [{ ...math, kind: 'code', language: 'a'.repeat(33) }],
+      Array.from({ length: 17 }, (_, i) => ({ ...math, id: 'v-' + i, label: '名称' + i })),
+    ]) {
+      const check = validateSharedTypeEntry({ ...entry, entityViews } as unknown as SharedTypeSchema)
+      assert.equal(check.valid, false, JSON.stringify(entityViews))
+      assert.ok(check.errors.some(error => error.path.startsWith('entityViews')))
+    }
+  })
+
   it('parses all 6 basic value types strictly without silent type coercion', () => {
     // text (string)
     assert.deepEqual(parseBasicTypedLiteral('text', '42'), {

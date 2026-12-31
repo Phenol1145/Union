@@ -303,6 +303,51 @@ function createSyntheticUmDoc(id, rootText) {
   )
 }
 
+test('UniMap sidebar displays decoded filenames, keeps literal escapes and routes identical labels by session', async t => {
+  const adapter = createMockVscodeAdapter()
+  const kernel = new SingleHostKernel({
+    adapter, manifestReport, packageManifest, builtinBaseDir: path.join(compileDir, 'dist'),
+  })
+  await kernel.start()
+  t.after(() => kernel.dispose())
+  const bars = []
+  for (const id of ['unimap.toolbar', 'unimap.bottomShelf']) {
+    const bar = createInteractiveWebviewPanel(id, id)
+    await adapter.webviewViews.get(id).resolveWebviewView(bar)
+    bars.push(bar)
+  }
+  const provider = adapter.customEditors.get('unimap.editor')
+  const query = 'vault=' + '2'.repeat(64) + '&resource=10000000-0000-4000-8000-000000000001'
+  const labels = () => bars.map(bar => bar.postedMessages.at(-1)?.active)
+  const ids = []
+  for (const [scheme, dir, name] of [
+    ['unimap-vault', '课件', '几何光学.um'],
+    ['file', 'local', '几何光学.um'],
+    ['file', 'local', '光路 #1 %20.um'],
+  ]) {
+    const panel = createInteractiveWebviewPanel('unimap.editor', name)
+    const fsPath = '/' + dir + '/' + name
+    const encoded = scheme + ':/' + encodeURIComponent(dir) + '/' + encodeURIComponent(name)
+      + (scheme === 'file' ? '' : '?' + encodeURIComponent(query))
+    await provider.resolveCustomEditor({
+      uri: { scheme, path: fsPath, fsPath, query: scheme === 'file' ? '' : query, toString: () => encoded },
+      getText: () => createSyntheticUmDoc('doc-' + dir, 'A different internal title'),
+    }, panel)
+    assert.deepEqual(labels(), [name, name], 'loading target must use the decoded file label')
+    await panel.webview.emitMessage({ __onelookState: true, state: { docName: 'Internal title', dirty: true } })
+    assert.deepEqual(labels(), [name, name])
+    const { targetId, state } = bars[0].postedMessages.at(-1)
+    assert.equal(state.dirty, true)
+    assert.ok(targetId && !ids.includes(targetId))
+    ids.push(targetId)
+    const action = await kernel.getPublicApi().invokeContribution('command', 'unimap.addChildNode')
+    assert.equal(action.targetUri, encoded)
+    assert.equal(action.targetId, targetId)
+    panel.dispose()
+    assert.deepEqual(labels(), [undefined, undefined])
+  }
+})
+
 test('1. Multi-editor focus & shortcut forwarding: active editor receives shortcuts, inactive editor untouched, and UniKeys transient state resets on restart', async () => {
   const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'union-265-ws-focus-'))
   const mapAPath = path.join(wsDir, 'alpha.um')

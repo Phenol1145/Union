@@ -438,6 +438,17 @@ export function createViewTree<Entry extends LogicalEntry>(
 
   return {
     select, children, run, drop, clear,
+    // A label is presentation only. Do not use it to select or open a resource.
+    resourceName(scope: string, resourceId: string, relPath: string) {
+      const s = current
+      if (!s || s.scope !== scope || !bound(s)) return
+      const match = s.snapshot.entries.find(e => e.kind === 'file' && e.resourceId === resourceId &&
+        e.relPath === relPath && visible(e))
+      // The active editor has already presented this snapshot in the shelf.
+      // A subsequent root refresh must see an external rename, even on the first tree read.
+      if (match) s.presentSnapshot = false
+      return match?.name
+    },
     active: () => !!current,
     selected: () => current ? { viewId: current.snapshot.viewId, scope: current.scope } : undefined,
   }

@@ -10,3 +10,5 @@ export { BlockRegistry } from './blockRegistry.js';
 export type { BlockPin, BlockRegistration, BlockSelection, BlockTarget } from './blockRegistry.js';
 export { pdfLayout } from './targets/pdf.js';
 export { docxParts } from './targets/docx.js';
+export { constructRender, checkEntityViews } from './renderUniverse.js';
+export type { EntityView, RenderKind, RenderPayload, RenderTerm } from './renderUniverse.js';

@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import { createSharedEditor, type EditorCompile, type EditorSlot, type HostMessage } from './sharedTypeEditorState'
+import { createSharedEditor, type EditorCompile, type EditorSlot, type EntityView, type HostMessage } from './sharedTypeEditorState'
 import { createTypeRecompilePlan } from './typeRecompilePlan'
 
 type Editor = ReturnType<typeof createSharedEditor>
@@ -85,10 +85,11 @@ function mount(editor: Editor, post: Post, planCompile: typeof createTypeRecompi
         const errors = editor.errors()
         save.disabled = !editor.canSave(errors.invalid)
         recompile.disabled = !editor.canRecompile(errors.invalid)
-        const invalidFields = errors.slots.filter(Boolean).length + Number(!!errors.name) + Number(!!errors.component)
+        const invalidFields = errors.slots.filter(Boolean).length + Number(!!errors.name) + Number(!!errors.component) + Number(!!errors.views)
         const count = invalidFields + Number(!!errors.template)
         byId('name-error').textContent = errors.name
         byId('component-error').textContent = errors.component
+        byId('views-error').textContent = errors.views
         byId('template-error').textContent = errors.template
         byId<HTMLButtonElement>('extract').disabled = !!invalidFields
         errors.slots.forEach((error, i) => { byId('error-' + i).textContent = error })
@@ -151,6 +152,70 @@ function mount(editor: Editor, post: Post, planCompile: typeof createTypeRecompi
         byId('components').replaceChildren(field('显示组件', picker), el('small', reason))
     }
 
+    function views() {
+        const { entityViews = [], slots } = editor.active!.entry
+        const list = byId('views')
+        const add = byId<HTMLButtonElement>('add-view')
+        add.disabled = !Array.isArray(entityViews) || entityViews.length >= 16
+        if (!Array.isArray(entityViews)) {
+            list.replaceChildren(button('', '清除无效配置', () => {
+                editor.edit({ entityViews: [] })
+                views()
+                feedback()
+            }))
+            return
+        }
+        const roles = slots.filter(s => s.role && s.role.trim() === s.role && s.role.toLowerCase() !== 'sorry')
+        list.replaceChildren()
+        for (const [i, view] of entityViews.entries()) {
+            const row = el('section', '', 'slot')
+            row.dataset.view = String(i)
+            const line = el('div', '', 'line')
+            line.append(el('strong', i === 0 ? '默认显示' : '显示方式 ' + (i + 1)))
+            if (i > 0 && view) line.append(button('', '设为默认', () => {
+                editor.defaultEntityView(i)
+                views()
+                feedback()
+                list.querySelector<HTMLInputElement>('[name=view-label]')?.focus()
+            }))
+            line.append(button('', '移除', () => {
+                editor.removeEntityView(i)
+                views()
+                feedback()
+                add.focus()
+            }))
+            row.append(line)
+            list.append(row)
+            if (!view || typeof view !== 'object') continue
+            const grid = el('div', '', 'grid')
+            const label = input('view-label', typeof view.label === 'string' ? view.label : '',
+                value => editor.changeEntityView(i, { label: value }))
+            label.addEventListener('blur', () => { label.value = label.value.trim() })
+            const kind = select('view-kind', Object.entries(editor.viewKinds), view.kind, value => {
+                editor.changeEntityView(i, { kind: value as EntityView['kind'] })
+                views()
+                feedback()
+                list.querySelector<HTMLElement>('[data-view="' + i + '"] [name=view-kind]')?.focus()
+            })
+            const sources: [string, string][] = [['', view.kind === 'table' ? '全部字段' : '节点正文']]
+            for (const slot of roles) sources.push([slot.role, slot.label + ' · ' + slot.role])
+            const source = select('view-role', sources, view.role ?? '', value => {
+                editor.changeEntityView(i, { role: value || undefined })
+                feedback()
+            })
+            grid.append(field('显示名称', label), field('格式', kind), field('内容来源', source))
+            if (view.kind === 'code') {
+                const language = input('view-language', view.language,
+                    value => editor.changeEntityView(i, { language: value || undefined }))
+                language.placeholder = 'text'
+                grid.append(field('备用语言', language))
+            }
+            row.append(grid)
+            if (view.kind === 'code') row.append(el('small', '优先使用已有代码的语言，无语言时使用备用语言。'))
+            if (view.kind === 'table') row.append(el('small', '可展示整张表格，或选择一个字段单独显示。'))
+        }
+    }
+
     function choose(slot: EditorSlot, apply: (patch: Partial<EditorSlot>, focus: string) => void) {
         const query = byId<HTMLInputElement>('candidate-search')
         const list = byId('candidates')
@@ -208,7 +273,10 @@ function mount(editor: Editor, post: Post, planCompile: typeof createTypeRecompi
             next.querySelector<HTMLElement>('[name="' + focus + '"]')?.focus()
         }
         function property(name: 'label' | 'role' | 'color' | 'ankiField', label: string) {
-            return field(label, input(name, slot[name], value => editor.changeSlot(i, { [name]: value })))
+            return field(label, input(name, slot[name], value => {
+                editor.changeSlot(i, { [name]: value })
+                if (name === 'role' || name === 'label') views()
+            }))
         }
         const grid = el('div', '', 'grid')
         const target = slot.targetType ?? '*'
@@ -277,6 +345,7 @@ function mount(editor: Editor, post: Post, planCompile: typeof createTypeRecompi
                 node.oninput = () => { editor.edit({ [name]: node.value }); feedback() }
             }
             components()
+            views()
             const rows = entry.slots.map(renderSlot)
             byId('slots').replaceChildren(...(rows.length ? rows : [el('p', '还没有字段。添加字段后可选择类型和初始内容。')]))
             byId('extract').textContent = entry.template ? '更新模板' : '提取模板'
@@ -290,13 +359,14 @@ function mount(editor: Editor, post: Post, planCompile: typeof createTypeRecompi
     function refreshForm() {
         // Refresh authorized choices and previews, preserving the active field and its caret.
         const focused = document.activeElement
-        const slot = focused?.closest<HTMLElement>('[data-slot]')?.dataset.slot
+        const group = focused?.closest<HTMLElement>('[data-slot], [data-view]')?.dataset
         const input = focused instanceof HTMLInputElement ? focused : undefined
         const start = input?.selectionStart
         const end = input?.selectionEnd
         render()
-        if (slot === undefined || !(focused instanceof HTMLInputElement || focused instanceof HTMLSelectElement)) return
-        const current = form.querySelector<HTMLElement>('[data-slot="' + slot + '"] [name="' + focused.name + '"]')
+        if (!group || !(focused instanceof HTMLInputElement || focused instanceof HTMLSelectElement)) return
+        const row = group.view !== undefined ? '[data-view="' + group.view + '"]' : '[data-slot="' + group.slot + '"]'
+        const current = form.querySelector<HTMLElement>(row + ' [name="' + focused.name + '"]')
         const details = current?.closest('details')
         if (details) details.open = true
         current?.focus({ preventScroll: true })
@@ -357,6 +427,12 @@ function mount(editor: Editor, post: Post, planCompile: typeof createTypeRecompi
     byId('source').addEventListener('click', () => post({ type: 'open-source' }))
     search.addEventListener('input', sidebar)
     byId('add-slot').addEventListener('click', () => { editor.addSlot(); render(); focusSlot(editor.active!.entry.slots.length - 1) })
+    byId('add-view').addEventListener('click', () => {
+        editor.addEntityView()
+        views()
+        feedback()
+        byId('views').lastElementChild?.querySelector<HTMLInputElement>('[name=view-label]')?.select()
+    })
     byId('close-search').addEventListener('click', () => finder.close())
     byId('extract').addEventListener('click', () => {
         const examples = editor.examples()
@@ -478,7 +554,7 @@ summary{cursor:pointer;margin-top:8px}
 code,pre{font:1em/1.5 var(--vscode-editor-font-family,monospace)}
 pre{white-space:pre-wrap;overflow:auto;max-height:38vh;padding:8px;background:var(--vscode-textCodeBlock-background);margin:8px 0}
 #components{margin-top:12px}
-#fields{margin:20px 0 10px}
+#fields,#view-heading{margin:20px 0 10px}
 .slot,#banner,dialog{margin:10px 0;padding:12px 14px;border:1px solid var(--border);border-radius:5px}
 .slot{scroll-margin-top:65px}
 .slot:focus-within{border-color:var(--vscode-focusBorder,Highlight)}
@@ -544,6 +620,10 @@ dialog::backdrop{background:var(--vscode-widget-shadow,transparent)}
       <div class="line" id="fields"><h2>字段与构造</h2><button id="extract">提取模板</button><button id="add-slot">添加字段</button></div>
       <div id="template-error" class="error" role="alert"></div>
       <div id="slots"></div>
+      <div class="line" id="view-heading"><h2>导图显示方式</h2><button id="add-view">添加显示方式</button></div>
+      <small>首项为默认显示。每个节点可单独切换，正文和字段保持不变。</small>
+      <div id="views-error" class="error" role="alert"></div>
+      <div id="views"></div>
     </fieldset>
   </main>
 </div>

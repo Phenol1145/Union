@@ -46,6 +46,7 @@ import {
   UNIDIT_CLUSTERS_DIR,
   UNIMAP_TYPES_FILE,
   canonicalTypeSlot,
+  checkEntityViews,
   checkTypedUmtSlots,
   extractStandardTypeFromUat,
   extractStandardTypeFromUmt,
@@ -1217,6 +1218,9 @@ export class UniditSidecarEngine {
     if (!Array.isArray(input.config.types)) {
       throw new Error('saveUmtConfig: config.types 必须为数组');
     }
+    // Legacy clients may not send views. Only an explicit [] clears the current list.
+    const raw = this.kernels.vault.readProjectionText(UNIMAP_TYPES_FILE);
+    const previous = new Map(readCatalog(raw).types.map(t => [t.id, t.entityViews]));
     const normalizedTypes: UniMapNodeTypeConfig[] = input.config.types.map((entry, idx) => {
       if (!entry || typeof entry !== 'object') {
         throw new Error(`saveUmtConfig: types[${idx}] 必须为对象`);
@@ -1237,6 +1241,9 @@ export class UniditSidecarEngine {
           ...(s.color ? { color: s.color } : {}),
         })),
       };
+      const views = entry.entityViews === undefined ? previous.get(id) : entry.entityViews;
+      checkEntityViews(views, out.slots);
+      if (views !== undefined) out.entityViews = views;
       if (entry.description) out.description = entry.description;
       if (entry.badgeColor) out.badgeColor = entry.badgeColor;
       if (
@@ -1255,7 +1262,7 @@ export class UniditSidecarEngine {
       types: normalizedTypes,
       updatedAt: Date.now(),
     };
-    this.kernels.vault.writeTextAtomic(UNIMAP_TYPES_FILE, `${JSON.stringify(config, null, 2)}\n`);
+    this.kernels.vault.writeTextAtomic(UNIMAP_TYPES_FILE, `${JSON.stringify(config, null, 2)}\n`, raw);
     return { filePath: UNIMAP_TYPES_FILE, config };
   }
 
@@ -1296,7 +1303,7 @@ export class UniditSidecarEngine {
           updatedAt: Date.now(),
         },
       });
-      return { target: 'umt', artifact, filePath: saved.filePath, synced: true };
+      return { target: 'umt', artifact: saved.config.types.at(-1)!, filePath: saved.filePath, synced: true };
     }
     return { target: 'umt', artifact };
   }

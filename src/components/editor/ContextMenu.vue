@@ -29,6 +29,10 @@
           <Tag :size="14" />
           <span>赋予类型…</span>
         </button>
+        <button v-if="canChooseDisplay(targetNode)" class="menu-item" @click="handleDisplay">
+          <Layers :size="14" />
+          <span>显示方式…</span>
+        </button>
         <button v-if="isTypedOrEdge" class="menu-item" @click="handleUntype">
           <Unlink :size="14" />
           <span>去类型化</span>
@@ -48,11 +52,11 @@
           <Sigma :size="14" />
           <span>插入公式节点</span>
         </button>
-        <button v-if="canConvertToMath" class="menu-item" @click="handleToggleMath">
+        <button v-if="!isTypedOrEdge && canConvertToMath" class="menu-item" @click="handleToggleMath">
           <Sigma :size="14" />
           <span>转为公式节点</span>
         </button>
-        <button v-else-if="isMath" class="menu-item" @click="handleToggleMath">
+        <button v-else-if="!isTypedOrEdge && isMath" class="menu-item" @click="handleToggleMath">
           <FileText :size="14" />
           <span>转为 Markdown 节点</span>
         </button>
@@ -162,6 +166,7 @@ import {
   isExcerptViewNode,
 } from '@/utils/specialNodes'
 import { isTypedBlockNode, isTypedOrEdgeNode } from '@/utils/typedNodes'
+import { canChooseDisplay } from '@/utils/entityViews'
 import { copyNodeRef, createRefNode, pasteNodeRef } from '@/services/vault'
 import { addToShelf, shelf } from '@/services/shelf'
 import { getCurrentEditorFilePath, splitNodeToFolderRpc } from '@/services/vscodeVol'
@@ -208,6 +213,7 @@ const emit = defineEmits<{
   'add-child': [nodeId: string]
   'add-sibling': [nodeId: string]
   'assign-type': [nodeId: string]
+  'choose-display': [nodeId: string]
   untype: [nodeId: string]
   'insert-view': []
   'insert-math': [nodeId: string]
@@ -232,7 +238,10 @@ function open(clientX: number, clientY: number, targetNodeId?: string) {
   // 键盘可达：打开后聚焦菜单容器与第一个可用项（m 键入口）
   nextTick(() => {
     const el = document.querySelector('.context-menu') as HTMLElement | null
-    el?.focus()
+    if (!el) return
+    x.value = Math.max(8, Math.min(x.value, window.innerWidth - el.offsetWidth - 8))
+    y.value = Math.max(8, Math.min(y.value, window.innerHeight - el.offsetHeight - 8))
+    el.focus()
     focusMenuItem(0)
   })
 }
@@ -324,6 +333,12 @@ function handleAssignType() {
   if (id) {
     emit('assign-type', id)
   }
+}
+
+function handleDisplay() {
+  const id = nodeId.value
+  close()
+  if (id) emit('choose-display', id)
 }
 
 function handleUntype() {
@@ -519,6 +534,9 @@ defineExpose({ open, close })
 
 .context-menu {
   position: fixed;
+  box-sizing: border-box;
+  max-height: calc(100vh - 16px);
+  overflow: auto;
   z-index: 1000;
   min-width: 180px;
   background: var(--color-bg);

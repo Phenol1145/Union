@@ -3,6 +3,13 @@ import type { RecompileOptions } from './typeRecompilePlan'
 
 type InitialInput = { kind: 'hole' | 'value' | 'construct' | 'ref' | 'template', value?: string, instanceId?: string }
 export interface EditorSlot extends UnionTypeSlot { input?: InitialInput }
+export interface EntityView {
+    id: string
+    label: string
+    kind: 'math' | 'markdown' | 'source' | 'table' | 'code'
+    role?: string
+    language?: string
+}
 interface ComponentRef { id: string, version: string }
 interface Component extends ComponentRef { label: string, targets: string[], reason: string }
 type ValueType = NonNullable<EditorSlot['valueType']>
@@ -20,6 +27,7 @@ export interface EditorInstance {
 export interface EditorEntry extends UnionTypeSchema {
     slots: EditorSlot[]
     component?: ComponentRef | null
+    entityViews?: EntityView[]
     template?: unknown
 }
 interface Draft { typeId: string, entry: EditorEntry, version: number, revision?: string }
@@ -74,6 +82,9 @@ export function createSharedEditor(post: (message: WebMessage) => void) {
     ])
     const builtins = new Map<string, string>([['*', '不限类型'], ...values, ['code', '代码块'], ['table', '表格']])
     const kinds = { hole: '留待补全', value: '直接输入', ref: '已有实例', construct: '新建实例', template: '从模板构造' }
+    const viewKinds: Record<EntityView['kind'], string> = {
+        math: '公式', markdown: 'Markdown', source: '原文', table: '表格', code: '代码',
+    }
     let components: Component[] = []
     let instances: EditorInstance[] = []
     let active: DocumentState | undefined
@@ -188,6 +199,37 @@ export function createSharedEditor(post: (message: WebMessage) => void) {
         if (target === 'null' && value !== 'null') return '空值只能是 null。'
         return ''
     }
+    function viewError(views: EntityView[] | undefined, roles: Map<string, number>) {
+        if (views === undefined) return ''
+        if (!Array.isArray(views)) return '显示方式列表无效，请检查源文件。'
+        if (views.length > 16) return '每个类型最多支持 16 种显示方式。'
+        const ids = new Set<string>()
+        const labels = new Set<string>()
+        for (const [i, view] of views.entries()) {
+            const prefix = '第 ' + (i + 1) + ' 种显示方式，'
+            if (!view || typeof view.id !== 'string' || !/^[a-z][a-z0-9-]{0,47}$/.test(view.id)
+                || ids.has(view.id) || Object.keys(view).some(key => !['id', 'label', 'kind', 'role', 'language'].includes(key))) {
+                return prefix + '配置无效或标识重复，请移除后重建。'
+            }
+            if (typeof view.label !== 'string' || !view.label || view.label !== view.label.trim()
+                || /[\0\ud800-\udfff]/u.test(view.label) || [...view.label].length > 48) {
+                return prefix + '请填写 1 至 48 个字符的名称。'
+            }
+            if (labels.has(view.label)) return prefix + '名称重复，请更换名称。'
+            if (typeof view.kind !== 'string' || !Object.hasOwn(viewKinds, view.kind)) return prefix + '请选择显示格式。'
+            if (view.role !== undefined && (typeof view.role !== 'string' || !view.role
+                || view.role.toLowerCase() === 'sorry' || roles.get(view.role) !== 1)) {
+                return prefix + '来源字段已缺失或不唯一，请重新选择。'
+            }
+            if (view.language !== undefined && (view.kind !== 'code' || typeof view.language !== 'string'
+                || !/^[a-zA-Z0-9_+#.-]{1,32}$/.test(view.language))) {
+                return prefix + '代码语言限 32 个字符，可用英文字母、数字和 _ + # . -。'
+            }
+            ids.add(view.id)
+            labels.add(view.label)
+        }
+        return ''
+    }
     function errors() {
         const entry = active?.entry
         const available = targets()
@@ -214,7 +256,8 @@ export function createSharedEditor(post: (message: WebMessage) => void) {
         const extracted = entry?.template && JSON.stringify(entry.template)
         const template = extracted && extracted !== JSON.stringify(catalog.get(entry!.id)?.template) &&
             extracted !== JSON.stringify(previewTemplate()) ? '字段已变更，请重新提取模板。' : ''
-        return { name, slots, component, template, invalid: !!(name || template || component || slots.some(Boolean)) }
+        const views = viewError(entry?.entityViews, roles)
+        return { name, slots, component, views, template, invalid: !!(name || template || component || views || slots.some(Boolean)) }
     }
 
     function send(type: 'draft' | 'save', doc: DocumentState, compile?: EditorCompile) {
@@ -237,6 +280,38 @@ export function createSharedEditor(post: (message: WebMessage) => void) {
         slots[index] = { ...slots[index], ...patch }
         if (slots[index].valueType === undefined) delete slots[index].valueType
         edit({ slots })
+    }
+    function addEntityView() {
+        const views = active?.entry.entityViews ?? []
+        if (!active || !Array.isArray(views) || views.length >= 16) return
+        // A deleted choice may still be pinned by an existing map. Never reuse its position or label as its ID.
+        const id = 'view-' + Array.from(crypto.getRandomValues(new Uint8Array(12)),
+            byte => byte.toString(16).padStart(2, '0')).join('')
+        const kinds = Object.keys(viewKinds) as EntityView['kind'][]
+        const kind = kinds.find(k => !views.some(view => view?.kind === k)) ?? 'markdown'
+        let label = viewKinds[kind]
+        let i = 1
+        while (views.some(view => view?.label === label)) label = viewKinds[kind] + ' ' + (++i)
+        edit({ entityViews: [...views, { id, kind, label }] })
+    }
+    function changeEntityView(index: number, patch: Partial<Omit<EntityView, 'id'>>) {
+        const views = active?.entry.entityViews
+        if (!Array.isArray(views) || !views[index]) return
+        const next = { ...views[index], ...patch, id: views[index].id }
+        if (typeof next.label === 'string') next.label = next.label.trim()
+        if (!next.role) delete next.role
+        if (next.kind !== 'code' || !next.language) delete next.language
+        edit({ entityViews: views.map((view, i) => i === index ? next : view) })
+    }
+    function defaultEntityView(index: number) {
+        const views = active?.entry.entityViews
+        if (!Array.isArray(views) || index <= 0 || !views[index]) return
+        edit({ entityViews: [views[index], ...views.filter((_, i) => i !== index)] })
+    }
+    function removeEntityView(index: number) {
+        const views = active?.entry.entityViews
+        if (!Array.isArray(views) || !(index in views)) return
+        edit({ entityViews: views.filter((_, i) => i !== index) })
     }
     function addSlot() {
         if (!active || active.recovery) return
@@ -268,8 +343,8 @@ export function createSharedEditor(post: (message: WebMessage) => void) {
         return { version: 1, fields }
     }
     function applyTemplate(exampleId?: string) {
-        const { name, slots, component } = errors()
-        if (name || component || slots.some(Boolean)) return
+        const { name, slots, component, views } = errors()
+        if (name || component || views || slots.some(Boolean)) return
         edit({ slots: proposedSlots(exampleId), template: previewTemplate(exampleId) })
     }
     function canRecompile(invalid = errors().invalid) {
@@ -447,6 +522,7 @@ export function createSharedEditor(post: (message: WebMessage) => void) {
     }
     return {
         documents, catalog, builtins, kinds, get active() { return active }, get notice() { return notice },
+        viewKinds, addEntityView, changeEntityView, defaultEntityView, removeEntityView,
         receive, select, create, edit, changeSlot, addSlot, multiplicity, errors, canSave, canRecompile, save, retry, recover, discard,
         get instances() { return instances },
         matchingComponents, matchingInstances, targets, typeOptions, typeKey, candidates, supports, examples, previewTemplate, applyTemplate,

@@ -93,6 +93,41 @@ test('choosing a view displays logical names but only opens re-resolved workspac
   assert.equal(tree.active(),false)
 })
 
+test('sidebar alias comes only from the selected view and matching Vault, physical path and resource',async()=>{
+  const {tree,state,rows,calls} = fixture()
+  await tree.select('course')
+  const {map}=await rows()
+  const uri=map.resourceUri
+  const before=calls.length
+  assert.equal(tree.sidebarName(uri),'导论.um')
+  for(const changed of [
+    {scheme:'file'}, {path:'/other/source.um'}, {query:scope},
+    {query:uri.query.replace(scope,'vault='+'a'.repeat(64))},
+    {query:uri.query.slice(0,-1)+'2'}, {authority:'elsewhere'},
+  ]) assert.equal(tree.sidebarName({...uri,...changed}),undefined)
+  assert.equal(calls.length,before,'label lookup does not access the gateway')
+  state.endpoint='http://127.0.0.1:22102'
+  assert.equal(tree.sidebarName(uri),undefined)
+  state.resolved.name='新标题.um'
+  state.resolved.path='课程/新标题.um'
+  await tree.select('lab')
+  assert.equal(tree.sidebarName(uri),'新标题.um')
+  await tree.select('')
+  assert.equal(tree.sidebarName(uri),undefined)
+})
+
+test('after the active sidebar presents a new view the next root read sees external revisions',async()=>{
+  const {tree,state,rows,calls}=fixture()
+  await tree.select('course')
+  const {map}=await rows()
+  await tree.select('lab')
+  const before=calls.length
+  assert.equal(tree.sidebarName(map.resourceUri),'导论.um')
+  assert.equal(calls.length,before)
+  state.revision++
+  assert.equal((await rows()).map.revision,state.revision)
+})
+
 test('rename, folder creation, cut/paste and drag submit only view-scoped actions with exact revisions',async()=>{
   const {tree,state,rows,calls,contexts,actions}=fixture()
   await tree.select('course')

@@ -87,6 +87,14 @@ async function run() {
     assert.equal(vscode.workspace.getConfiguration('unistorage').get('serverUrl'), endpoint)
     await cmd('unimap.maps.focus')
     await until(() => api.isModuleActive('unimap'), 'UniMap did not activate')
+    // Observe the same host messages as the live shelf without taking focus away from the editor.
+    let shelf
+    await api.invokeContribution('view','unimap.bottomShelf',{
+      webview:{ async postMessage(message) {
+        if (message.__onelookSidebarState) shelf = message
+        return true
+      }},
+    })
     assert.ok((await vscode.commands.getCommands(true)).includes('unimap.selectStorageView'),
       'UniMap cannot select a UniStorage view')
     const views = ['qa-course','qa-research']
@@ -170,6 +178,9 @@ async function run() {
     report.resourceId = source.resourceId
     report.entryId = source.id
     const document = await open(source)
+    await until(() => shelf?.active === 'signal.um', 'Expected a decoded name without the Vault URI or query')
+    const initialTarget = shelf.targetId
+    assert.ok(initialTarget)
     if (firstBoot) {
       await invoke('unimap.selectForMove',source)
       await invoke('unimap.moveToTargetFolder',await folder('B'))
@@ -182,15 +193,24 @@ async function run() {
         viewId:views[0], expectedVaultRoot:vault, expectedRevision:row.revision,
         action:{ type:'rename', id:row.id, name },
       })
-      await rename(moved,'lecture.um')
-      const alias = (await children(await folder('B'))).find(item => item.path === 'B/lecture.um')
+      await rename(moved,'光学 讲义.um')
+      const alias = (await children(await folder('B'))).find(item => item.path === 'B/光学 讲义.um')
       assert.equal(alias?.id,moved.id)
       assert.equal(alias.relPath,'A/signal.um')
-      assert.equal(fs.existsSync(path.join(vault,'B','lecture.um')),false)
+      assert.equal(fs.existsSync(path.join(vault,'B','光学 讲义.um')),false)
+      assert.equal(shelf.active, '光学 讲义.um')
+      await select(views[1])
+      assert.equal(shelf.active,'signal.um')
+      await select(views[0])
+      assert.equal(shelf.active,'光学 讲义.um')
+      assert.equal(shelf.targetId,initialTarget)
+      report.sidebarAlias = shelf.active
       await rename(alias,'signal.um')
       report.aliasReversed = true
     }
     const oldDir = (await children()).find(item => item.kind === 'folder' && item.path === 'A')
+    assert.equal(shelf.active,'signal.um')
+    assert.equal(shelf.targetId,initialTarget)
     if (oldDir) assert.ok(!(await children(oldDir)).some(item => item.resourceId === source.resourceId))
     await select(views[1])
     const independent = await findFile('A',views[1])

@@ -119,6 +119,11 @@ export class SharedTypeEditor {
   /** A queued file is usable only for the exact graph definition and the original two destinations. */
   private matchesDefinition(job: Job, schema: UnionTypeSchema | undefined | null) {
     const { type_id: id, revision, tasks } = job;
+    // Presentation metadata is intentionally absent from the graph. Recheck it before
+    // showing a queued entry or retrying either projection after a restart.
+    if (tasks.ud.entry.entityViews !== undefined) return false;
+    try { validateShape(tasks.umt.entry); }
+    catch { return false; }
     if (!schema || hash(schema) !== job.registry_hash ||
         tasks.ud.path !== this.registry.getUdRelPath(id) || tasks.umt.path !== UNIMAP_TYPES_FILE ||
         tasks.ud.entry.id !== id || tasks.umt.entry.id !== id ||
