@@ -82,8 +82,16 @@ function write(gateway:UniGateway, store:KernelDatasetStore, journal:AgentJourna
   const original=projection(store,key,entry)
   let data:unknown
   try {
-    data=method==='patch'?applyAgentPatch(category,entry!.data,p.operations):p.data
+    // Some legacy mirrors repeat their canonical path inside the payload.
+    // Keep it server-owned and outside the editable data on both passes.
+    const existing=method==='patch'?entry!.data:undefined
+    const legacy=existing && typeof existing==='object' && !Array.isArray(existing) &&
+      Object.hasOwn(existing,'filePath') && (existing as Params).filePath===original.path
+    const input=legacy?{...existing} as Params:existing
+    if (legacy) delete (input as Params).filePath
+    data=method==='patch'?applyAgentPatch(category,input,p.operations):p.data
     validateAgentDataset(category,id,data)
+    if (legacy) data={...data as Params,filePath:original.path}
   } catch { throw GatewayError.invalidParams('数据集格式、稳定 ID 或增量操作不合法') }
   const saved=store.save(category,id,data,{skipFileMirror:true})
   const revision=journal.attribute(key,expected,agent.id,action,taskId)

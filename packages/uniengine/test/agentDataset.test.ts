@@ -87,6 +87,20 @@ test('registry separates model from instance, follows the issue graph and blocks
   await assert.rejects(admin('registerInstance',{typeId,id:'writer'}))
 })
 
+test('patch preserves an existing canonical mirror path without authorizing client paths',async t=>{
+  const {store,writer,rpc}=await open(t)
+  const legacy={...data,filePath:'UniMaterials/tables/research.ustd'}
+  store.save('tables',ref.id,legacy)
+  assert.equal((await rpc(writer,'save',{...ref,data:legacy,expectedRevision:1})).error.code,'INVALID_PARAMS')
+  assert.equal((await rpc(writer,'patch',{...ref,operations,expectedRevision:1})).ok,true)
+  const current=(await rpc(writer,'read')).result
+  assert.equal(current.data.filePath,legacy.filePath)
+  assert.equal(current.data.rows[0].cells.c,'after')
+  store.save('tables',ref.id,{...legacy,filePath:'UniMaterials/tables/other.ustd'})
+  const foreign=(await rpc(writer,'read')).result
+  assert.equal((await rpc(writer,'patch',{...ref,operations,expectedRevision:foreign.revision})).error.code,'INVALID_PARAMS')
+})
+
 test('per-vault credentials are checked for each call, even after configuration changes',async t=>{
   const {rpc,writer,reader,reviewer,store,publish,grants,file} = await open(t)
   store.save('tables','research',data)

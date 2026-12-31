@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { createServerRegistry, isPidAlive, waitForInstanceFile } from './registry.js';
 import type { ServerRegistry } from './registry.js';
 import { callGatewayRpc } from './rpcClient.js';
+import { managedProfile } from './managed.js';
 import { buildInstanceId, expandHome } from './types.js';
 import type { InstanceStatusRow, ServerHealth, ServerInstanceMeta } from './types.js';
 
@@ -180,7 +181,12 @@ export async function startForegroundServer(options: StartServerOptions = {}): P
   const registry = options.registry ?? createServerRegistry();
   const host = options.host ?? UNI_ENGINE_HOST_DEFAULT;
   const basePort = options.port ?? DEFAULT_UNI_PORT;
-  const maxPortAttempts = options.maxPortAttempts ?? 10;
+  const profile = managedProfile(registry.stateDir, host, basePort);
+  if ((!profile && process.env.UNI_CLI_REQUIRE_PROFILE === '1') ||
+      (profile && options.token !== undefined && options.token !== profile.token)) {
+    throw new Error('受管实例缺少配置或凭据不匹配');
+  }
+  const maxPortAttempts = profile ? 1 : options.maxPortAttempts ?? 10;
   const vaultRoot = resolveWorkspaceOption(options.workspaceRoot, options.vaultRoot, true);
   const rawMaterials = options.materialsRoot ?? (process.env.UNI_MATERIALS_ROOT?.trim() || undefined);
   const materialsRoot = rawMaterials
@@ -191,7 +197,10 @@ export async function startForegroundServer(options: StartServerOptions = {}): P
     : undefined;
 
   // 动态加载引擎：仅真正启停服务的路径才加载全部内核
-  const ownerToken = options.token ?? (process.env.UNION_AGENT_GRANTS_FILE ? process.env.UNION_GATEWAY_TOKEN : undefined);
+  const ownerToken = profile?.token ?? options.token ??
+    (process.env.UNI_CLI_DAEMON_CHILD === '1' ? process.env.UNI_CLI_OWNER_TOKEN : undefined) ??
+    (process.env.UNION_AGENT_GRANTS_FILE ? process.env.UNION_GATEWAY_TOKEN : undefined);
+  delete process.env.UNI_CLI_OWNER_TOKEN;
   const { startUniDataEngineServer } = await import('@uni/unidataengine/gateway/server');
   const { getGatewayIdentity } = await import('@uni/unidataengine/gateway');
 
@@ -199,6 +208,7 @@ export async function startForegroundServer(options: StartServerOptions = {}): P
   let lastError: unknown;
   for (let attempt = 0; attempt < maxPortAttempts; attempt++) {
     const tryPort = basePort + attempt;
+    if (attempt && managedProfile(registry.stateDir, host, tryPort)) continue;
     try {
       running = await startUniDataEngineServer({
         host,
@@ -208,6 +218,7 @@ export async function startForegroundServer(options: StartServerOptions = {}): P
         materialsRoot,
         productRoot,
         token: ownerToken,
+        agentGrantsFile: profile?.grantsFile,
       });
       break;
     } catch (e) {
@@ -248,6 +259,7 @@ export async function startForegroundServer(options: StartServerOptions = {}): P
     productRoot: resolvedProductRoot,
     startedAt: new Date().toISOString(),
     ...(ownerToken ? { token: ownerToken } : {}),
+    ...(profile ? { managed: true } : {}),
     ...getGatewayIdentity(running.gateway),
     ...(process.env.UNI_CLI_LOG_FILE ? { logFile: process.env.UNI_CLI_LOG_FILE } : {}),
   };
@@ -315,6 +327,10 @@ export async function startDaemonServer(options: StartServerOptions = {}): Promi
   const registry = options.registry ?? createServerRegistry();
   const host = options.host ?? UNI_ENGINE_HOST_DEFAULT;
   const port = options.port ?? DEFAULT_UNI_PORT;
+  const profile = managedProfile(registry.stateDir, host, port);
+  if (profile && options.token !== undefined && options.token !== profile.token) {
+    throw new Error('受管实例不接受其他管理凭据');
+  }
   const vaultRoot = resolveWorkspaceOption(options.workspaceRoot, options.vaultRoot, true);
   const rawMaterials = options.materialsRoot ?? (process.env.UNI_MATERIALS_ROOT?.trim() || undefined);
   const materialsRoot = rawMaterials
@@ -334,7 +350,6 @@ export async function startDaemonServer(options: StartServerOptions = {}): Promi
   if (vaultRoot) args.push('--vault', vaultRoot);
   if (materialsRoot) args.push('--materials', materialsRoot);
   if (productRoot) args.push('--product', productRoot);
-  if (options.token) args.push('--token', options.token);
   if (options.name) args.push('--name', options.name);
 
   const child = spawn(process.execPath, args, {
@@ -344,6 +359,7 @@ export async function startDaemonServer(options: StartServerOptions = {}): Promi
       ...process.env,
       UNI_STATE_DIR: registry.stateDir,
       UNI_CLI_DAEMON_CHILD: '1',
+      ...(profile ? { UNI_CLI_REQUIRE_PROFILE: '1' } : options.token ? { UNI_CLI_OWNER_TOKEN: options.token } : {}),
       UNI_CLI_LOG_FILE: logFile,
     },
   });
@@ -499,11 +515,14 @@ export async function collectInstanceRows(registry: ServerRegistry): Promise<Ins
     registry.listInstances(),
   ]);
   return Promise.all(
-    instances.map(async (meta) => ({
-      ...meta,
-      health: (await registry.probe(meta)) ? ('UP' as const) : ('DOWN' as const),
-      active: active?.pid === meta.pid && active?.id === meta.id,
-    }))
+    instances.map(async (meta) => {
+      const {token: _private, ...visible} = meta;
+      return {
+        ...visible,
+        health: (await registry.probe(meta)) ? ('UP' as const) : ('DOWN' as const),
+        active: active?.pid === meta.pid && active?.id === meta.id,
+      };
+    })
   );
 }
 
@@ -603,7 +622,16 @@ export async function restartServerInstance(
     : workspaceOverride && hadDefaultProduct
       ? undefined
       : target.productRoot;
-  const token = overrides.token ?? target.token;
+  const previousProfile = managedProfile(registry.stateDir, target.host, target.port);
+  if ((target.managed && !previousProfile) ||
+      (previousProfile && (host !== target.host || port !== target.port))) {
+    throw new Error('受管实例配置缺失或监听地址不匹配，未停止旧服务');
+  }
+  const profile = managedProfile(registry.stateDir, host, port);
+  if (profile && overrides.token !== undefined && overrides.token !== profile.token) {
+    throw new Error('受管实例不接受其他管理凭据');
+  }
+  const token = profile ? undefined : overrides.token ?? target.token;
   const customName =
     overrides.name ?? (AUTO_INSTANCE_ID_RE.test(target.id) ? undefined : target.id);
 

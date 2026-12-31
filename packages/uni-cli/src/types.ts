@@ -35,6 +35,7 @@ export interface ServerInstanceMeta extends Partial<GatewayIdentity> {
   startedAt: string;
   /** 鉴权 Token（可选） */
   token?: string;
+  managed?: boolean;
   /** UniDataEngine 版本 */
   version: string;
   /** 后台进程日志文件路径（可选，向后兼容） */

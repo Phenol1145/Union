@@ -692,7 +692,7 @@ async function cmdRestart(ctx: Ctx, flags: Record<string, string | boolean>, pos
             previousPid: report.previous.pid,
             previousId: report.previous.id,
             preparedShutdown: report.preparedShutdown,
-            instance: meta,
+            instance: { ...meta, token: undefined },
             logFile: report.handle.logFile,
             health: report.health,
           },
