@@ -68,10 +68,6 @@ const EXTRA_MODULE_RUNTIME_ASSETS = [
     src: path.join('vscode-unikeys', 'media', 'editor.html'),
     dst: path.posix.join('modules', 'unikeys', 'media', 'editor.html'),
   },
-  {
-    src: path.join('vscode-unimcp', 'bin', 'unimcp-mcp-server.js'),
-    dst: path.posix.join('modules', 'unimcp', 'bin', 'unimcp-mcp-server.js'),
-  },
 ];
 
 function resolveEsbuild() {
@@ -423,6 +419,14 @@ export async function buildSingleHostVsix(options = {}) {
         '',
         'Union 2.1 single-host VS Code extension integrating 18 Uni-family modules on an isolated Cordis frontend host (`@uni/subplugin-sdk`) with on-demand lazy activation.',
         '',
+        '## UniMCP',
+        '',
+        '在命令面板运行 **UniMCP: 复制 VS Code MCP 配置**。把复制的配置合并到 VS Code 的 mcp.json，保留已有服务器。使用 Node.js 18 或更新版本启动。',
+        '',
+        '默认连接本机 UniGateway 和 UniDataEngine（http://127.0.0.1:47290）。端口不同可设置 UNION_GATEWAY_URL，仅支持 127.0.0.1。默认只读 dataset，受管网关可能要求身份验证。按需通过客户端安全环境注入 UNION_AGENT_TOKEN，写权限由网关校验。升级后如安装路径改变，请重新复制配置。',
+        '',
+        '## Workbench',
+        '',
         '- Empty window startup loads `0` functional modules.',
         '- Commands, views, custom editors, and language files lazily load only the target module once.',
         '- Per-workspace module disablement and error isolation prevent failing modules from blocking sibling modules.',
@@ -465,6 +469,16 @@ export async function buildSingleHostVsix(options = {}) {
       minify: false,
       alias,
       outfile: path.join(reportDir, 'extension.js'),
+      logLevel: 'silent',
+    });
+
+    // Keep existing external MCP registrations valid. This executable speaks
+    // stdio directly to the dataset CLI and has no extension-host dependency.
+    await esbuild.build({
+      entryPoints: [path.join(unionDir, 'src', 'uniMcpStdio.ts')],
+      bundle: true, platform: 'node', target: 'node18', format: 'cjs',
+      alias: { ...alias, '@uni/uni-mcp': path.join(repoRoot, 'packages/uni-mcp/src/index.ts') },
+      outfile: path.join(stageDir, 'modules', 'unimcp', 'bin', 'unimcp-mcp-server.js'),
       logLevel: 'silent',
     });
 

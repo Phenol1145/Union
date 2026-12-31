@@ -637,7 +637,7 @@ test('7. single-host VSIX builder produces valid offline VSIX while preserving v
     assert.match(res.vsixSha256, /^[0-9a-f]{64}$/)
 
     const inspected = inspectSingleHostVsix(outVsix, '2.1.0')
-    assert.equal(inspected.commands, 362)
+    assert.equal(inspected.commands, 363)
     assert.equal(inspected.views, 33)
     assert.equal(inspected.customEditors, 8)
     assert.equal(inspected.languages, 14)

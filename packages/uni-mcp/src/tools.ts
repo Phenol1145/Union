@@ -778,34 +778,6 @@ export function createUnionToolCatalog(): UniMcpToolDefinition[] {
       },
     },
     {
-      name: 'union_dataset_save',
-      namespace: 'dataset',
-      access: 'write',
-      description: '保存或更新指定分类与 ID 的 Unidataset 数据集。',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          category: {
-            type: 'string',
-            enum: [...DATASET_CATEGORIES],
-            description: '数据集分类',
-          },
-          id: { type: 'string', description: '数据集 ID' },
-          data: { description: '要保存的完整 JSON 数据载荷' },
-        },
-        required: ['category', 'id', 'data'],
-        additionalProperties: false,
-      },
-      handler: async (args, client) => {
-        const category = reqString(args, 'category');
-        const id = reqString(args, 'id');
-        if (args.data === undefined) {
-          throw new Error('参数 `data` 必填');
-        }
-        return await client.dataset.save({ category, id, data: args.data });
-      },
-    },
-    {
       name: 'union_dataset_sync_zotero',
       namespace: 'dataset',
       access: 'write',

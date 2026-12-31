@@ -67,6 +67,7 @@ exports.run = async () => {
       const dir = roots.find(item => item.kind === 'folder' && item.path === folder)
       assert.ok(dir, 'Vault folder missing from unimap.maps: ' + JSON.stringify(roots.map(r => r.label)))
       assert.equal(dir.viewId, 'all-files')
+      assert.equal(dir.contextValue, 'unimap.folder', 'VFS folders must support the inline creation menu')
       return dir
     }
     const nested = async () => entries(await directory())
@@ -108,7 +109,11 @@ exports.run = async () => {
     const before = contents(folder)
     const beforeObjects = contents('UniMap')
     const beforeEntries = (await entries()).filter(e => e.kind === 'file').map(e => e.id).sort()
-    const cancelled = await runInput(false, 'unimap.newMap')
+    const createRow = (await entries()).find(item => item.command?.command === 'unimap.newMap')
+    assert.ok(createRow?.command, 'A populated VFS must still show the New Map action')
+    assert.equal(createRow.command.arguments[0].logicalRoot, true)
+    const cancelled = await runInput(false, createRow.command.command, ...createRow.command.arguments)
+    report.rootCreationVisible = true
     assert.equal(cancelled?.value?.reason, 'CANCELLED')
     assert.deepEqual(contents(''), beforeRoot, 'Cancelling newMap still created a file')
     assert.deepEqual(contents('UniMap'), beforeObjects)

@@ -62,6 +62,8 @@ export interface GatewayRemoteOptions {
   serverUrl?: string;
   /** 鉴权令牌（服务端未开启鉴权时可省略） */
   token?: string;
+  /** Opt-in desktop credential resolver, excluded from remote and scoped sessions. */
+  localOwnerToken?: (httpBase: string) => string | undefined;
   /** 客户端标识（服务端事件回显，用于自写识别） */
   client?: string;
   /** 单请求超时（毫秒），默认 30s */
@@ -137,7 +139,8 @@ export class GatewayRemoteClient {
 
   constructor(private readonly options: GatewayRemoteOptions = {}) {
     this.fetchFn = options.fetchFn ?? (globalThis.fetch.bind(globalThis) as typeof fetch);
-    this.wsFactory = options.wsFactory ?? defaultWsFactory();
+    // Independent UniGateway sessions authenticate through operation subscriptions.
+    this.wsFactory = options.wsFactory ?? defaultWsFactory(options.eventOperationId ? undefined : options.token);
     this.timeoutMs = options.timeoutMs ?? 30_000;
     this.autoDiscovery = isAutoServerUrl(options.serverUrl);
     this.discoveryOptions = {
@@ -827,6 +830,12 @@ export class GatewayRemoteClient {
     return request;
   }
 
+  private ownerFor(endpoint: NormalizedEndpoints): string | undefined {
+    if (!this.options.localOwnerToken || this.options.token || this.options.eventOperationId ||
+        !/^http:\/\/(?:127\.0\.0\.1|\[::1\]):[1-9]\d{0,4}$/.test(endpoint.httpBase)) return;
+    return this.options.localOwnerToken(endpoint.httpBase);
+  }
+
   private async dispatchRequest(
     endpoints: NormalizedEndpoints,
     request: GatewayRequest
@@ -835,14 +844,16 @@ export class GatewayRemoteClient {
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     let res: Response;
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (this.options.token) {
-      headers['Authorization'] = `Bearer ${this.options.token}`;
-    }
+    // Resolve again for each attempt. Never carry a credential through auto-rebinding.
+    const owner = this.ownerFor(endpoints);
+    const token = owner ?? this.options.token;
+    if (token) headers['Authorization'] = 'Bearer ' + token;
     try {
       res = await this.fetchFn(`${endpoints.httpBase}/rpc`, {
         method: 'POST',
         headers,
-        body: JSON.stringify(request),
+        body: JSON.stringify(owner ? { ...request, auth: { token: owner } } : request),
+        ...(owner && { redirect: 'error' as const }),
         signal: controller.signal,
       });
     } catch (err) {
@@ -910,7 +921,9 @@ export class GatewayRemoteClient {
     const openChannel = (): void => {
       if (this.channelDisposed || this.eventChannel) return;
       this.eventChannelUrl = this.endpoints.wsUrl;
-      this.eventChannel = this.wsFactory(this.endpoints.wsUrl, {
+      const owner = this.options.wsFactory ? undefined : this.ownerFor(this.endpoints);
+      const factory = owner ? defaultWsFactory(owner) : this.wsFactory;
+      this.eventChannel = factory(this.endpoints.wsUrl, {
         onOpen: () => {
           this.reconnectAttempt = 0;
           const operationId = this.options.eventOperationId;
@@ -942,7 +955,7 @@ export class GatewayRemoteClient {
           this.eventChannelUrl = null;
           if (this.rebindingChannel) return; // rebind 迁移通道，无需退避重连
           // Explicit replacement or denial ends the session. Do not evict its replacement by reconnecting.
-          if (this.options.eventOperationId && (code === 1000 || code === 1008)) return;
+          if (code === 1008 || (this.options.eventOperationId && code === 1000)) return;
           this.scheduleReconnect();
         },
         onError: () => {

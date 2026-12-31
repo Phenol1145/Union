@@ -34,13 +34,13 @@ export const UNI_MCP_SERVER_VERSION = '0.1.0';
 export interface UniMcpServerOptions {
   /** 已配置好的 UniEngine Gateway 远程客户端 */
   client: GatewayRemoteClient;
-  /** 外部 Agent 访问边界策略（缺省允许全部命名空间且非只读） */
+  /** 外部 Agent 访问边界策略。默认目录只读，显式工具集可进一步限制权限。 */
   policy?: UniMcpPolicyConfig | UniMcpPolicy;
   /** 可选自定义服务端元信息 */
   serverInfo?: { name?: string; version?: string };
   /** 可选握手返回给外部 Agent 的使用说明 */
   instructions?: string;
-  /** 可选覆盖工具目录（默认使用完整 Union 工具集） */
+  /** 受信任的嵌入方显式挂载工具。默认目录不接受写入或执行。 */
   tools?: UniMcpToolDefinition[];
   /** 可选覆盖资源目录（默认使用完整只读 Union 资源集） */
   resources?: UniMcpResourceDefinition[];
@@ -58,18 +58,21 @@ export class UniMcpServer implements McpProtocolHandler {
   private readonly resourceMap: Map<string, UniMcpResourceDefinition>;
   private readonly dispatcher: McpJsonRpcDispatcher;
   private initialized = false;
+  private structured = false;
 
   constructor(options: UniMcpServerOptions) {
     this.client = options.client;
-    this.policy =
-      options.policy instanceof UniMcpPolicy
-        ? options.policy
-        : new UniMcpPolicy(options.policy);
+    const policy = options.policy instanceof UniMcpPolicy ? options.policy : new UniMcpPolicy(options.policy);
+    this.policy = options.tools || policy.readOnly ? policy : new UniMcpPolicy({
+      readOnly: true,
+      allowedNamespaces: policy.allowedNamespaces ? [...policy.allowedNamespaces] : undefined,
+      deniedTools: [...policy.deniedTools],
+    });
     this.serverName = options.serverInfo?.name ?? UNI_MCP_SERVER_NAME;
     this.serverVersion = options.serverInfo?.version ?? UNI_MCP_SERVER_VERSION;
     this.instructions =
       options.instructions ??
-      'Union standalone MCP frontend. All workspace reads, writes, queries, and executions route strictly through UniEngine Gateway.';
+      'Union MCP. Requests use the configured UniEngine Gateway. The default catalog is read-only.';
 
     this.tools = options.tools ?? createUnionToolCatalog();
     this.toolMap = new Map(this.tools.map((tool) => [tool.name, tool]));
@@ -108,8 +111,10 @@ export class UniMcpServer implements McpProtocolHandler {
   // ---------- McpProtocolHandler 实现 ----------
 
   public initialize(params: McpInitializeParams): McpInitializeResult {
+    const protocolVersion = negotiateProtocolVersion(params.protocolVersion);
+    this.structured = protocolVersion === '2025-06-18';
     return {
-      protocolVersion: negotiateProtocolVersion(params.protocolVersion),
+      protocolVersion,
       capabilities: {
         tools: { listChanged: false },
         resources: { subscribe: false, listChanged: false },
@@ -187,6 +192,8 @@ export class UniMcpServer implements McpProtocolHandler {
     try {
       const result = await tool.handler(args, this.client);
       return {
+        ...(this.structured && result && typeof result === 'object' && !Array.isArray(result)
+          ? { structuredContent: result as Record<string, unknown> } : {}),
         content: [
           {
             type: 'text',
@@ -208,6 +215,7 @@ export class UniMcpServer implements McpProtocolHandler {
             };
       return {
         isError: true,
+        ...(this.structured ? { structuredContent: payload } : {}),
         content: [
           {
             type: 'text',

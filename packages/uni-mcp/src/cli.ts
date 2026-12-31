@@ -11,6 +11,7 @@
  */
 import { createGatewayRemoteClient, discoverActiveServer } from '@uni/gateway-client';
 import { UNI_MCP_SERVER_NAME, UNI_MCP_SERVER_VERSION, UniMcpServer } from './server.js';
+import { agentDatasetTools, agentTransport } from './agentDataset.js';
 import type { ServeStdioOptions } from './protocol.js';
 
 export interface ParsedCliOptions {
@@ -106,7 +107,7 @@ export function parseCliArgs(
       deniedTools.push(...splitCsv(value));
       i = nextIdx;
     } else {
-      throw new Error(`未知参数: ${arg}（使用 --help 查看用法）`);
+      throw new Error('未知参数（使用 --help 查看用法）。');
     }
   }
 
@@ -141,6 +142,8 @@ export function formatCliHelp(): string {
     '',
     '环境变量:',
     '  UNION_GATEWAY_URL          UniEngine Gateway 地址',
+    '  UNION_AGENT_TOKEN          仅限环境变量。启用本机 Agent 表格与图协作，须指定 --url 或 UNION_GATEWAY_URL。',
+    '                             无此凭据时仅提供兼容只读工具，--no-read-only 不能解除限制。',
     '  UNION_GATEWAY_TOKEN        Gateway 鉴权令牌',
     '  UNI_MCP_READ_ONLY          1 / true 开启只读模式',
     '  UNI_MCP_ALLOWED_NAMESPACES 逗号分隔允许命名空间',
@@ -158,7 +161,8 @@ export async function runUniMcpCli(
   io: RunCliOptions = {}
 ): Promise<number> {
   const stderr = io.stderr ?? process.stderr;
-  const parsed = parseCliArgs(argv, io.env ?? process.env);
+  const env = io.env ?? process.env;
+  const parsed = parseCliArgs(argv, env);
 
   if (parsed.help) {
     stderr.write(`${formatCliHelp()}\n`);
@@ -169,13 +173,16 @@ export async function runUniMcpCli(
     return 0;
   }
 
-  let serverUrl = parsed.url;
-  let token = parsed.token;
+  const agent = env.UNION_AGENT_TOKEN === undefined
+    ? undefined : agentTransport(parsed.url, env.UNION_AGENT_TOKEN);
+  const fetchFn: typeof fetch = agent?.fetchFn ?? ((url, init) => fetch(url, { ...init, redirect: 'error' }));
+  let serverUrl = agent?.serverUrl ?? parsed.url;
+  let token = agent ? undefined : parsed.token;
   let source = 'explicit';
 
-  if (!serverUrl) {
+  if (!serverUrl || serverUrl.toLowerCase() === 'auto') {
     const discovered = await discoverActiveServer(undefined, {
-      env: io.env ?? process.env,
+      env, fetchFn,
     });
     serverUrl = discovered.url;
     source = discovered.source;
@@ -187,25 +194,33 @@ export async function runUniMcpCli(
   const client = createGatewayRemoteClient({
     serverUrl,
     token,
-    client: parsed.client,
+    fetchFn,
+    client: agent ? 'uni-mcp' : parsed.client,
   });
 
+  const lifetime = new AbortController();
+  const readOnly = !agent || parsed.readOnly;
   const server = new UniMcpServer({
     client,
+    ...(agent ? {
+      tools: agentDatasetTools(lifetime.signal), resources: [],
+      instructions: 'Use revision from read for patch/save. On CONFLICT re-read and merge. Continue changes with after=cursor.',
+    } : {}),
     policy: {
-      readOnly: parsed.readOnly,
+      readOnly,
       allowedNamespaces: parsed.allowedNamespaces,
       deniedTools: parsed.deniedTools,
     },
   });
 
   stderr.write(
-    `[uni-mcp] listening on stdio -> gateway=${serverUrl} (source=${source}, readOnly=${parsed.readOnly}, allow=${parsed.allowedNamespaces.length ? parsed.allowedNamespaces.join(',') : 'all'})\n`
+    `[uni-mcp] listening on stdio -> mode=${agent ? 'agentDataset' : 'legacy'} (source=${source}, readOnly=${readOnly})\n`
   );
 
   const running = server.serveStdio({
     input: io.input,
     output: io.output,
+    waitTools: agent ? new Set(['union_dataset_changes', 'union_dataset_audit']) : undefined,
     stderr,
   });
 
@@ -221,6 +236,7 @@ export async function runUniMcpCli(
   } finally {
     process.off('SIGINT', onSignal);
     process.off('SIGTERM', onSignal);
+    lifetime.abort();
     client.dispose();
   }
 }

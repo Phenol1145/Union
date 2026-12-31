@@ -10,10 +10,10 @@ import { runUniMcpCli } from '../dist/cli.js';
 
 try {
   const code = await runUniMcpCli(process.argv.slice(2));
-  process.exit(code);
+  process.exitCode = code;
 } catch (err) {
   process.stderr.write(
     `[uni-mcp] 启动失败: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`
   );
-  process.exit(1);
+  process.exitCode = 1;
 }

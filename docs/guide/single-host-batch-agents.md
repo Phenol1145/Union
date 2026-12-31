@@ -1,5 +1,7 @@
 # Union Single-Host Migration Guide: UniIdentity, UniSkills, UniAgents & UniMCP (`#90`)
 
+For external agents, see [MCP database access and UniManager registration](agent-dataset.md). The bundled stdio server connects to a local engine. It has its own access policy and does not inherit the host's administrative credential.
+
 This guide documents the single-host (`union.union`) migration of **UniIdentity**, **UniSkills**, **UniAgents**, and **UniMCP (`UniConsole`)** on `@uni/subplugin-sdk`.
 
 ## 1. Architecture & Dependency Ordering

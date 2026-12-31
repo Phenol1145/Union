@@ -191,6 +191,7 @@ export async function startForegroundServer(options: StartServerOptions = {}): P
     : undefined;
 
   // 动态加载引擎：仅真正启停服务的路径才加载全部内核
+  const ownerToken = options.token ?? (process.env.UNION_AGENT_GRANTS_FILE ? process.env.UNION_GATEWAY_TOKEN : undefined);
   const { startUniDataEngineServer } = await import('@uni/unidataengine/gateway/server');
   const { getGatewayIdentity } = await import('@uni/unidataengine/gateway');
 
@@ -206,7 +207,7 @@ export async function startForegroundServer(options: StartServerOptions = {}): P
         workspaceRoot: vaultRoot,
         materialsRoot,
         productRoot,
-        token: options.token,
+        token: ownerToken,
       });
       break;
     } catch (e) {
@@ -246,7 +247,7 @@ export async function startForegroundServer(options: StartServerOptions = {}): P
     materialsRoot: resolvedMaterialsRoot,
     productRoot: resolvedProductRoot,
     startedAt: new Date().toISOString(),
-    ...(options.token ? { token: options.token } : {}),
+    ...(ownerToken ? { token: ownerToken } : {}),
     ...getGatewayIdentity(running.gateway),
     ...(process.env.UNI_CLI_LOG_FILE ? { logFile: process.env.UNI_CLI_LOG_FILE } : {}),
   };

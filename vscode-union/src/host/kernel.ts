@@ -383,6 +383,14 @@ export class SingleHostKernel {
         if (!NAVIGATION_TARGETS.has(id)) throw new Error('Unsupported navigation target')
         return this.#adapter.executeCommand(id)
       },
+      // Expose only a fixed, credential-free snippet, never arbitrary clipboard access.
+      copyMcpStdioConfig: async () => {
+        if (!this.#adapter.writeClipboardText) return false
+        const entry = path.join(this.#adapter.extensionPath, 'modules', 'unimcp', 'bin', 'unimcp-mcp-server.js')
+        const servers = { unimcp: { type: 'stdio', command: 'node', args: [entry] } }
+        await this.#adapter.writeClipboardText(JSON.stringify({servers}, null, 2))
+        return true
+      },
       showNotification: async (message: string): Promise<void> => {
         await this.#adapter.showInformationMessage(message)
       },

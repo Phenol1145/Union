@@ -19,6 +19,7 @@ import { parsePointerUri } from '../../../packages/unidataset/dist/pointer/index
 import {
   getTableRendererApi,
   tryGetVscodeApi,
+  localOwnerToken,
   type TableCellType,
   type TableColumnModel,
   type TableRowModel,
@@ -480,7 +481,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
     let client = gatewayClients.get(serverUrl)
     if (!client) {
       client = new GatewayRemoteClient({
-        serverUrl,
+        serverUrl, localOwnerToken,
         client: `union-unimap-${randomBytes(4).toString('hex')}`,
       })
       gatewayClients.set(serverUrl, client)

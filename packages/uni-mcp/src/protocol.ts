@@ -1,7 +1,7 @@
 /**
  * @uni/uni-mcp - 标准 MCP JSON-RPC 2.0 协议引擎与 stdio 传输层
  *
- * 兼容 Model Context Protocol `2024-11-05` 与 `2025-03-26`：
+ * 兼容 Model Context Protocol `2024-11-05`、`2025-03-26` 与 `2025-06-18`：
  * - 零第三方 MCP SDK 依赖，纯 TypeScript + Node 标准流实现
  * - 完整支持 `initialize`、`notifications/initialized`、`ping`、
  *   `tools/list`、`tools/call`、`resources/list`、`resources/read`
@@ -9,7 +9,7 @@
  * - 输出严格为单行 JSON + `\n` 写往 stdout；诊断日志绝不污染 stdout，统一走 stderr
  */
 
-export const SUPPORTED_MCP_PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'] as const;
+export const SUPPORTED_MCP_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'] as const;
 export type SupportedMcpProtocolVersion = (typeof SUPPORTED_MCP_PROTOCOL_VERSIONS)[number];
 export const DEFAULT_MCP_PROTOCOL_VERSION: SupportedMcpProtocolVersion = '2025-03-26';
 
@@ -77,6 +77,7 @@ export interface McpContentBlock {
 
 export interface McpToolCallResult {
   content: McpContentBlock[];
+  structuredContent?: Record<string, unknown>;
   isError?: boolean;
 }
 
@@ -395,6 +396,8 @@ export interface ServeStdioOptions {
   input?: NodeJS.ReadableStream;
   output?: NodeJS.WritableStream;
   stderr?: NodeJS.WritableStream;
+  /** Only bounded cursor waits may run concurrently. Keep writes and handshakes ordered. */
+  waitTools?: ReadonlySet<string>;
 }
 
 export interface RunningStdioServer {
@@ -424,19 +427,38 @@ export function serveStdio(
     resolveDone = resolve;
   });
 
+  const waiting = new Set<Promise<void>>();
+  const reply = async (response: Promise<JsonRpcResponse | null>) => {
+    try {
+      const frame = await response;
+      if (frame !== null && !closed) output.write(JSON.stringify(frame) + '\n');
+    } catch {
+      stderr.write('[uni-mcp] 未捕获分发异常。\n');
+    }
+  };
+
   const enqueueFrame = (frame: string): void => {
     pending = pending.then(async () => {
       if (closed) return;
-      try {
-        const response = await dispatcher.handleRaw(frame);
-        if (response !== null && !closed) {
-          output.write(`${JSON.stringify(response)}\n`);
+      if (options.waitTools && frame.includes('waitMs')) {
+        let req;
+        try { req = JSON.parse(frame); } catch { /* handleRaw returns the protocol parse error */ }
+        if (req?.method === 'tools/call' && options.waitTools.has(req.params?.name) &&
+            typeof req.params?.arguments?.waitMs === 'number' && req.params.arguments.waitMs > 0 &&
+            (typeof req.id === 'string' || typeof req.id === 'number')) {
+          if (waiting.size >= 4) {
+            output.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, error: {
+              code: JSONRPC_ERROR.INVALID_PARAMS, message: '每个连接同时最多等候四个变更游标。',
+            } }) + '\n');
+            return;
+          }
+          const done = reply(dispatcher.handleMessage(req));
+          waiting.add(done);
+          void done.finally(() => waiting.delete(done));
+          return;
         }
-      } catch (err) {
-        stderr.write(
-          `[uni-mcp] 未捕获分发异常: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`
-        );
       }
+      await reply(dispatcher.handleRaw(frame));
     });
   };
 
@@ -453,7 +475,7 @@ export function serveStdio(
     for (const frame of remaining) {
       enqueueFrame(frame);
     }
-    void pending.finally(() => {
+    void pending.then(() => Promise.allSettled(waiting)).finally(() => {
       closed = true;
       resolveDone();
     });
@@ -473,6 +495,7 @@ export function serveStdio(
     close: () => {
       if (closed) return;
       closed = true;
+      input.pause();
       input.off('data', onData);
       input.off('end', finalize);
       input.off('error', onError);

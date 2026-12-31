@@ -87,6 +87,22 @@ describe('ue CLI - design & manager subcommands', () => {
     await fs.rm(productRoot, { recursive: true, force: true });
   });
 
+  it('lets the authenticated owner register model and instance identities through uni rpc', async () => {
+    const admin = async (method: string, input: object) => {
+      const res = await withEnv({ UNI_STATE_DIR: stateDir }, () =>
+        cap(['rpc', 'manager.agents.' + method, JSON.stringify(input), '--json']));
+      assert.equal(res.code, 0, res.err);
+      assert.ok(!res.out.includes(token));
+      return JSON.parse(res.out);
+    };
+    const type = {model:'local-model', hardwareOwner:'lab', softwareOwner:'platform'};
+    const {typeId} = await admin('registerType', type);
+    const entry = await admin('registerInstance', {id:'test-reader', typeId});
+    assert.deepEqual(entry.type, type);
+    assert.equal((await admin('setStatus', {id:entry.id,status:'paused'})).status, 'paused');
+    assert.equal((await admin('get', {id:entry.id})).status, 'paused');
+  });
+
   it('ue design <health|init|list|tokens|penpot|bake> works in --json and human mode without colored emojis', async () => {
     const usage = buildUsage('ue');
     assert.equal(EMOJI_RE.test(usage), false);

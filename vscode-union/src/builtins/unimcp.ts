@@ -39,6 +39,7 @@ interface VscodeUiHostFacade {
     readonly html: string
   }): VscodeWebviewPanelLike
   showNotification(message: string): Promise<void>
+  copyMcpStdioConfig(): Promise<boolean>
 }
 
 interface ContextBusFacade {
@@ -185,6 +186,15 @@ function renderUniConsoleHtml(options: {
 </head>
 <body data-module="unimcp" style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; padding: 14px;">
   <h2>${escapeHtml(options.title)}</h2>
+  <h3>连接 TableDB 和 GraphDB</h3>
+  <p>通过 Node.js 和本机 UniGateway 访问数据集。默认只读，受管网关需要代理身份。授权后可按网关策略写入。</p>
+  <button type="button" id="copy-stdio">复制 VS Code MCP 配置</button>
+  <p>将配置合并到 mcp.json 的 servers 中。配置不包含凭据。</p>
+  <script nonce="${escapeHtml(options.nonce)}">
+    const vscode = acquireVsCodeApi()
+    document.getElementById('copy-stdio').onclick = () => vscode.postMessage({ type: 'copyStdioConfig' })
+  </script>
+  <h3>宿主内部工具策略</h3>
   <p>Workspace: <code>${escapeHtml(options.workspaceId)}</code> | readOnly: <code>${String(options.policy.readOnly)}</code> | receipts: ${options.receiptsCount}</p>
   <p>Namespace isolation enforced (unimcp.* policy; startupSecretProbeCount=0).</p>
   <ul>${rows}</ul>
@@ -556,6 +566,15 @@ export async function setup(api: SubpluginApi): Promise<void> {
     )
   }
 
+  const copyStdioConfig = async () => {
+    const ok = await ui.copyMcpStdioConfig().catch(() => false)
+    void ui.showNotification(ok
+      ? 'UniMCP · 已复制配置。请合并到 VS Code 的 mcp.json 中，保留已有服务器。'
+      : 'UniMCP · 无法写入剪贴板，请检查 VS Code 剪贴板权限。')
+    return { ok, moduleId, commandId: 'unimcp.copyStdioConfig' }
+  }
+  api.registerContribution('command', 'unimcp.copyStdioConfig', copyStdioConfig)
+
   const openDashboardPanel = (title = 'UniConsole / UniMCP'): VscodeWebviewPanelLike => {
     const nonce = randomBytes(16).toString('base64')
     const panel = ui.openSkeletonPanel({
@@ -567,6 +586,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
     panel.webview.options = { enableScripts: true }
     const listener = panel.webview.onDidReceiveMessage?.((rawMsg: unknown) => {
       const msg = (rawMsg && typeof rawMsg === 'object' ? rawMsg : {}) as Record<string, unknown>
+      if (msg.type === 'copyStdioConfig') return copyStdioConfig()
       if (msg.type === 'ready') {
         void panel.webview.postMessage?.({ type: 'state', state: getPublicState() })
       }
@@ -729,6 +749,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
     webviewView.webview.options = { enableScripts: true }
     const listener = webviewView.webview.onDidReceiveMessage?.((rawMsg: unknown) => {
       const msg = (rawMsg && typeof rawMsg === 'object' ? rawMsg : {}) as Record<string, unknown>
+      if (msg.type === 'copyStdioConfig') return copyStdioConfig()
       if (msg.type === 'ready') {
         void webviewView.webview.postMessage?.({ type: 'state', state: getPublicState() })
       }

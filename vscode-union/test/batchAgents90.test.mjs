@@ -738,3 +738,24 @@ test('6. missing/cancelled credentials, on-demand consent, and zero secret/perso
 test.after(() => {
   fs.rmSync(compileDir, { recursive: true, force: true })
 })
+
+test('copying the external MCP configuration uses the installed executable and never embeds credentials', async t => {
+  const adapter=createMockVscodeAdapter()
+  const copied=[]
+  adapter.writeClipboardText=async text=>copied.push(JSON.parse(text))
+  const kernel=new SingleHostKernel({adapter,manifestReport,packageManifest,builtinBaseDir:path.join(compileDir,'dist')})
+  await kernel.start()
+  t.after(()=>kernel.dispose())
+  const command='unimcp.copyStdioConfig'
+  assert.ok(packageManifest.activationEvents.includes('onCommand:'+command))
+  assert.equal(copied.length,0)
+  const config={servers:{unimcp:{type:'stdio',command:'node',args:[path.join(compileDir,'modules/unimcp/bin/unimcp-mcp-server.js')]}}}
+  const result=await adapter.executeCommand(command,{token:'fake',path:'override'})
+  assert.equal(result.value.ok,true)
+  assert.deepEqual(copied,[config])
+  await adapter.executeCommand('unimcp.openDashboard')
+  const panel=adapter.openedPanels.at(-1)
+  assert.match(panel.webview.html,/复制.*MCP/)
+  await panel.webview._emitMessage({type:'copyStdioConfig'})
+  assert.deepEqual(copied,[config,config])
+})

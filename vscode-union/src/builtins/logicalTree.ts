@@ -263,7 +263,7 @@ export function createViewTree<Entry extends LogicalEntry>(
         rows.push(Object.assign(title, reference(s)))
         if (directory && s.snapshot.viewId !== directory) {
           rows.push(link(s, '返回全部文件', commands.select, 'clear-all', [directory]))
-        } else if (directory && commands.newFile?.[0] && !s.snapshot.entries.some(visible)) {
+        } else if (directory && commands.newFile?.[0]) {
           rows.push(link(s, '新建导图', commands.newFile[0], 'new-file', [reference(s)]))
         }
         if (cut) rows.push(link(s, directory ? '移动到根目录' : '移动到此视图根目录', commands.move, 'clippy', [reference(s)]))
@@ -395,7 +395,14 @@ export function createViewTree<Entry extends LogicalEntry>(
   async function createFile(s: Active, command: string, raw?: unknown) {
     const {viewId, revision, entries} = s.snapshot
     if (!directory || !profile.prepareFile || viewId !== directory) {
-      void code.window.showInformationMessage('当前正在筛选导图。请先点击「返回全部文件」，再选择新建位置。')
+      const reset = '返回全部文件'
+      void Promise.resolve(code.window.showInformationMessage(
+        '当前正在筛选导图。请先返回全部文件，再选择新建位置。', reset,
+      )).then(async choice => {
+        if (choice === reset && directory && bound(s)) {
+          await code.commands.executeCommand(commands.select, {baseViewId:directory, vaultScope:s.scope})
+        }
+      }).catch(failure)
       return {ok: false, reason: 'MAP_FILTER_ACTIVE'}
     }
     const parentId = targetParent(s, raw)

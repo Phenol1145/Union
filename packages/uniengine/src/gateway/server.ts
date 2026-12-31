@@ -16,6 +16,7 @@ import * as http from 'node:http';
 import { GatewayRequest, GatewayResponse, UniGateway, getOrCreateSharedGateway } from './index.js';
 import { mountThinClientNamespaces } from './extend.js';
 import { getGatewayIdentity } from './identity.js';
+import { agentDatasetRpc } from './agentDataset.js';
 import type { WebKernelOptions } from '../kernels/index.js';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -27,6 +28,8 @@ export interface GatewayServerOptions {
   port?: number;
   /** 设置后 /rpc 同时验证 Bearer 请求头和 auth.token。/health 与 /ws 不受此令牌保护。 */
   token?: string;
+  /** Optional local agent grant file. Agents never receive the owner's credential. */
+  agentGrantsFile?: string;
   /** 请求体大小上限（字节） */
   maxBodyBytes?: number;
   /** WS 心跳间隔（毫秒），默认 30s */
@@ -196,6 +199,10 @@ class GatewayBodyTooLargeError extends Error {
  */
 export async function startGatewayServer(options: GatewayServerOptions): Promise<RunningGatewayServer> {
   const { gateway } = options;
+  const grants = options.agentGrantsFile ?? process.env.UNION_AGENT_GRANTS_FILE;
+  if (grants && (!options.token || !['127.0.0.1','::1'].includes(options.host ?? '127.0.0.1'))) {
+    throw new Error('Agent 服务需要独立的管理令牌和本机回环地址');
+  }
   const maxBody = options.maxBodyBytes ?? MAX_BODY_BYTES;
   const heartbeatMs = options.heartbeatMs ?? 30_000;
 
@@ -245,7 +252,12 @@ export async function startGatewayServer(options: GatewayServerOptions): Promise
     }
 
     if (req.method === 'POST' && url === '/rpc') {
-      if (options.token) {
+      const agentToken = req.headers['x-union-agent-token'];
+      if (agentToken !== undefined && (!grants || typeof agentToken !== 'string' || req.headers.authorization)) {
+        sendJson(res, 401, {ok:false,error:{code:'UNAUTHORIZED',message:'无效的 Agent 凭据'}});
+        return;
+      }
+      if (options.token && agentToken === undefined) {
         const header = req.headers.authorization ?? '';
         const bearer = header.startsWith('Bearer ') ? header.slice(7) : null;
         if (bearer !== options.token) {
@@ -255,7 +267,7 @@ export async function startGatewayServer(options: GatewayServerOptions): Promise
       }
       let raw: string;
       try {
-        raw = await readBody(req, maxBody);
+        raw = await readBody(req, agentToken === undefined ? maxBody : Math.min(maxBody, 8 * 1024 * 1024));
       } catch (err) {
         if (err instanceof GatewayBodyTooLargeError) {
           sendJson(res, 413, { ok: false, error: { code: 'INVALID_PARAMS', message: err.message } });
@@ -277,6 +289,15 @@ export async function startGatewayServer(options: GatewayServerOptions): Promise
           (!request.params || typeof request.params !== 'object' || Array.isArray(request.params)))
       ) {
         sendJson(res, 400, { ok: false, error: { code: 'INVALID_PARAMS', message: '请求体和 params 必须为 JSON 对象' } });
+        return;
+      }
+      if (grants && typeof agentToken === 'string') {
+        sendJson(res, 200, agentDatasetRpc(gateway, grants, agentToken, request));
+        return;
+      }
+      if (!options.token && typeof request.ns==='string' && typeof request.method==='string' &&
+          (request.ns+'.'+request.method).startsWith('manager.agents.')) {
+        sendJson(res, 401, {ok:false,error:{code:'UNAUTHORIZED',message:'身份登记需要管理令牌'}});
         return;
       }
       if (options.token) {
@@ -452,6 +473,10 @@ export async function startGatewayServer(options: GatewayServerOptions): Promise
   // ---------- WebSocket 升级（/ws） ----------
 
   server.on('upgrade', (req, socket, head) => {
+    if (grants && req.headers.authorization !== 'Bearer ' + options.token) {
+      socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+      return;
+    }
     const url = (req.url ?? '').split('?')[0];
     const key = req.headers['sec-websocket-key'];
     if (url !== '/ws' || !key || String(req.headers.upgrade ?? '').toLowerCase() !== 'websocket') {
@@ -540,6 +565,7 @@ export async function startUniDataEngineServer(options: {
   materialsRoot?: string;
   productRoot?: string;
   token?: string;
+  agentGrantsFile?: string;
   /** Kernels SQLite 路径（默认 `<vaultRoot>/.unimap/kernels.db`，可传 `':memory:'`） */
   kernelsDbPath?: string;
   /** Web Kernel 策略与传输配置（便于注入 mock transport 或域名策略） */
@@ -567,6 +593,7 @@ export async function startUniDataEngineServer(options: {
     host: options.host,
     port: options.port,
     token: options.token,
+    agentGrantsFile: options.agentGrantsFile,
   });
   return { gateway, ...running };
 }

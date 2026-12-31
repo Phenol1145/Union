@@ -179,6 +179,17 @@ async function run() {
       const restricted = await cmd('unimap.newMapInFolder', await folder('B'))
       assert.equal(restricted.value?.reason, 'MAP_FILTER_ACTIVE', JSON.stringify(restricted))
       report.filteredCreateBlocked = true
+      const filtered = await children()
+      assert.ok(!filtered.some(item => item.command?.command === 'unimap.newMap'))
+      const reset = filtered.find(item => item.command?.command === 'unimap.selectStorageView' &&
+        item.command.arguments?.[0] === all)
+      assert.ok(reset, 'Missing action to return to the full directory')
+      await invoke(reset.command.command, ...reset.command.arguments)
+      assert.equal((await folder('B')).viewId, all)
+      assert.ok((await children()).some(item => item.command?.command === 'unimap.newMap'))
+      await select(views[0])
+      assert.equal((await folder('B')).viewId, views[0])
+      report.filteredReset = true
       const creating = invoke('unimap.newFolder', await folder('B'))
       const pending = Symbol('waiting')
       let created = pending

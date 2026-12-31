@@ -4,6 +4,7 @@
  * Strictly zero colored Unicode emojis.
  */
 import type { SessionMetaEngine } from '../agents/index.js';
+import { mountAgentRegistry } from '../manager/agentRegistry.js';
 import type { AgentDispatchService } from './index.js';
 import type {
   DesignBakeInput,
@@ -776,6 +777,7 @@ export function mountDesignNamespace(gateway: UniGateway): void {
 }
 
 export function mountManagerNamespace(gateway: UniGateway): void {
+  mountAgentRegistry(gateway);
   const requireManager = (): ManagerSubengine => {
     if (!gateway.services.manager) {
       throw GatewayError.internal('ManagerSubengine is not mounted');

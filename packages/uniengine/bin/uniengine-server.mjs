@@ -28,7 +28,7 @@ const vaultArg = arg('vault', '');
 const workspaceArg = arg('workspace', '');
 const materialsArg = arg('materials', '') || process.env.UNI_MATERIALS_ROOT || '';
 const productArg = arg('product', '') || process.env.UNI_PRODUCT_ROOT || '';
-const token = arg('token', '') || undefined;
+const token = arg('token', '') || process.env.UNION_GATEWAY_TOKEN || undefined;
 const expand = (p) => (p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p);
 const vaultRoot = vaultArg ? expand(vaultArg) : undefined;
 const workspaceRoot = workspaceArg ? expand(workspaceArg) : undefined;

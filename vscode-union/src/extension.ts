@@ -148,6 +148,7 @@ function createRealVscodeAdapter(context: vscode.ExtensionContext): VscodeHostAd
     extensionId: context.extension.id || 'union.union',
     version: String(pkgJson.version ?? '2.1.0'),
     extensionPath: context.extensionPath,
+    writeClipboardText: text => vscode.env.clipboard.writeText(text),
     globalStoragePath: context.globalStorageUri?.fsPath,
     workspaceState: context.workspaceState,
     globalState: context.globalState,

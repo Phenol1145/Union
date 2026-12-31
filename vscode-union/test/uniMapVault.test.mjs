@@ -58,11 +58,11 @@ function fixture() {
     TreeItem: class { constructor(label,collapsibleState) { Object.assign(this,{label,collapsibleState}) } },
     TreeItemCollapsibleState: { None:0, Collapsed:1 }, ThemeIcon: class {},
     Uri: { from: options => ({...options, toString:()=>options.scheme+':'+options.path}) },
-    commands: { async executeCommand(...args) { if(args[0]==='vscode.openWith')calls.push(args) } },
+    commands: { async executeCommand(...args) { if(args[0]==='vscode.openWith')calls.push(args); if(args[0]==='unimap.selectStorageView')state.selection=args[1] } },
     window: {
       async showInputBox() { state.onPrompt?.(); return state.input },
       async showQuickPick(items) { return items.find(i=>i.description==='笔记/A.um') },
-      showErrorMessage: msg => errors.push(msg), showInformationMessage: msg => errors.push(msg),
+      showErrorMessage: msg => errors.push(msg), showInformationMessage: (msg,action) => {errors.push(msg);return state.accept ? action : undefined},
     },
   }
   const tree = createMapTree(code,()=>client,()=>state.refresh++,{
@@ -163,4 +163,24 @@ test('a deleted saved filter restores all-files rather than exposing the physica
   const {tree,state,folder}=fixture()
   state.saved={viewId:'retired',scope:scope(state.root)}
   assert.equal((await folder()).viewId,'all-files')
+})
+
+test('a populated directory still shows explicit root creation; folders retain their real menu context',async()=>{
+  const {tree,folder,writes}=fixture()
+  const row=(await tree.children()).find(e=>e.command?.command==='unimap.newMap')
+  assert.ok(row)
+  assert.equal((await folder()).contextValue,'unimap.folder')
+  await tree.run(row.command.command,...row.command.arguments)
+  assert.equal(writes()[0].parentId,null)
+})
+
+test('a filtered create offers an explicit, vault-bound way to clear the filter without creating a file',async()=>{
+  const {tree,state,folder,writes}=fixture()
+  await tree.select('course')
+  state.accept=true
+  const result=await tree.run('unimap.newMapInFolder',await folder())
+  assert.equal(result.reason,'MAP_FILTER_ACTIVE')
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(state.selection, {baseViewId:'all-files',vaultScope:scope(state.root)})
+  assert.deepEqual(writes(),[])
 })

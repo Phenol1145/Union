@@ -1,6 +1,7 @@
 /**
  * 极简 WebSocket 事件通道（零依赖）：
  * - 浏览器 / VSCode Webview / Node >= 22：优先使用全局 WebSocket；
+ * - Node 本机管理连接使用可设置 Authorization 标头的 HTTP upgrade；
  * - Node 18/20 扩展宿主（无全局 WebSocket）：内置 RFC6455 最小客户端（http upgrade + 帧编解码）。
  * 仅支持文本帧与 ping/pong/close 控制帧，满足网关事件推送需求（通道只收不发业务数据）。
  */
@@ -119,11 +120,18 @@ function browserWsFactory(url: string, handlers: WsChannelHandlers): RawWsChanne
 
 // ---------- Node 内置最小 RFC6455 客户端（http upgrade） ----------
 
-function nodeWsFactory(url: string, handlers: WsChannelHandlers): RawWsChannel {
+function nodeWsFactory(url: string, handlers: WsChannelHandlers, ownerToken?: string): RawWsChannel {
   const parsed = new URL(url);
+  // Pin localhost to a numeric loopback address. Never delegate a credentialed
+  // connection to DNS, a proxy agent or WebSocket redirect handling.
+  const hostname = parsed.hostname === '[::1]' ? '::1' : parsed.hostname;
+  const local = hostname === '127.0.0.1' || hostname === '::1' || hostname === 'localhost';
+  const authorized = ownerToken && local && parsed.protocol === 'ws:' && parsed.pathname === '/ws' &&
+    !parsed.username && !parsed.password && !parsed.search && !parsed.hash;
   const key = crypto.randomBytes(16).toString('base64');
   const req = http.request({
-    hostname: parsed.hostname,
+    hostname: authorized && hostname === 'localhost' ? '127.0.0.1' : hostname,
+    ...(authorized && {agent:false}),
     port: parsed.port || (parsed.protocol === 'wss:' ? 443 : 80),
     path: parsed.pathname + parsed.search,
     headers: {
@@ -131,6 +139,7 @@ function nodeWsFactory(url: string, handlers: WsChannelHandlers): RawWsChannel {
       Upgrade: 'websocket',
       'Sec-WebSocket-Key': key,
       'Sec-WebSocket-Version': '13',
+      ...(authorized && {Authorization:'Bearer ' + ownerToken}),
     },
   });
 
@@ -144,20 +153,28 @@ function nodeWsFactory(url: string, handlers: WsChannelHandlers): RawWsChannel {
     handlers.onClose?.(code, reason);
   };
 
-  req.on('upgrade', (res, sock) => {
+  req.on('response', res => {
+    // A refused handshake or redirect is an HTTP response, never an upgrade.
+    res.destroy();
+    finishClose(res.statusCode && res.statusCode >= 500 ? 1006 : 1008, 'WebSocket upgrade refused');
+  });
+  req.on('upgrade', (res, sock, head) => {
+    if (closed) { sock.destroy(); return; }
     const accept = res.headers['sec-websocket-accept'];
     const expected = crypto.createHash('sha1').update(key + WS_GUID).digest('base64');
     if (accept !== expected) {
       sock.destroy();
       handlers.onError?.(new Error('WebSocket handshake signature mismatch'));
+      finishClose(1008, 'Invalid WebSocket handshake');
       return;
     }
     socket = sock;
     let buffer = Buffer.alloc(0);
     let fragments: Buffer[] = [];
 
-    sock.on('data', (chunk: Buffer) => {
-      buffer = Buffer.concat([buffer, chunk]);      for (;;) {
+    const receive = (chunk: Buffer) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      while (!closed) {
         let frame: DecodedServerFrame | null;
         try {
           frame = decodeServerFrame(buffer);
@@ -186,10 +203,12 @@ function nodeWsFactory(url: string, handlers: WsChannelHandlers): RawWsChannel {
         }
         // pong（0xA）：忽略
       }
-    });
+    };
+    sock.on('data', receive);
     sock.on('error', err => handlers.onError?.(err));
     sock.on('close', () => finishClose(1006, 'connection closed'));
     handlers.onOpen?.();
+    if (!closed && head.length) receive(head);
   });
   req.on('error', err => {
     handlers.onError?.(err);
@@ -211,8 +230,16 @@ function nodeWsFactory(url: string, handlers: WsChannelHandlers): RawWsChannel {
   };
 }
 
-/** 自动选择可用的 WebSocket 工厂 */
-export function defaultWsFactory(): WsFactory {
-  if (hasGlobalWebSocket()) return browserWsFactory;
-  return nodeWsFactory;
+/** Keep scoped subscriptions and remote or anonymous channels on the existing transport. */
+export function defaultWsFactory(ownerToken?: string): WsFactory {
+  const fallback: WsFactory = hasGlobalWebSocket() ? browserWsFactory : nodeWsFactory;
+  if (!ownerToken || typeof process === 'undefined' || !process.versions?.node) return fallback;
+  return (url, handlers) => {
+    const parsed = new URL(url);
+    if (parsed.protocol === 'ws:' && parsed.pathname === '/ws' && !parsed.username && !parsed.password &&
+        !parsed.search && !parsed.hash && ['127.0.0.1','[::1]','localhost'].includes(parsed.hostname)) {
+      return nodeWsFactory(url, handlers, ownerToken);
+    }
+    return fallback(url,handlers);
+  };
 }

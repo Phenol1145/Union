@@ -231,6 +231,7 @@ export interface VscodeHostAdapter {
   readonly textDocuments: readonly { readonly languageId: string; readonly uri: { readonly scheme: string; readonly fsPath: string; toString(): string }; getText?(): string }[]
   readonly activeTextEditor?: { readonly document: { readonly languageId: string; readonly uri: { readonly scheme: string; readonly fsPath: string; toString(): string }; getText?(): string } }
   readonly extensionsAll: readonly VscodeExtensionLike[]
+  writeClipboardText?(text: string): PromiseLike<void>
   registerCommand(commandId: string, handler: (...args: unknown[]) => unknown): VscodeDisposable
   executeCommand<T = unknown>(commandId: string, ...args: unknown[]): Promise<T>
   registerWebviewViewProvider(

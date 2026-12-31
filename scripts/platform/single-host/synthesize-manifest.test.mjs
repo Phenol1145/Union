@@ -187,7 +187,7 @@ test('positive: synthesizes all 18 modules and accounts for the retired Vault in
     m.command === retired || m.when?.includes('unidataset.sortFolder')));
   assert.deepEqual(first.reconciliation.retiredCounts, { commands: 1, menuItems: 2 });
   assert.deepEqual(first.reconciliation.actualCounts, {
-    commands: 362,
+    commands: 363,
     configurationProperties: 61,
     customEditors: 8,
     grammars: 11,
@@ -202,8 +202,8 @@ test('positive: synthesizes all 18 modules and accounts for the retired Vault in
   for (const [k, delta] of Object.entries(first.reconciliation.deltas)) {
     assert.equal(delta, 0, `Expected zero inventory delta for ${k}`);
   }
-  assert.equal(first.reconciliation.synthesizedCommandPaletteGates, 337);
-  assert.equal(first.reconciliation.totalMenuItemsWithPaletteGates, 689);
+  assert.equal(first.reconciliation.synthesizedCommandPaletteGates, 338);
+  assert.equal(first.reconciliation.totalMenuItemsWithPaletteGates, 690);
 
   // No eager wildcard activation
   assert.equal(first.manifest.activationEvents.includes('*'), false);
@@ -216,7 +216,7 @@ test('positive: synthesizes all 18 modules and accounts for the retired Vault in
   assert.ok(first.manifest.activationEvents.includes('onFileSystem:unimap-vault'));
 
   // Provenance covers every single contribution 1:1
-  assert.equal(first.provenance.commands.length, 362);
+  assert.equal(first.provenance.commands.length, 363);
   assert.equal(first.provenance.menus.length, 352);
   assert.equal(first.provenance.keybindings.length, 89);
   assert.equal(first.provenance.views.length, 33);
@@ -487,7 +487,7 @@ test('positive: CLI check & write --stage-assets succeed on real repo into isola
     const parsed = JSON.parse(writeRes.stdout);
     assert.equal(parsed.ok, true);
     assert.equal(parsed.moduleCount, 18);
-    assert.equal(parsed.reconciliation.actualCounts.commands, 362);
+    assert.equal(parsed.reconciliation.actualCounts.commands, 363);
 
     const checkRes = spawnSync(process.execPath, [BUILD_CLI, '--check', '--out', outDir, '--json'], {
       cwd: REPO_ROOT,
@@ -902,4 +902,19 @@ test('negative: rejects empty repo with zero modules', () => {
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('the MCP configuration is discoverable and the VFS folder has visible inline and context creation entries', () => {
+  const result = synthesizeManifest({ repoRoot: REPO_ROOT });
+  const menus = result.manifest.contributes.menus;
+  const command = 'unimcp.copyStdioConfig';
+  assert.equal(result.commandOwnership[command]?.moduleId, 'unimcp');
+  assert.ok(menus.commandPalette.some(item => item.command === command && item.when === '!union.module.unimcp.disabled'));
+  const items = menus['view/item/context'].filter(item => item.command === 'unimap.newMapInFolder');
+  assert.ok(items.some(item => item.group.startsWith('inline')));
+  assert.ok(items.some(item => item.group.startsWith('1_creation')));
+  for (const item of items) {
+    assert.equal(item.when, '!union.module.unimap.disabled && view == unimap.maps && viewItem == unimap.folder');
+  }
+  assert.ok(menus['view/title'].some(item => item.command === 'unimap.newMap' && item.when === '!union.module.unimap.disabled && view == unimap.maps'));
 });

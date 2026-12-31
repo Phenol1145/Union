@@ -9,6 +9,7 @@
     "paths": {
       "vscode": ["../node_modules/.pnpm/@types+vscode@1.145.0/node_modules/@types/vscode/index.d.ts"],
       "@uni/subplugin-sdk": ["../packages/subplugin-sdk/dist/index.d.ts"],
+      "@uni/uni-mcp": ["../packages/uni-mcp/dist/index.d.ts"],
       "@uni/gateway-client": ["../packages/gateway-client/dist/index.d.ts"]
     },
     "strict": true,

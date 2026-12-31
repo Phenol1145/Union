@@ -1,6 +1,5 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import * as child_process from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -14,128 +13,7 @@ import {
 } from '../dist/index.js';
 import { startUniEngineServer } from '../../uniengine/dist/gateway/server.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const BIN_PATH = path.resolve(__dirname, '..', 'bin', 'uni-mcp.mjs');
-
-/** 与真实 uni-mcp 子进程通过 stdio 管道交互的轻量测试客户端 */
-class StdioMcpTestClient {
-  public readonly proc: child_process.ChildProcessWithoutNullStreams;
-  public readonly stderrChunks: string[] = [];
-  private readonly pending = new Map<
-    string | number,
-    { resolve: (resp: JsonRpcResponse) => void; reject: (err: Error) => void }
-  >();
-  private readonly decoder = new StdioFrameDecoder();
-  private nextId = 1;
-
-  constructor(args: string[], env: Record<string, string | undefined> = {}) {
-    this.proc = child_process.spawn(process.execPath, [BIN_PATH, ...args], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, ...env },
-    });
-
-    this.proc.stderr.setEncoding('utf8');
-    this.proc.stderr.on('data', (chunk: string) => {
-      this.stderrChunks.push(chunk);
-    });
-
-    this.proc.stdout.on('data', (chunk: Buffer) => {
-      const frames = this.decoder.push(chunk);
-      for (const frame of frames) {
-        const msg = JSON.parse(frame) as JsonRpcResponse;
-        if (msg.id !== null && msg.id !== undefined) {
-          const waiter = this.pending.get(msg.id);
-          if (waiter) {
-            this.pending.delete(msg.id);
-            waiter.resolve(msg);
-          }
-        }
-      }
-    });
-
-    this.proc.on('exit', (code) => {
-      for (const [, waiter] of this.pending) {
-        waiter.reject(
-          new Error(
-            `uni-mcp 子进程提前退出 (code=${code}), stderr:\n${this.stderrChunks.join('')}`
-          )
-        );
-      }
-      this.pending.clear();
-    });
-  }
-
-  public request(
-    method: string,
-    params?: Record<string, unknown>,
-    opts: { framing?: 'ndjson' | 'content-length'; timeoutMs?: number } = {}
-  ): Promise<JsonRpcResponse> {
-    const id = this.nextId++;
-    const payload = JSON.stringify({
-      jsonrpc: '2.0',
-      id,
-      method,
-      ...(params !== undefined ? { params } : {}),
-    });
-    const timeoutMs = opts.timeoutMs ?? 15_000;
-
-    return new Promise<JsonRpcResponse>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(
-          new Error(
-            `MCP 请求超时 (${method}, id=${id}), stderr:\n${this.stderrChunks.join('')}`
-          )
-        );
-      }, timeoutMs);
-
-      this.pending.set(id, {
-        resolve: (resp) => {
-          clearTimeout(timer);
-          resolve(resp);
-        },
-        reject: (err) => {
-          clearTimeout(timer);
-          reject(err);
-        },
-      });
-
-      if (opts.framing === 'content-length') {
-        const bytes = Buffer.byteLength(payload, 'utf8');
-        this.proc.stdin.write(`Content-Length: ${bytes}\r\n\r\n${payload}`);
-      } else {
-        this.proc.stdin.write(`${payload}\n`);
-      }
-    });
-  }
-
-  public notify(method: string, params?: Record<string, unknown>): void {
-    const payload = JSON.stringify({
-      jsonrpc: '2.0',
-      method,
-      ...(params !== undefined ? { params } : {}),
-    });
-    this.proc.stdin.write(`${payload}\n`);
-  }
-
-  public async close(): Promise<number | null> {
-    if (this.proc.exitCode !== null) return this.proc.exitCode;
-    return await new Promise<number | null>((resolve) => {
-      const timer = setTimeout(() => {
-        try {
-          this.proc.kill('SIGKILL');
-        } catch {
-          // ignore
-        }
-      }, 3000);
-      this.proc.once('exit', (code) => {
-        clearTimeout(timer);
-        resolve(code);
-      });
-      this.proc.stdin.end();
-    });
-  }
-}
+import { StdioMcpTestClient } from './stdioClient.ts';
 
 function parseToolJson<T = unknown>(resp: JsonRpcResponse): { isError: boolean; data: T } {
   assert.equal(resp.error, undefined, `不应返回 JSON-RPC 协议错误: ${JSON.stringify(resp.error)}`);
@@ -222,7 +100,7 @@ describe('@uni/uni-mcp — 独立纯协议 MCP 前端端到端自证', () => {
         token: authToken,
         client: 'uni-mcp-inproc',
       });
-      const mcp = new UniMcpServer({ client: gwClient });
+      const mcp = new UniMcpServer({ client: gwClient, tools: createUnionToolCatalog() });
 
       try {
         // 1. initialize + notifications/initialized + ping
@@ -331,23 +209,14 @@ describe('@uni/uni-mcp — 独立纯协议 MCP 前端端到端自证', () => {
         );
         assert.equal(readMap.data.document?.name, 'MCP Demo');
 
-        // 5. dataset_save + dataset_read + dataset_list
-        const saveDs = parseToolJson<{ id: string }>(
-          (await mcp.handleRequest({
-            jsonrpc: '2.0',
-            id: 9,
-            method: 'tools/call',
-            params: {
-              name: 'union_dataset_save',
-              arguments: {
-                category: 'tables',
-                id: 'mcp_tbl',
-                data: { id: 'mcp_tbl', title: 'MCP Table', count: 3 },
-              },
-            },
-          }))!
-        );
-        assert.equal(saveDs.data.id, 'mcp_tbl');
+        // Seed a local fixture directly. The retired MCP save must stay unreachable, even in the full catalog.
+        const dataset = { category: 'tables', id: 'mcp_tbl', data: { id: 'mcp_tbl', title: 'MCP Table', count: 3 } };
+        const legacy = await mcp.handleRequest({
+          jsonrpc: '2.0', id: 9, method: 'tools/call',
+          params: { name: 'union_dataset_save', arguments: dataset },
+        });
+        assert.equal(legacy?.error?.code, -32602);
+        await gwClient.dataset.save(dataset);
 
         const readDs = parseToolJson<{ id: string; title: string; count: number }>(
           (await mcp.handleRequest({
@@ -618,15 +487,11 @@ describe('@uni/uni-mcp — 独立纯协议 MCP 前端端到端自证', () => {
   });
 
   describe('2. 真实子进程 `node bin/uni-mcp.mjs` stdio 端到端全链路测试', () => {
-    it('完整覆盖 initialize → tools/list → resources → vault_sync_pointers → pointer 全原语 → cards_add_note → ptc_execute', async () => {
-      const client = new StdioMcpTestClient([
-        '--url',
-        gatewayUrl,
-        '--token',
-        authToken,
-        '--client',
-        'e2e-stdio-agent',
-      ]);
+    it('显式挂载完整工具的测试宿主保留 vault、pointer、cards、ptc 的协议回归覆盖', async () => {
+      // Only the test harness installs the full catalog. External stdio cannot enable these writes.
+      const client = new StdioMcpTestClient([], {
+        UNION_GATEWAY_URL: gatewayUrl, UNION_GATEWAY_TOKEN: authToken,
+      }, fileURLToPath(new URL('./trustedCatalog.mjs', import.meta.url)));
 
       try {
         // 1. initialize（验证 NDJSON）
@@ -1198,8 +1063,7 @@ describe('@uni/uni-mcp — 独立纯协议 MCP 前端端到端自证', () => {
         assert.equal(foundEq.data.count, 1);
         assert.equal(foundEq.data.matches[0].id, categorizedMd.data.filePointerId);
 
-        // 验证日志仅输出到 stderr（未破坏 stdout JSON-RPC 帧流）
-        assert.ok(client.stderrChunks.join('').includes('[uni-mcp] listening on stdio'));
+        assert.equal(client.stderrChunks.join('').includes(authToken), false);
       } finally {
         const exitCode = await client.close();
         assert.equal(exitCode, 0);
@@ -1218,6 +1082,7 @@ describe('@uni/uni-mcp — 独立纯协议 MCP 前端端到端自证', () => {
       try {
         await client.request('initialize', { protocolVersion: '2025-03-26' });
 
+        assert.ok(client.stderrChunks.join('').includes('[uni-mcp] listening on stdio'));
         // tools/list 仅暴露只读工具（不包含 write / execute）
         const listResp = await client.request('tools/list');
         const tools = (listResp.result as { tools: Array<{ name: string; annotations?: { readOnlyHint?: boolean } }> }).tools;
@@ -1477,7 +1342,7 @@ describe('@uni/uni-mcp — 独立纯协议 MCP 前端端到端自证', () => {
         token: authToken,
         client: 'uni-mcp-product-test',
       });
-      const mcp = new UniMcpServer({ client: gwClient });
+      const mcp = new UniMcpServer({ client: gwClient, tools: createUnionToolCatalog() });
 
       try {
         await mcp.handleRequest({

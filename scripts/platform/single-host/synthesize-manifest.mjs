@@ -82,6 +82,11 @@ const DATASET_ACTIONS = [
 ];
 
 const SINGLE_HOST_ADDITIONS = new Map([
+  ['unimcp', {
+    commands: [{ command: 'unimcp.copyStdioConfig', title: 'UniMCP: 复制 VS Code MCP 配置', icon: '$(copy)' }],
+    menus: {},
+    keybindings: [],
+  }],
   ['unimap', { commands: UNIMAP_STORAGE_COMMANDS, menus: UNIMAP_STORAGE_MENUS, keybindings: [] }],
   ['unistorage', {
     commands: [
