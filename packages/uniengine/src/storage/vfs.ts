@@ -1,4 +1,4 @@
-/** A per-view directory of references. Only SQLite is changed; paths are display data. */
+/** Maps share one directory. Dataset projections retain their separate per-view keys. */
 import { randomUUID } from 'node:crypto'
 import { posix } from 'node:path'
 import type { IDbKernel } from '../kernels/db/index.js'
@@ -12,6 +12,7 @@ export interface VfsResource {
 
 // Real view IDs cannot contain a colon. Keep existing map keys and revisions intact.
 export const datasetTreeKey = (viewId: string) => 'datasets:' + viewId
+export const mapDirectory = 'all-files'
 export type VfsMutation = { expectedRevision: number; action: VfsAction }
 
 export interface VfsEntry extends Partial<VfsResource> {
@@ -24,9 +25,10 @@ export interface VfsEntry extends Partial<VfsResource> {
 
 export interface VfsSnapshot {
   viewId: string
+  directory?: typeof mapDirectory
   revision: number
   entries: VfsEntry[]
-  hidden: { resourceId: string; relPath: string }[]
+  hidden: { resourceId: string; relPath: string; name?: string }[]
 }
 
 export type VfsAction =
@@ -189,7 +191,7 @@ class Directory {
       }
     }
     for (const row of this.rows.values()) {
-      if (row.hidden || !(row.manual || row.physicalId)) continue
+      if (row.hidden || !(row.manual || row.physicalId || (this.viewId === mapDirectory && !row.resourceId))) continue
       show(row)
       // Keep a matching source folder available as a move-back target even when
       // all of its files have been placed elsewhere. Hide unreferenced prefixes.
@@ -202,13 +204,38 @@ class Directory {
     return ids
   }
 
-  change(expected: number, action: VfsAction) {
+  private checkRevision(expected: number) {
     if (!this.revision) fail('NOT_FOUND', '请先加载逻辑视图')
     if (this.revision !== expected) fail('CONFLICT', '视图已更新，请刷新后重试')
+  }
+
+  // Reserve a file slot inside the caller's transaction, before publishing its bytes.
+  addMap(expected: number, parentId: string | null, name: string, file: VfsResource) {
+    this.checkRevision(expected)
+    requireName(name)
+    if (!/\.(um|olook|mmd|mermaid)$/i.test(name) || posix.extname(name) !== posix.extname(file.relPath)) {
+      fail('INVALID_PARAMS', '无效的导图扩展名')
+    }
+    if (parentId !== null) {
+      requireKey(parentId)
+      const parent = this.rows.get(parentId)
+      if (!parent || parent.hidden) fail('NOT_FOUND', '找不到目标目录')
+      if (parent.resourceId) fail('INVALID_PARAMS', '目标必须是目录')
+    }
+    if (this.files.has(file.resourceId) || this.names.has(slot(parentId, name))) {
+      fail('CONFLICT', '目标目录已有同名条目')
+    }
+    this.create(parentId, name, null, file)
+  }
+
+  change(expected: number, action: VfsAction, allowed?: ReadonlySet<string>) {
+    this.checkRevision(expected)
     const visible = this.visible()
     const find = (id: string) => {
       if (!visible.has(id)) fail('NOT_FOUND', '当前视图中没有该条目')
-      return this.rows.get(id)!
+      const row = this.rows.get(id)!
+      if (row.resourceId && allowed && !allowed.has(row.resourceId)) fail('NOT_FOUND', '当前视图中没有该条目')
+      return row
     }
     const folder = (id: string | null) => {
       if (id === null) return null
@@ -221,6 +248,21 @@ class Directory {
       requireName(name)
       const taken = this.names.get(slot(parent, name))
       if (taken && taken !== self) fail('CONFLICT', '目标目录已有同名条目')
+    }
+    // A folder operation would also move its filtered-out descendants. Check the
+    // complete directory, not just the rows sent to the requesting frontend.
+    if (allowed && (action?.type === 'rename' || action?.type === 'move' || action?.type === 'unlink')) {
+      const source = find(action.id)
+      if (!source.resourceId) {
+        for (const [id, row] of this.files) {
+          if (row.hidden || !row.physicalId || allowed.has(id)) continue
+          let levels = 0
+          for (let parent = row.parentId; parent; parent = this.rows.get(parent)?.parentId ?? null) {
+            if (parent === source.id) fail('CONFLICT', '目录包含当前筛选未显示的导图，请在全部文件中整理')
+            if (++levels > this.rows.size) fail('CONFLICT', '目录结构无效')
+          }
+        }
+      }
     }
     switch (action?.type) {
       case 'mkdir':
@@ -265,6 +307,7 @@ class Directory {
         return
       }
       case 'restore': {
+        if (allowed && !allowed.has(action.resourceId)) fail('NOT_FOUND', '当前视图没有可恢复的引用')
         const row = this.files.get(action.resourceId)
         if (!row?.hidden || !row.physicalId) fail('NOT_FOUND', '没有可恢复的条目')
         row.name = this.availableName(null, row.name)
@@ -300,7 +343,9 @@ class Directory {
     const visible = this.visible()
     for (const row of this.rows.values()) {
       const { id, parentId, name, resourceId, physicalId, relPath } = row
-      if (row.hidden && resourceId && relPath) hidden.push({resourceId, relPath})
+      if (row.hidden && resourceId && relPath) {
+        hidden.push(this.viewId === mapDirectory ? {resourceId, relPath, name} : {resourceId, relPath})
+      }
       if (!visible.has(id)) continue
       const parts = [name]
       for (let p = parentId; p; ) {
@@ -316,7 +361,9 @@ class Directory {
     }
     entries.sort((a,b) => a.path.localeCompare(b.path) || a.id.localeCompare(b.id))
     hidden.sort((a,b) => a.resourceId.localeCompare(b.resourceId))
-    return {viewId:this.viewId, revision:this.revision, entries, hidden}
+    const result: VfsSnapshot = {viewId:this.viewId, revision:this.revision, entries, hidden}
+    if (this.viewId === mapDirectory) result.directory = mapDirectory
+    return result
   }
 }
 
@@ -343,11 +390,19 @@ export class StorageVfsStore {
     })
   }
 
-  change(viewId: string, expectedRevision: number, action: VfsAction): VfsSnapshot {
+  addMap(expected: number, parentId: string | null, name: string, file: VfsResource): VfsSnapshot {
+    return this.db.transaction(() => {
+      const directory = new Directory(this.db, mapDirectory)
+      directory.addMap(expected, parentId, name, file)
+      return directory.save()
+    })
+  }
+
+  change(viewId: string, expectedRevision: number, action: VfsAction, allowed?: ReadonlySet<string>): VfsSnapshot {
     requireKey(viewId)
     return this.db.transaction(() => {
       const directory = new Directory(this.db, viewId)
-      directory.change(expectedRevision, action)
+      directory.change(expectedRevision, action, allowed)
       return directory.save()
     })
   }
@@ -355,9 +410,11 @@ export class StorageVfsStore {
   removeView(viewId: string): void {
     requireKey(viewId)
     this.db.transaction(() => {
-      const keys = [viewId, datasetTreeKey(viewId)]
-      this.db.sqlExec('DELETE FROM storage_vfs_entries WHERE viewId IN (?,?)',keys)
-      this.db.sqlExec('DELETE FROM storage_vfs_views WHERE viewId IN (?,?)',keys)
+      // Removing a filter cannot erase the shared directory or the pre-merge
+      // map directories retained for recovery. Only datasets still own a tree.
+      const key = datasetTreeKey(viewId)
+      this.db.sqlExec('DELETE FROM storage_vfs_entries WHERE viewId=?',[key])
+      this.db.sqlExec('DELETE FROM storage_vfs_views WHERE viewId=?',[key])
     })
   }
 }

@@ -14,7 +14,7 @@ const entry = (snapshot: VfsSnapshot, path: string) => {
   return hit
 }
 
-test('moving and renaming per-view items preserves source and survives reopening', t => {
+test('legacy per-view directories survive reopening and remain archived when a filter is deleted', t => {
   const dir = mkdtempSync(join(tmpdir(), 'storage-vfs-'))
   const path = join(dir, 'fixture.db')
   let db = new DbKernel({path})
@@ -42,7 +42,30 @@ test('moving and renaming per-view items preserves source and survives reopening
   assert.ok(next.revision > renamed.revision)
   reopened.removeView('study')
   assert.deepEqual(reopened.sync('work',files),other)
-  assert.notEqual(entry(reopened.sync('study',files),'A/root.um').id,src.id)
+  assert.equal(entry(reopened.sync('study',files),'课程/导论.um').id,src.id)
+})
+
+test('the shared map directory preserves empty folders and survives removal of filters',t=>{
+  const db = new DbKernel()
+  t.after(()=>db.close())
+  const store = new StorageVfsStore(db)
+  const master = 'all-files'
+  const initial=store.sync(master,files)
+  const folder=entry(initial,'A')
+  const child=entry(initial,'A/Nested')
+  const unrelated=entry(initial,'B')
+  const allowed = new Set(['a','b'])
+  const move = {type:'move' as const,id:folder.id,parentId:unrelated.id}
+  assert.throws(()=>store.change(master,initial.revision,move,allowed),{code:'CONFLICT'})
+  assert.throws(()=>store.change(master,initial.revision,{type:'unlink',id:entry(initial,'A/Nested/notes.mmd').id},allowed),{code:'NOT_FOUND'})
+  const changed=store.change(master,initial.revision,move,new Set(['a','b','c']))
+  assert.equal(entry(changed,'B/A/Nested').id,child.id)
+  store.removeView('filtered')
+  store.removeView(master)
+  const emptied=store.sync(master,[])
+  assert.equal(emptied.directory,master)
+  assert.equal(entry(emptied,'B/A/Nested').id,child.id)
+  assert.ok(emptied.entries.every(e=>e.kind==='folder'))
 })
 
 test('subtree changes are inherited by new descendants and duplicate source basenames stay distinct',t => {

@@ -178,6 +178,7 @@ function errorMessage(err: unknown): string {
 export class UniMapEditors {
   readonly #services: Services
   readonly #maps = new Set<MapSession>()
+  readonly #titles = new Set<() => string>()
   readonly #views = new Map<VscodeWebviewViewLike, string>()
   readonly #cleanup = new Set<() => void>()
   #active?: MapSession
@@ -206,6 +207,7 @@ export class UniMapEditors {
   // A view switch or alias change can happen without a new editor/session.
   // Keep the directory lookup off the high-frequency canvas state path.
   refreshSidebarName() {
+    for (const update of this.#titles) if (update !== this.#active?.sidebarName) update()
     const name = this.#active?.sidebarName()
     if (name === this.#activeName) return
     this.#activeName = name
@@ -279,21 +281,40 @@ export class UniMapEditors {
     let savedText = initial
     let map = mermaid ? undefined : decode(initial, fsPath)
     let savedMap = map?.wrapper
-    const fileName = path.basename(fsPath)
+    // Keep the URI stable across filters. A filter can hide an open file, so
+    // preserve its last display name rather than exposing its UUID locator.
+    const storedName = path.basename(fsPath)
+    const inVault = doc?.uri.scheme === 'unimap-vault'
+    const ext = path.extname(storedName)
+    const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}(?:\..+)?$/i
+    let fileName = storedName
+    if (inVault && uuid.test(storedName)) {
+      const name = map?.wrapper.document.name?.trim()
+      const label = name && !uuid.test(name) && !/[\x00-\x1f/\\]/.test(name)
+        ? name : mermaid ? '流程图' : '思维导图'
+      fileName = label.endsWith(ext) ? label : label + ext
+    }
+    const sidebarName = () => {
+      if (inVault) {
+        fileName = this.#services.logicalName(doc.uri) || fileName
+        if (panel.title !== fileName) panel.title = fileName
+      }
+      return fileName
+    }
+    sidebarName()
     const html = mermaid
       ? renderMermaidEditorHtml({
           title: fileName, fileName, initialText: initial, cspSource: files.cspSource,
           mermaidScriptSrc: files.toUri('mermaid.min.js'), nonce: randomBytes(16).toString('hex'),
         })
       : buildWebviewHtml({ ...files, source: files.source('index.html') })
-    // VS Code already decoded fsPath. Decoding a second time changes literal % escapes.
-    const sidebarName = () => (doc?.uri && this.#services.logicalName(doc.uri)) || fileName
     const editor: MapSession = { id: randomUUID(), uri, sidebarName, panel, ready: false, pending: [], editing: false }
     const subscriptions: VscodeDisposable[] = []
     let closed = false
     const cleanup = this.#bind(subscriptions, () => {
       closed = true
       this.#maps.delete(editor)
+      this.#titles.delete(sidebarName)
       if (this.#active === editor) {
         this.#active = undefined
         this.#syncFocus()
@@ -313,6 +334,7 @@ export class UniMapEditors {
       this.#syncFocus()
     }
     if (!mermaid) this.#maps.add(editor)
+    if (inVault) this.#titles.add(sidebarName)
     if (panel.onDidChangeViewState) subscriptions.push(panel.onDidChangeViewState(focus))
     focus()
 

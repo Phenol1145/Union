@@ -48,6 +48,7 @@ async function run() {
   const actual = path.join(vault, 'A/signal.um')
   const phantom = path.join(vault, 'B/signal.um')
   const other = path.join(vault, 'B/other.um')
+  const diagram = path.join(vault, 'B/diagram.mmd')
   const child = 'QA-LOGICAL-CHILD'
   const fingerprint = file => {
     const { dev, ino, mtimeNs } = fs.statSync(file, {bigint:true})
@@ -67,7 +68,7 @@ async function run() {
     return response.value
   }
   let seq = 0
-  const rpc = async (ns, method, params) => {
+  const rpc = async (ns, method, params, expectedError) => {
     assert.match(endpoint, /^http:\/\/127\.0\.0\.1:[1-9]\d*$/)
     const response = await fetch(endpoint + '/rpc', {
       method:'POST', redirect:'error', headers:{'Content-Type':'application/json'},
@@ -75,12 +76,18 @@ async function run() {
     })
     assert.equal(response.status, 200)
     const body = await response.json()
+    if (expectedError) {
+      assert.equal(body.ok, false)
+      assert.equal(body.error?.code, expectedError, JSON.stringify(body.error))
+      return
+    }
     assert.ok(body.ok, JSON.stringify(body.error))
     return body.result
   }
   try {
     const original = fingerprint(actual)
     const unrelated = fingerprint(other)
+    const filteredOut = fingerprint(diagram)
     const api = await vscode.extensions.getExtension('union.union').activate()
     assert.equal(api.hostKind, 'single-host')
     assert.equal(vscode.workspace.getConfiguration('unimap').get('serverUrl'), endpoint)
@@ -97,6 +104,7 @@ async function run() {
     })
     assert.ok((await vscode.commands.getCommands(true)).includes('unimap.selectStorageView'),
       'UniMap cannot select a UniStorage view')
+    const all = 'all-files'
     const views = ['qa-course','qa-research']
     const physicalId = 'workspace://A/signal.um'
     if (firstBoot) {
@@ -114,10 +122,10 @@ async function run() {
       assert.ok(dir, 'Missing folder ' + name + ': ' + JSON.stringify(roots.map(r => r.label)))
       return dir
     }
-    const findFile = async (dir, viewId) => {
+    const findFile = async (dir, viewId, name = 'signal.um') => {
       const entries = await children(await folder(dir))
-      const file = entries.find(item => item.path === dir + '/signal.um')
-      assert.equal(file?.kind, 'file', 'Missing ' + viewId + '/' + dir + '/signal.um')
+      const file = entries.find(item => item.path === dir + '/' + name)
+      assert.equal(file?.kind, 'file', 'Missing ' + viewId + '/' + dir + '/' + name)
       assert.equal(file.viewId, viewId)
       assert.ok(file.resourceId && file.id && file.command?.command)
       assert.equal(file.relPath,'A/signal.um')
@@ -135,11 +143,16 @@ async function run() {
       return doc()
     }
     const select = id => invoke('unimap.selectStorageView', id)
-    const checkPhysical = async () => {
-      const rows = await children(await folder('A'))
-      assert.ok(rows.some(item => item.kind === 'map' && item.path === 'A/signal.um'))
+    const checkAll = async (dir, name) => {
+      const file = await findFile(dir, all, name)
+      const rows = await children(await folder('B'))
+      assert.ok(rows.some(item => item.kind === 'file' && item.path === 'B/diagram.mmd'))
+      return file
     }
-    if (!sameWorkspace) await checkPhysical()
+    // A fresh profile always starts in the shared directory, even after another
+    // profile moved the file. The existing workspace should restore its filter.
+    const initial = sameWorkspace ? await findFile('B',views[0]) : await checkAll(firstBoot ? 'A' : 'B')
+    report.initialView = initial.viewId
     if (firstBoot) {
       await cmd('unistorage.nav.focus')
       await until(() => api.isModuleActive('unistorage'), 'UniStorage did not activate')
@@ -151,7 +164,7 @@ async function run() {
       assert.match(row.vaultScope, /^vault=[0-9a-f]{64}$/)
       const foreign = await cmd('unimap.selectStorageView', { baseViewId: row.baseViewId, vaultScope: 'vault=' + '0'.repeat(64) })
       assert.equal(foreign.value?.ok, false, 'A different Vault must not select a same-named view here')
-      await checkPhysical()
+      assert.equal((await checkAll('A')).id, initial.id)
       report.foreignViewRejected = true
       await select(row)
       report.fromStorage = true
@@ -161,6 +174,11 @@ async function run() {
     // Accept the default name in this isolated workbench. A logical folder
     // must survive both restarts without appearing as a directory on disk.
     if (firstBoot) {
+      // A filtered view may create logical folders but must never create an
+      // object that might not pass its own filter. See uniMapVault for all-files.
+      const restricted = await cmd('unimap.newMapInFolder', await folder('B'))
+      assert.equal(restricted.value?.reason, 'MAP_FILTER_ACTIVE', JSON.stringify(restricted))
+      report.filteredCreateBlocked = true
       const creating = invoke('unimap.newFolder', await folder('B'))
       const pending = Symbol('waiting')
       let created = pending
@@ -175,6 +193,8 @@ async function run() {
     assert.equal(fs.existsSync(path.join(vault,empty.path)),false)
     report.folderId = empty.id
     const source = await findFile(firstBoot ? 'A' : 'B',views[0])
+    assert.equal(source.id,initial.id)
+    assert.equal(source.resourceId,initial.resourceId)
     report.resourceId = source.resourceId
     report.entryId = source.id
     const document = await open(source)
@@ -189,23 +209,31 @@ async function run() {
     assert.equal(moved.id, source.id)
     assert.equal(moved.resourceId, source.resourceId)
     if (firstBoot) {
-      const rename = (row, name) => rpc('storage.vfs','change',{
-        viewId:views[0], expectedVaultRoot:vault, expectedRevision:row.revision,
+      const rename = (row, name, viewId = views[0], expectedError) => rpc('storage.vfs','change',{
+        viewId, expectedVaultRoot:vault, expectedRevision:row.revision,
         action:{ type:'rename', id:row.id, name },
-      })
+      }, expectedError)
       await rename(moved,'光学 讲义.um')
-      const alias = (await children(await folder('B'))).find(item => item.path === 'B/光学 讲义.um')
+      await rename(moved,'outdated.um',views[1],'CONFLICT')
+      report.staleWriteRejected = true
+      const alias = await findFile('B',views[0],'光学 讲义.um')
       assert.equal(alias?.id,moved.id)
       assert.equal(alias.relPath,'A/signal.um')
       assert.equal(fs.existsSync(path.join(vault,'B','光学 讲义.um')),false)
       assert.equal(shelf.active, '光学 讲义.um')
       await select(views[1])
-      assert.equal(shelf.active,'signal.um')
+      const secondAlias = await findFile('B',views[1],'光学 讲义.um')
+      assert.equal(secondAlias.id,alias.id)
+      assert.equal(secondAlias.resourceId,alias.resourceId)
+      assert.equal(shelf.active,'光学 讲义.um')
+      await select('')
+      assert.equal((await checkAll('B','光学 讲义.um')).id,alias.id)
+      assert.equal(shelf.active,'光学 讲义.um')
       await select(views[0])
       assert.equal(shelf.active,'光学 讲义.um')
       assert.equal(shelf.targetId,initialTarget)
       report.sidebarAlias = shelf.active
-      await rename(alias,'signal.um')
+      await rename(secondAlias,'signal.um',views[1])
       report.aliasReversed = true
     }
     const oldDir = (await children()).find(item => item.kind === 'folder' && item.path === 'A')
@@ -213,16 +241,23 @@ async function run() {
     assert.equal(shelf.targetId,initialTarget)
     if (oldDir) assert.ok(!(await children(oldDir)).some(item => item.resourceId === source.resourceId))
     await select(views[1])
-    const independent = await findFile('A',views[1])
-    assert.equal(independent.resourceId,source.resourceId)
+    const shared = await findFile('B',views[1])
+    assert.equal(shared.id,source.id)
+    assert.equal(shared.resourceId,source.resourceId)
     const secondB = await children(await folder('B'))
-    assert.ok(!secondB.some(item => item.resourceId === source.resourceId || item.path === empty.path))
+    assert.ok(secondB.some(item => item.kind === 'folder' && item.path === empty.path && item.id === empty.id))
+    assert.ok(!secondB.some(item => item.relPath === 'B/diagram.mmd'))
+    await select('')
+    assert.equal((await checkAll('B')).id,source.id)
+    assert.ok((await children(await folder('B'))).some(item => item.id === empty.id))
     await select(views[0])
     assert.equal((await findFile('B',views[0])).id,source.id)
+    assert.ok(!(await children(await folder('B'))).some(item => item.relPath === 'B/diagram.mmd'))
     assert.deepEqual(fingerprint(actual),original,'View operations touched the source')
     assert.deepEqual(fingerprint(other),unrelated)
     assert.ok(!fs.existsSync(phantom))
-    report.independentPaths = true
+    report.sharedPaths = true
+    report.filterApplied = true
 
     if (firstBoot) {
       // The document was opened before the move. Save with its original binding.
@@ -244,12 +279,13 @@ async function run() {
     // process must restore it without receiving a select command.
     if (!firstBoot) {
       await select('')
-      await checkPhysical()
+      assert.equal((await checkAll('B')).id, source.id)
     }
     const {meta} = await rpc('storage.meta','get',{physicalId})
     assert.equal(meta?.note,'Keep on the original')
     assert.ok(!fs.existsSync(phantom))
     assert.deepEqual(fingerprint(other),unrelated)
+    assert.deepEqual(fingerprint(diagram),filteredOut)
     report.originalSaved = true
   } catch (error) {
     report.error = error?.stack || String(error)
@@ -350,6 +386,7 @@ def run(args):
         vault = root / 'vault'
         vault_test.write_map(vault / 'A/signal.um', 'SIGNAL-ROOT')
         vault_test.write_map(vault / 'B/other.um', 'OTHER-ROOT')
+        (vault / 'B/diagram.mmd').write_text('graph LR\nA --> B\n', encoding='utf-8')
         reports = boot(args, root, 0) + boot(args, root, 1)
         for key in ['resourceId','entryId','folderId']:
             assert len({report[key] for report in reports}) == 1, key + ' changed across restart'

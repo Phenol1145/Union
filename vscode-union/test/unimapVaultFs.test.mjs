@@ -28,23 +28,33 @@ function fixture(t) {
   const state = { root: '/vault-A', requests: 0, refreshed: 0 }
   const vault = {
     async info() { state.requests++; return { root: state.root } },
-    async listEntries({dir}) {
-      if (dir === '主题') return [{ path:'主题/导图.um', kind:'map', mtimeMs:123 }]
-      if (dir) throw failed('NOT_FOUND')
-      return [{ path:'主题', kind:'folder', mtimeMs:122 }, { path:'flow.mmd',kind:'map',mtimeMs:123 },
-        {path:'../oops.um',kind:'map'}, {path:'x/doc.um',kind:'map'}, {path:'other.txt',kind:'map'}]
-    },
-    async readText({file}) {
-      if (!files.has(file)) throw failed('NOT_FOUND')
-      return { file, text:files.get(file) }
-    },
-    async writeText(req) {
-      assert.equal(req.expectedVaultRoot, state.root)
-      writes.push(req); files.set(req.file, req.text)
-      return { file:req.file, hash:hash(req.text) }
+  }
+  const client = {
+    vault, currentServerUrl:'http://127.0.0.1:1', onEvent(cb) { listeners.add(cb); return () => listeners.delete(cb) },
+    async call(ns,method,req) {
+      assert.equal(ns,'storage.vfs')
+      assert.equal(req.expectedVaultRoot,state.root)
+      if(method==='list'){
+        assert.equal(req.viewId,'all-files')
+        return {viewId:req.viewId,directory:'all-files',revision:2,entries:[
+          {path:'主题',name:'主题',kind:'folder',id:'d',parentId:null},
+          {path:'主题/导图.um',name:'导图.um',kind:'file',id:'m',parentId:'d'},
+          {path:'flow.mmd',name:'flow.mmd',kind:'file',id:'f',parentId:null},
+          {path:'../oops.um',kind:'file'}, {path:'x/doc.um',kind:'file'}, {path:'other.txt',name:'other.txt',kind:'file'},
+        ]}
+      }
+      const file=req.file
+      if(!files.has(file)) throw failed('NOT_FOUND')
+      if(method==='locate')return {file,resourceId}
+      if(req.resourceId!==resourceId) throw failed('CONFLICT')
+      const text=files.get(file)
+      if(method==='read')return {file,text,hash:hash(text)}
+      assert.equal(method,'write')
+      if(req.expectedHash!==hash(text))throw failed('CONFLICT')
+      writes.push(req);files.set(file,req.text)
+      return {file,hash:hash(req.text)}
     },
   }
-  const client = { vault, currentServerUrl:'http://127.0.0.1:1', onEvent(cb) { listeners.add(cb); return () => listeners.delete(cb) } }
   const fs = createMapFileSystem(code, () => client, () => { state.refreshed++ })
   t.after(() => fs.dispose())
   fs.provider.onDidChangeFile(e => events.push(...e))
@@ -61,29 +71,57 @@ test('lists only direct map children, reads UTF-8 and supplies stable stat metad
   const stat = await p.stat(file)
   assert.equal(stat.type,1)
   assert.equal(stat.size,Buffer.byteLength('原始内容'))
-  assert.equal(stat.mtime,123)
+  assert.ok(stat.mtime>0)
   assert.equal(Buffer.from(await p.readFile(file)).toString(),'原始内容')
   await assert.rejects(p.stat(uri('missing.um')), { code:'FileNotFound' })
 })
 
-test('honors create and overwrite, distinguishes a missing file from offline or denied access', async t => {
-  const {provider:p, vault, writes, files, state} = fixture(t)
-  for (const ext of ['um','olook','mmd','mermaid']) {
-    const file = uri('新文件.' + ext)
-    await assert.rejects(p.writeFile(file,Buffer.from('A'),replace), {code:'FileNotFound'})
-    await p.writeFile(file,Buffer.from('A'),create)
-    await assert.rejects(p.writeFile(file,Buffer.from('B'),create), {code:'FileExists'})
-    await p.writeFile(file,Buffer.from('B'),replace)
-    assert.equal(files.get('新文件.' + ext),'B')
-    assert.equal(writes.at(-1).overwrite,true)
-    assert.equal(writes.at(-1).create,false)
+test('legacy paths cannot create files or overwrite without an editor baseline',async t=>{
+  const {provider:p,state,files,writes,client}=fixture(t)
+  const file=uri('flow.mmd',state.root)
+  await assert.rejects(p.writeFile(file,Buffer.from('oops'),replace),{code:'Unavailable'})
+  await p.stat(file)
+  await assert.rejects(p.writeFile(file,Buffer.from('oops'),replace),{code:'Unavailable'})
+  await p.readFile(file)
+  await assert.rejects(p.writeFile(file,Buffer.from('oops'),create),{code:'FileExists'})
+  for(const ext of ['um','olook','mmd','mermaid']){
+    await assert.rejects(p.writeFile(uri('missing.'+ext),Buffer.from('new'),{create:true,overwrite:true}))
+    assert.equal(files.has('missing.'+ext),false)
   }
-  vault.readText = async () => { throw failed('NETWORK_ERROR') }
-  await assert.rejects(p.writeFile(uri('flow.mmd'), Buffer.from('Z'), create), {code:'Unavailable'})
-  vault.readText = async () => { throw failed('FORBIDDEN') }
-  await assert.rejects(p.readFile(uri('flow.mmd')), {code:'NoPermissions'})
-  assert.equal(writes.length,8)
-  assert.equal(state.refreshed,8)
+  assert.equal(writes.length,0)
+  client.call=async()=>{throw failed('NETWORK_ERROR')}
+  await assert.rejects(p.writeFile(file,Buffer.from('Z'),replace), {code:'Unavailable'})
+  client.call=async()=>{throw failed('FORBIDDEN')}
+  await assert.rejects(p.readFile(file), {code:'NoPermissions'})
+})
+
+test('an older original tab cannot overwrite a save through a logical URI; locate pins the resource',async t=>{
+  const {provider:p,files,writes,client,state}=fixture(t)
+  const original=uri('flow.mmd',state.root)
+  const ref=original.with({query:original.query+'&resource='+resourceId})
+  let lookups = 0
+  const call = client.call
+  client.call = (...args)=>{ if(args[1]==='locate')lookups++;return call(...args) }
+  await p.readFile(original)
+  await p.readFile(ref)
+  await p.writeFile(ref,Buffer.from('new'),replace)
+  await p.stat(original)
+  await assert.rejects(p.writeFile(original,Buffer.from('stale'),{overwrite:true,create:true}),{code:'Unavailable'})
+  assert.equal(files.get('flow.mmd'),'new')
+  await p.readFile(original)
+  await p.writeFile(original,Buffer.from('merged'),replace)
+  assert.equal(lookups,1)
+  assert.deepEqual(writes.map(w=>w.expectedHash),[hash('flowchart TD'),hash('new')])
+})
+
+test('legacy locate rejects mismatched paths, unknown IDs and missing locate method',async t=>{
+  const {provider:p,client}=fixture(t)
+  for(const bad of [{file:'other.mmd',resourceId},{file:'flow.mmd',resourceId:'bad'}]){
+    client.call=async(ns,method)=>{assert.equal(method,'locate');return bad}
+    await assert.rejects(p.readFile(uri('flow.mmd')),{code:'Unavailable'})
+  }
+  client.call=async()=>{throw failed('METHOD_NOT_FOUND')}
+  await assert.rejects(p.readFile(uri('flow.mmd')),{code:'Unavailable'})
 })
 
 test('rejects unsafe paths, unsupported operations, invalid UTF-8 and forged URI scopes', async t => {
@@ -122,9 +160,12 @@ test('old editor cannot read or write a same-name file from a newly mounted vaul
 })
 
 test('rechecks identity after reads and immediately before write', async t => {
-  const {provider:p,state,vault,writes} = fixture(t)
-  const read = vault.readText
-  vault.readText = async params => { state.root='/other'; return read(params) }
+  const {provider:p,state,client,writes} = fixture(t)
+  const original=uri('flow.mmd','/vault-A')
+  await p.readFile(original)
+  const read=client.call
+  client.call=async (...args)=>{const result=await read(...args);state.root='/other';return result}
+  await assert.rejects(p.readFile(original),{code:'NoPermissions'})
   await assert.rejects(p.writeFile(uri('flow.mmd','/vault-A'),Buffer.from('oops'),replace),{code:'NoPermissions'})
   assert.equal(writes.length,0)
 })
@@ -133,6 +174,7 @@ test('watches local and remote changes, suppresses read events and unrelated pat
   const {provider:p,emit,events,listeners,dispose} = fixture(t)
   const u = uri('主题','/vault-A')
   const watcher = p.watch(u,{recursive:false,excludes:['**/ignored.um']})
+  await p.readFile(uri('主题/导图.um','/vault-A'))
   await p.writeFile(uri('主题/导图.um','/vault-A'), Buffer.from('新的内容'),replace)
   for (const [method,file] of [['readText','主题/导图.um'],['writeText','flow.mmd'],['writeText','主题/ignored.um'],
     ['writeText','主题/sub/a.um'],['writeText','主题/b.um'],['delete','主题/c.um']]) {

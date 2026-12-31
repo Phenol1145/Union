@@ -9,7 +9,7 @@
 import * as child_process from 'node:child_process';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { KernelDatasetStore, NodeVaultFs, parsePointerUri, resolvePointerTarget } from '../dataset/index.js';
+import { KernelDatasetStore, parsePointerUri, resolvePointerTarget } from '../dataset/index.js';
 import type {
   IVaultFileSystem,
   ResolvedPointerTarget,
@@ -2144,12 +2144,13 @@ export class UniGateway {
         webPolicy: options.webPolicy,
       });
 
+    vault.vaultFs.managedWrite = (key,bytes) => { kernels.vault.writeBytesAtomic(key,bytes); };
     const datasetStore = options.datasetStore ?? new KernelDatasetStore(kernels);
 
     const db =
       options.db ??
       new UniDatabase({
-        fs: new NodeVaultFs(vault.root),
+        fs: vault.vaultFs,
         memoryPersistence: new DbMemoryPersistenceAdapter(kernels.db, kernels.pointer),
         datasetStore,
       });

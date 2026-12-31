@@ -348,6 +348,28 @@ test('UniMap sidebar displays decoded filenames, keeps literal escapes and route
   }
 })
 
+test('a stored UUID stays out of the UniMap shelf and panel title before the catalog arrives', async t => {
+  const adapter = createMockVscodeAdapter()
+  const kernel = new SingleHostKernel({
+    adapter, manifestReport, packageManifest, builtinBaseDir: path.join(compileDir, 'dist'),
+  })
+  await kernel.start()
+  t.after(() => kernel.dispose())
+  const bar = createInteractiveWebviewPanel('unimap.bottomShelf', 'shelf')
+  await adapter.webviewViews.get('unimap.bottomShelf').resolveWebviewView(bar)
+  const id = '10000000-0000-4000-8000-000000000001'
+  const query = 'vault=' + '2'.repeat(64) + '&resource=' + id
+  const fsPath = '/UniMap/' + id + '.um'
+  const panel = createInteractiveWebviewPanel('unimap.editor', id + '.um')
+  await adapter.customEditors.get('unimap.editor').resolveCustomEditor({
+    uri: { scheme: 'unimap-vault', path: fsPath, fsPath, query, toString: () => 'unimap-vault:' + fsPath + '?' + query },
+    getText: () => createSyntheticUmDoc('doc-new', '几何光学'),
+  }, panel)
+  assert.equal(bar.postedMessages.at(-1)?.active, '几何光学.um')
+  assert.equal(panel.title, '几何光学.um')
+  panel.dispose()
+})
+
 test('1. Multi-editor focus & shortcut forwarding: active editor receives shortcuts, inactive editor untouched, and UniKeys transient state resets on restart', async () => {
   const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'union-265-ws-focus-'))
   const mapAPath = path.join(wsDir, 'alpha.um')

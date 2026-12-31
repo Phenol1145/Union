@@ -30,18 +30,18 @@ function fixture() {
   const calls = [], opened = [], messages = [], contexts = []
   const state = {
     root:'/vault-one', input:'新标题', confirm:false, revision:3, refresh:0, resolved:file,
-    hidden:[{resourceId:'hidden', relPath:'inbox/removed.um'}],
+    hidden:[{resourceId:'hidden', name:'已隐藏.um', relPath:'UniMap/10000000-0000-4000-8000-000000000002.um'}],
   }
   const client = {
     get currentServerUrl() { return state.endpoint ?? 'http://127.0.0.1:22001' },
     server:{info:async()=>({vaultRoot:state.root})},
-    storage:{views:{list:async()=>({views:[{id:'course',name:'课程视图'},{id:'lab',name:'研究视图'}]})}},
+    storage:{views:{list:async()=>({views:[{id:'all-files',name:'全部文件'},{id:'course',name:'课程视图'},{id:'lab',name:'研究视图'}]})}},
     async call(ns,method,params) {
       calls.push({ns,method,params})
       if (state.error) throw Object.assign(Error('private reason'),{code:state.error})
       if (method === 'resolve') return state.resolved
       if (method === 'change') state.revision++
-      return {viewId:params.viewId,revision:state.revision,entries,hidden:state.hidden}
+      return {directory:state.oldEngine ? undefined : 'all-files',viewId:params.viewId,revision:state.revision,entries,hidden:state.hidden}
     },
   }
   const code = {
@@ -69,106 +69,32 @@ function fixture() {
   return {tree,state,rows,opened,messages,calls,contexts,actions,client,entries}
 }
 
-const original = (path,kind='map') => ({id:scope+'/'+path,path,kind,scope})
-
-test('first drag from originals chooses a view, maps the physical locator to its alias, and moves only the reference',async()=>{
+test('only filters on the unique logical directory are offered; originals are never a drop target',async()=>{
   const {tree,state,calls,actions,client}=fixture()
   client.storage.views.list=async()=>({views:[
     {id:'materials',name:'原料库',source:{spaces:['materials']}},
+    {id:'all-files',name:'全部文件'},
     {id:'course',name:'课程视图',source:{spaces:['workspace']}},
   ]})
   state.pick=items=>{
-    assert.deepEqual(items.map(i=>i.viewId),['course'])
+    assert.deepEqual(items.map(i=>i.viewId),['all-files','course'])
     return items[0]
   }
-  const result=await tree.drop(original('inbox/source.um'),original('研究','folder'))
-  assert.equal(result.ok,true)
-  assert.deepEqual(tree.selected(),{viewId:'course',scope})
-  assert.deepEqual(actions(),[{type:'move',id:'file-id',parentId:'other'}])
-  assert.deepEqual(calls.map(c=>c.method),['list','change'])
-  assert.equal(state.refresh,1)
-  assert.ok(calls.every(c=>c.ns==='storage.vfs' && c.params.expectedVaultRoot===state.root))
-  assert.equal(calls.at(-1).params.expectedRevision,3)
-})
-
-test('a failed first move keeps the original list, including after a revision conflict',async()=>{
-  const {tree,state,client,messages}=fixture()
-  state.pick=items=>items[0]
-  const call=client.call
-  client.call=async (ns,method,params)=>{
-    if (method==='change') throw Object.assign(new Error('conflict'),{code:'CONFLICT'})
-    return call(ns,method,params)
-  }
-  const result=await tree.drop(original('inbox/source.um'),original('研究','folder'))
-  assert.equal(result.ok,false)
-  assert.equal(tree.active(),false)
-  assert.match(messages.at(-1),/视图已更新/)
-})
-
-test('first folder drag rejects a divergent logical subtree and cannot move into itself',async()=>{
-  const {tree,state,entries,actions}=fixture()
-  state.pick=items=>items[0]
-  const folder=original('课程','folder'), target=original('研究','folder')
-  await tree.drop(folder,target)
-  assert.deepEqual(actions(),[])
-  Object.assign(entries[2],{relPath:'课程/source.um',physicalId:'workspace://课程/source.um'})
-  await tree.drop(folder,original('课程/子目录','folder'))
-  assert.deepEqual(actions(),[])
-  await tree.drop(folder,target)
-  assert.deepEqual(actions(),[{type:'move',id:'folder',parentId:'other'}])
-})
-
-test('original drag honours cancellation, concurrent selection, scope and projection boundaries',async()=>{
-  const {tree,state,actions,calls}=fixture()
-  const file=original('inbox/source.um'), folder=original('研究','folder')
-  assert.equal((await tree.drop(file,folder)).reason,'CANCELLED')
-  assert.equal(tree.active(),false)
-  state.pick=items=>items[0]
-  for (const bad of [{...folder,scope:'different'},original('../unsafe','folder'),{...folder,viewId:'course'}]) {
-    assert.equal((await tree.drop(file,bad)).ok,false)
-  }
+  const old={path:'inbox/source.um',id:scope+'/inbox/source.um',scope,kind:'map'}
+  assert.equal((await tree.drop(old)).ok,false)
   assert.equal(calls.length,0)
-  state.pick=async items=>{await tree.select('lab');return items[0]}
-  await tree.drop(file,folder)
-  assert.equal(tree.selected().viewId,'lab')
-  await tree.drop(file,folder)
-  await tree.select('')
-  state.pick=items=>{state.root='/elsewhere';return items[0]}
-  assert.equal((await tree.drop(file,folder)).ok,false)
+  await tree.select()
+  assert.deepEqual(tree.selected(),{viewId:'all-files',scope})
+  assert.equal((await tree.drop(old)).ok,false)
   assert.deepEqual(actions(),[])
-  assert.equal(tree.active(),false)
 })
 
-test('original drag to a file uses its logical parent, blank space means root, and excluded files cannot move',async()=>{
-  for (const [target,parentId] of [[original('研究/another.um'),'other'],[undefined,null]]) {
-    const {tree,state,actions}=fixture()
-    state.pick=items=>items[0]
-    await tree.drop(original('inbox/source.um'),target)
-    assert.deepEqual(actions(),[{type:'move',id:'file-id',parentId}])
-  }
-  const {tree,state,messages,actions}=fixture()
-  state.pick=items=>items[0]
-  await tree.drop(original('inbox/removed.um'),original('研究','folder'))
-  assert.deepEqual(actions(),[])
-  assert.match(messages.at(-1),/不包含|未收录|找不到/)
+test('legacy independent-view services do not enter the unified tree',async()=>{
+  const {tree,state,messages}=fixture()
+  state.oldEngine=true
+  assert.equal((await tree.select('')).ok,false)
   assert.equal(tree.active(),false)
-})
-
-test('an empty physical destination needs consent to create its missing logical folder',async()=>{
-  const {tree,state,actions,entries,client}=fixture()
-  state.pick=items=>items[0]
-  const file=original('inbox/source.um'), folder=original('空目录','folder')
-  await tree.drop(file,folder)
-  assert.deepEqual(actions(),[])
-  assert.equal(tree.active(),false)
-  state.confirm=true
-  const call=client.call
-  client.call=async (ns,method,params)=>{
-    if (params.action?.type==='mkdir') entries.push({kind:'folder',id:'new',parentId:null,name:'空目录',path:'空目录'})
-    return call(ns,method,params)
-  }
-  await tree.drop(file,folder)
-  assert.deepEqual(actions(),[{type:'mkdir',name:'空目录',parentId:null},{type:'move',id:'file-id',parentId:'new'}])
+  assert.match(messages.at(-1),/升级/)
 })
 
 test('dropping in the same logical folder does not submit a redundant move',async()=>{
@@ -200,8 +126,8 @@ test('choosing a view displays logical names but only opens re-resolved workspac
   await tree.run('unimap.findMap')
   assert.deepEqual(opened,[['inbox/source.um',scope,'10000000-0000-4000-8000-000000000001'],['inbox/source.um',scope,'10000000-0000-4000-8000-000000000001']])
   assert.ok(calls.every(c=>c.ns==='storage.vfs'))
-  assert.equal((await tree.select('')).viewId,'')
-  assert.equal(tree.active(),false)
+  assert.equal((await tree.select('')).viewId,'all-files')
+  assert.equal(tree.active(),true)
 })
 
 test('sidebar alias comes only from the selected view and matching Vault, physical path and resource',async()=>{
@@ -224,7 +150,7 @@ test('sidebar alias comes only from the selected view and matching Vault, physic
   await tree.select('lab')
   assert.equal(tree.sidebarName(uri),'新标题.um')
   await tree.select('')
-  assert.equal(tree.sidebarName(uri),undefined)
+  assert.equal(tree.sidebarName(uri),'新标题.um')
 })
 
 test('after the active sidebar presents a new view the next root read sees external revisions',async()=>{
@@ -262,17 +188,17 @@ test('rename, folder creation, cut/paste and drag submit only view-scoped action
   assert.ok(calls.every(c=>c.ns==='storage.vfs' && c.params.viewId==='course' && c.params.expectedVaultRoot===state.root))
 })
 
-test('unlink is confirmed, applies only to one reference, and can be restored',async()=>{
+test('unlink warns about all map filters and can be restored',async()=>{
   const {tree,state,rows,actions,messages}=fixture()
   await tree.select('course')
   const {map}=await rows()
   await tree.run('unimap.deleteMap',map)
   assert.deepEqual(actions(),[])
-  assert.match(messages.at(-1),/原件/)
+  assert.match(messages.at(-1),/所有筛选/)
   state.confirm=true
   await tree.run('unimap.deleteMap',map)
   const restore=(await rows()).roots.find(i=>i.command?.command==='unimap.restoreStorageRef')
-  state.pick=items=>items[0]
+  state.pick=items=>{ assert.equal(items[0].label,'已隐藏.um'); return items[0] }
   await tree.run(restore.command.command,...(restore.command.arguments || []))
   assert.deepEqual(actions(),[{type:'unlink',id:'file-id'},{type:'restore',resourceId:'hidden'}])
 })
@@ -347,11 +273,11 @@ test('type-specific context commands cannot act on a different entry kind',async
   assert.deepEqual(actions(),[])
 })
 
-test('context menu follows the selected view and resets after explicitly returning to originals',async()=>{
+test('context menu remains logical after returning to all-files',async()=>{
   const {tree,contexts}=fixture()
   await tree.select('course')
   await tree.select('')
-  assert.deepEqual(contexts.filter(row=>row[1]==='unimap.storageViewActive').map(row=>row[2]),[true,false])
+  assert.deepEqual(contexts.filter(row=>row[1]==='unimap.storageViewActive').map(row=>row[2]),[true,true])
 })
 
 test('restoring a different vault scope is cancelled before issuing any view calls',async()=>{

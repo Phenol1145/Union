@@ -61,12 +61,20 @@ exports.run = async () => {
     await cmd('unimap.maps.focus')
     await until(() => api.isModuleActive('unimap'), 'UniMap did not activate when showing the tree')
     const entries = parent => api.invokeContribution('view', 'unimap.maps', parent)
-    const roots = await entries()
-    const dir = roots.find(item => item.kind === 'folder' && item.path === folder)
-    assert.ok(dir, 'Vault folder missing from unimap.maps: ' + JSON.stringify(roots.map(r => r.label)))
-    const children = await entries(dir)
-    const map = children.find(item => item.kind === 'map' && item.path === rel)
-    assert.ok(map?.command?.command, 'No clickable nested map: ' + JSON.stringify(children.map(r => r.path)))
+    // Read fresh rows after every revision change, including discovery of an external file.
+    const directory = async () => {
+      const roots = await entries()
+      const dir = roots.find(item => item.kind === 'folder' && item.path === folder)
+      assert.ok(dir, 'Vault folder missing from unimap.maps: ' + JSON.stringify(roots.map(r => r.label)))
+      assert.equal(dir.viewId, 'all-files')
+      return dir
+    }
+    const nested = async () => entries(await directory())
+    const map = (await nested()).find(item => item.kind === 'file' && item.path === rel)
+    assert.ok(map?.resourceId && map.id && map.command?.command, 'No clickable nested logical map')
+    assert.equal(map.viewId, 'all-files')
+    assert.equal(map.relPath, rel)
+    report.defaultView = map.viewId
     report.treeCommand = map.command.command
 
     const refreshFile = path.join(vault, 'fresh.um')
@@ -74,7 +82,9 @@ exports.run = async () => {
     const refresh = await cmd('unimap.refreshMaps')
     assert.equal(refresh?.ok, true)
     assert.notEqual(refresh.value?.ok, false, JSON.stringify(refresh.value))
-    assert.ok((await entries()).some(item => item.path === 'fresh.um'), 'Refresh did not include the new file')
+    const fresh = (await entries()).find(item => item.kind === 'file' && item.path === 'fresh.um')
+    assert.ok(fresh?.resourceId, 'Refresh did not include the new file')
+    assert.notEqual(fresh.resourceId, map.resourceId)
     report.refresh = true
     assert.equal((await cmd('unimap.checkServer'))?.value?.ok, true)
     // Drive the real InputBox from this workbench only. A new isolated Vault
@@ -90,27 +100,58 @@ exports.run = async () => {
       }
       throw new Error('InputBox command did not complete: ' + action)
     }
-    const contents = subdir => fs.readdirSync(path.join(vault, subdir)).filter(name => name.endsWith('.um')).sort()
+    const contents = subdir => {
+      const dir = path.join(vault, subdir)
+      return fs.existsSync(dir) ? fs.readdirSync(dir).filter(name => name.endsWith('.um')).sort() : []
+    }
     const beforeRoot = contents('')
+    const before = contents(folder)
+    const beforeObjects = contents('UniMap')
+    const beforeEntries = (await entries()).filter(e => e.kind === 'file').map(e => e.id).sort()
     const cancelled = await runInput(false, 'unimap.newMap')
     assert.equal(cancelled?.value?.reason, 'CANCELLED')
     assert.deepEqual(contents(''), beforeRoot, 'Cancelling newMap still created a file')
-    const before = contents(folder)
-    const created = await runInput(true, 'unimap.newMapInFolder', dir)
+    assert.deepEqual(contents('UniMap'), beforeObjects)
+    assert.deepEqual((await entries()).filter(e => e.kind === 'file').map(e => e.id).sort(), beforeEntries)
+    const oldIds = new Set((await nested()).map(e => e.id))
+    const created = await runInput(true, 'unimap.newMapInFolder', await directory())
     assert.equal(created?.ok, true)
     assert.notEqual(created.value?.ok, false, JSON.stringify(created.value))
-    const names = contents(folder).filter(name => !before.includes(name))
-    assert.equal(names.length, 1, 'Expected a single new map in the selected folder')
-    const createdPath = folder + '/' + names[0]
-    assert.ok(read(path.join(vault, createdPath)).trim())
-    assert.ok((await entries(dir)).some(item => item.path === createdPath && item.kind === 'map'))
+    const additions = (await nested()).filter(e => !oldIds.has(e.id))
+    assert.equal(additions.length, 1, 'Expected one new logical map in the selected folder')
+    const entry = additions[0]
+    assert.ok(entry.id && entry.resourceId && entry.command?.command)
+    assert.notEqual(entry.resourceId, map.resourceId)
+    assert.notEqual(entry.resourceId, fresh.resourceId)
+    assert.equal(entry.kind, 'file')
+    assert.equal(entry.viewId, 'all-files')
+    assert.equal(entry.path, folder + '/' + entry.name)
+    assert.equal(entry.label, entry.name)
+    assert.match(entry.name, /^.+\.um$/)
+    assert.match(entry.relPath, /^UniMap\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.um$/i)
+    assert.notEqual(entry.name, path.basename(entry.relPath))
+    assert.deepEqual(contents('UniMap').filter(name => !beforeObjects.includes(name)), [path.basename(entry.relPath)])
+    assert.ok(read(path.join(vault, entry.relPath)).trim())
+    assert.deepEqual(contents(folder), before)
+    assert.deepEqual(contents(''), beforeRoot)
+    assert.equal(fs.existsSync(path.join(vault, entry.path)), false)
     const active = () => vscode.window.tabGroups.activeTabGroup.activeTab?.input
-    await until(() => active()?.viewType === 'unimap.editor' && active().uri?.scheme === 'unimap-vault'
-      && active().uri.path === '/' + createdPath, 'New file did not open')
-    report.created = createdPath
+    const createdActive = () => active()?.viewType === 'unimap.editor' && active().uri?.scheme === 'unimap-vault'
+      && active().uri.path === '/' + entry.relPath && new URLSearchParams(active().uri.query).get('resource') === entry.resourceId
+    await until(createdActive, 'New file did not open by its storage identity')
+    report.created = entry.path
+    report.objectPath = entry.relPath
+    await cmd('workbench.action.closeActiveEditor')
+    const reopen = (await nested()).find(e => e.id === entry.id)
+    assert.equal(reopen?.resourceId, entry.resourceId)
+    await cmd(reopen.command.command, ...(reopen.command.arguments || []))
+    await until(createdActive, 'Tree could not reopen the new map by its logical name')
+    report.createdReopened = true
     await cmd('workbench.action.closeActiveEditor')
 
-    await cmd(map.command.command, ...(map.command.arguments || []))
+    const current = (await nested()).find(e => e.id === map.id)
+    assert.equal(current?.resourceId, map.resourceId)
+    await cmd(current.command.command, ...(current.command.arguments || []))
     const document = () => vscode.workspace.textDocuments.find(d =>
       d.uri.scheme === 'unimap-vault' && d.uri.path === '/' + rel)
     await until(() => document() && active()?.viewType === 'unimap.editor',
@@ -119,6 +160,7 @@ exports.run = async () => {
     const uri = document().uri
     const digest = createHash('sha256').update(vault).digest('hex')
     assert.equal(new URLSearchParams(uri.query).get('vault'), digest)
+    assert.equal(new URLSearchParams(uri.query).get('resource'), map.resourceId)
     report.uri = uri.toString()
     const child = 'QA-VAULT-CHILD'
     const added = await cmd('unimap.addChildNode', child)
@@ -133,6 +175,8 @@ exports.run = async () => {
     // The same path from another Vault must not silently resolve to this document.
     const foreign = uri.with({ query: 'vault=' + '0'.repeat(64) })
     await assert.rejects(async () => vscode.workspace.fs.readFile(foreign), 'Accepted a mismatched Vault URI')
+    const swapped = uri.with({ query: 'vault=' + digest + '&resource=' + fresh.resourceId })
+    await assert.rejects(async () => vscode.workspace.fs.readFile(swapped), 'Accepted a different file identity')
     report.foreignVaultRejected = true
   } catch (err) {
     report.error = err.stack

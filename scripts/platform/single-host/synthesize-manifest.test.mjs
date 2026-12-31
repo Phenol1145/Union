@@ -285,7 +285,7 @@ test('single-host UniMap can choose a UniStorage view and only edits references 
   }
   for (const action of [...items, ...menus['view/title']]) {
     if (['unimap.newMap', 'unimap.newMapInFolder', 'unimap.newDiagram'].includes(action.command)) {
-      assert.match(action.when, /!unimap\.storageViewActive/);
+      assert.doesNotMatch(action.when, /!unimap\.storageViewActive/);
     }
     if (action.command === 'unimap.newFolder') assert.doesNotMatch(action.when, /storageViewActive/);
   }

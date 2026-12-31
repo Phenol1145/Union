@@ -14,6 +14,7 @@ export type LogicalEntry = {
 }
 type Hidden<Entry> = Partial<Entry> & { resourceId: string; relPath: string }
 type Snapshot<Entry> = {
+  directory?: string
   projection?: string
   viewId: string
   revision: number
@@ -41,13 +42,13 @@ const cancelled = { ok: false, reason: 'CANCELLED' }
 const stale = '视图或资料库已更改，请刷新后重新选择条目。'
 class ViewError extends Error {}
 const fold = (s: string) => s.normalize('NFC').toLowerCase()
-type OriginalMove = { scope: string; path: string; folder: boolean; directory: string }
 type Profile<Entry extends LogicalEntry> = {
   title: string
   noun: string
   projection?: 'datasets'
-  originalDescription: string
-  originalMove?(source: unknown, target: unknown): OriginalMove | undefined
+  originalDescription?: string
+  directory?: string
+  prepareFile?(command: string, directory: string, siblingNames: string[]): Promise<{name: string; text: string} | undefined>
   extension: RegExp
   activeContext: string
   moveContext: string
@@ -81,7 +82,7 @@ export function createViewTree<Entry extends LogicalEntry>(
   profile: Profile<Entry>,
 ) {
   type Active = Session<Entry>
-  const { commands, projection } = profile
+  const { commands, projection, directory } = profile
   const request = projection ? { projection } : {}
   function validPath(path?: string): path is string {
     return typeof path === 'string' && safePath(path) && profile.extension.test(path)
@@ -152,33 +153,34 @@ export function createViewTree<Entry extends LogicalEntry>(
     return snapshot
   }
   async function load(remote: GatewayRemoteClient, root: string, viewId: string) {
-    return verify(await remote.call<Snapshot<Entry>>('storage.vfs', 'list', {
+    const snapshot = verify(await remote.call<Snapshot<Entry>>('storage.vfs', 'list', {
       ...request, viewId, expectedVaultRoot: root,
     }), viewId)
+    if (directory && (snapshot.projection !== undefined || snapshot.directory !== directory)) {
+      throw new ViewError('当前资料库服务不支持统一导图目录，请升级服务后重试。')
+    }
+    return snapshot
   }
-  async function select(viewId?: string, expectedScope?: string, move?: OriginalMove) {
+  async function select(viewId?: string, expectedScope?: string) {
     const attempt = ++selection
+    if (viewId === '' && directory) viewId = directory
     try {
       if (viewId !== '') {
         const remote = client()
         const root = await currentRoot(remote)
-        if (expectedScope && scopeOf(root) !== expectedScope) {
-          if (move) throw new ViewError(stale)
-          return cancelled
-        }
+        if (expectedScope && scopeOf(root) !== expectedScope) return cancelled
         const endpoint = remote.currentServerUrl
         const catalog = await remote.storage.views.list()
         if (attempt !== selection) return cancelled
-        const views = catalog.views.filter(view => (!projection && !move) ||
+        const views = catalog.views.filter(view =>
           !view.source?.spaces?.length || view.source.spaces.includes('workspace'))
         if (viewId === undefined) {
           const choices = views.map(v => ({ label: v.name, description: v.id, viewId: v.id }))
-          if (!move) choices.unshift({ label: '原件列表', description: profile.originalDescription, viewId: '' })
+          if (!directory) choices.unshift({ label: '原件列表', description: profile.originalDescription ?? '', viewId: '' })
           if (!choices.length) throw new ViewError('请先在 UniStorage 创建包含工作区的逻辑视图。')
-          const picked = await code.window.showQuickPick(choices, move ? {
-            title: '将「' + move.path + '」移至 /' + move.directory,
-            placeHolder: '选择要整理的逻辑视图，原件路径不变。按 Esc 取消',
-          } : { placeHolder: '选择 UniStorage 逻辑视图或原件列表' })
+          const picked = await code.window.showQuickPick(choices, {
+            placeHolder: directory ? '选择导图筛选，目录结构在所有筛选中共享' : '选择 UniStorage 逻辑视图或原件列表',
+          })
           if (!picked) return cancelled
           viewId = picked.viewId
         }
@@ -191,7 +193,6 @@ export function createViewTree<Entry extends LogicalEntry>(
           if (await currentRoot(remote) !== root || client() !== remote || endpoint !== remote.currentServerUrl) throw new ViewError(stale)
           if (attempt !== selection) return cancelled
           const session = { client: remote, endpoint, root, scope: scopeOf(root), name: view.name, snapshot, presentSnapshot: true }
-          if (move) return await moveFromOriginal(session, move, attempt)
           activate(session)
         }
       }
@@ -214,7 +215,7 @@ export function createViewTree<Entry extends LogicalEntry>(
     const row = new code.TreeItem(entry.name, folder
       ? code.TreeItemCollapsibleState.Collapsed : code.TreeItemCollapsibleState.None)
     profile.decorate(row, entry, s.scope)
-    row.tooltip = folder ? entry.path : entry.path + '\n原件  ' + entry.relPath
+    row.tooltip = folder || directory ? entry.path : entry.path + '\n原件  ' + entry.relPath
     if (cut?.id === entry.id) row.description = '待移动'
     const ref = reference(s, entry)
     if (!folder && entry.relPath && entry.resourceId) {
@@ -260,7 +261,12 @@ export function createViewTree<Entry extends LogicalEntry>(
         }
         if (cut && cut.revision !== s.snapshot.revision) mark()
         rows.push(Object.assign(title, reference(s)))
-        if (cut) rows.push(link(s, '移动到此视图根目录', commands.move, 'clippy', [reference(s)]))
+        if (directory && s.snapshot.viewId !== directory) {
+          rows.push(link(s, '返回全部文件', commands.select, 'clear-all', [directory]))
+        } else if (directory && commands.newFile?.[0] && !s.snapshot.entries.some(visible)) {
+          rows.push(link(s, '新建导图', commands.newFile[0], 'new-file', [reference(s)]))
+        }
+        if (cut) rows.push(link(s, directory ? '移动到根目录' : '移动到此视图根目录', commands.move, 'clippy', [reference(s)]))
         if (s.snapshot.hidden?.some(restoreChoice)) {
           rows.push(link(s, '恢复已移出的' + profile.noun + '…', commands.restore, 'discard', [reference(s)]))
         }
@@ -273,7 +279,8 @@ export function createViewTree<Entry extends LogicalEntry>(
       }
       return rows
     } catch {
-      return raw == null ? [title, link(s, '视图不可用，返回原件列表', commands.select, 'folder-opened', [''])] : []
+      return raw == null ? [title, link(s, directory ? '目录不可用，重新加载全部文件' : '视图不可用，返回原件列表',
+        commands.select, 'folder-opened', [directory ?? ''])] : []
     }
   }
 
@@ -312,7 +319,7 @@ export function createViewTree<Entry extends LogicalEntry>(
             : { type: 'rename', id: previous.id, name: previous.name }
           const verb = action.type === 'move' ? '移动' : '改名'
           void Promise.resolve(code.window.showInformationMessage(
-            '已在「' + s.name + '」中' + verb + '，原件路径不变。', '撤销'
+            (directory ? '已在导图目录中' : '已在「' + s.name + '」中') + verb + '，原件路径不变。', '撤销'
           )).then(async choice => {
             if (choice === '撤销' && bound(s)) await change(s, result.revision, inverse, false)
           }).catch(failure)
@@ -334,63 +341,6 @@ export function createViewTree<Entry extends LogicalEntry>(
     return target.kind === 'folder' ? target.id : target.parentId
   }
 
-  // Bind the original file by its workspace locator, even when the view has
-  // renamed or moved it. The picker names the requested *logical* destination.
-  async function moveFromOriginal(s: Active, move: OriginalMove, attempt: number) {
-    const matches = s.snapshot.entries.filter(e => visible(e) && (move.folder
-      ? e.kind === 'folder' && e.path === move.path
-      : e.kind === 'file' && e.relPath === move.path))
-    if (matches.length !== 1) throw new ViewError('所选视图未收录该条目或无法唯一定位，请选择其他视图。')
-    const entry = matches[0]
-    if (move.folder) {
-      const prefix = move.path + '/'
-      const files = s.snapshot.entries.filter(e => e.kind === 'file' && visible(e))
-      // A renamed/rearranged folder could contain unrelated references.
-      if (!files.some(e => e.relPath?.startsWith(prefix)) ||
-          files.some(e => e.path.startsWith(prefix) !== e.relPath?.startsWith(prefix))) {
-        throw new ViewError('该目录在视图中已有不同的结构，请先切换到该视图再拖动文件夹。')
-      }
-    }
-    if (move.folder && (move.directory === move.path || move.directory.startsWith(move.path + '/'))) {
-      throw new ViewError('文件夹不能移入自身或子目录。')
-    }
-    const parts = move.directory ? move.directory.split('/') : []
-    let parentId: string | null = null
-    let depth = 0
-    for (const part of parts) {
-      const child: Entry | undefined = s.snapshot.entries.find(e => e.parentId === parentId && e.name === part)
-      if (!child) break
-      if (child.kind !== 'folder' || !visible(child)) throw new ViewError('目标路径不是可用的逻辑目录。')
-      parentId = child.id
-      depth++
-    }
-    if (depth < parts.length) {
-      const accept = '创建逻辑目录并移动'
-      const confirmed = await code.window.showWarningMessage(
-        '「' + s.name + '」中没有 /' + move.directory + '。是否补齐该逻辑目录？磁盘文件保持原位。',
-        { modal: true }, accept)
-      if (confirmed !== accept) return cancelled
-    }
-    if (attempt !== selection || current) return cancelled
-    activate(s)
-    try {
-      for (const name of parts.slice(depth)) {
-        const result = await change(s, s.snapshot.revision, { type: 'mkdir', parentId, name })
-        if (!bound(s) || attempt !== selection || result.revision !== s.snapshot.revision) throw new ViewError(stale)
-        const folder = s.snapshot.entries.find(e => e.kind === 'folder' && e.parentId === parentId && e.name === name)
-        if (!folder) throw new ViewError(stale)
-        parentId = folder.id
-      }
-      return await moveEntry(s, entry, parentId)
-    } catch (error) {
-      if (current === s) {
-        activate(undefined)
-        refresh()
-      }
-      throw error
-    }
-  }
-
   async function moveEntry(s: Active, entry: Entry, parentId: string | null) {
     if (parentId === entry.id) throw new ViewError('文件夹不能移入自身。')
     if (parentId === entry.parentId) {
@@ -405,11 +355,6 @@ export function createViewTree<Entry extends LogicalEntry>(
   async function drop(source: unknown, target?: unknown) {
     try {
       const s = current
-      if (!s && profile.originalMove) {
-        const move = profile.originalMove(source, target)
-        if (!move) throw new ViewError(stale)
-        return select(undefined, move.scope, move)
-      }
       if (!s || !source) throw new ViewError('请先在当前视图选择移动源。')
       const entry = entryOf(s, source)
       const parentId = targetParent(s, target)
@@ -437,7 +382,7 @@ export function createViewTree<Entry extends LogicalEntry>(
     for (let i = 2; !entry && names.has(fold(value)); i++) value = '新建文件夹 ' + i
     const input = await code.window.showInputBox({
       title: entry ? '修改视图中的显示名称' : '新建逻辑文件夹',
-      prompt: '仅修改「' + s.name + '」，磁盘原件保持不变。', value,
+      prompt: directory ? '所有筛选共享此目录。磁盘原件保持不变。' : '仅修改「' + s.name + '」，磁盘原件保持不变。', value,
       valueSelection: [0, value.length - suffix.length], validateInput,
     })
     if (input === undefined) return cancelled
@@ -445,6 +390,40 @@ export function createViewTree<Entry extends LogicalEntry>(
     if (message) throw new ViewError(message)
     const name = normalize(input)
     return change(s, revision, entry ? { type: 'rename', id: entry.id, name } : { type: 'mkdir', parentId, name })
+  }
+
+  async function createFile(s: Active, command: string, raw?: unknown) {
+    const {viewId, revision, entries} = s.snapshot
+    if (!directory || !profile.prepareFile || viewId !== directory) {
+      void code.window.showInformationMessage('当前正在筛选导图。请先点击「返回全部文件」，再选择新建位置。')
+      return {ok: false, reason: 'MAP_FILTER_ACTIVE'}
+    }
+    const parentId = targetParent(s, raw)
+    const parent = parentId === null ? undefined : entries.find(e => e.id === parentId && e.kind === 'folder')
+    if (parentId !== null && !parent) throw new ViewError(stale)
+    const attempt = selection
+    const draft = await profile.prepareFile(command, parent?.path ?? '', entries.filter(e => e.parentId === parentId).map(e => e.name))
+    if (!draft) return cancelled
+    await check(s)
+    if (attempt !== selection || revision !== s.snapshot.revision) throw new ViewError(stale)
+    const {entry, snapshot} = await s.client.call<{entry: Entry; snapshot: Snapshot<Entry>}>(
+      'storage.vfs', 'createMap', {viewId, expectedVaultRoot: s.root, expectedRevision: revision, parentId, ...draft})
+    try {
+      await check(s)
+      const next = verify(snapshot, viewId)
+      const created = next.entries.find(e => e.id === entry.id && e.resourceId === entry.resourceId)
+      if (attempt !== selection || next.revision <= revision || next.revision < s.snapshot.revision ||
+          !created || created.kind !== 'file' || !visible(created) || created.parentId !== parentId ||
+          created.name !== draft.name || created.relPath !== entry.relPath) throw new ViewError(stale)
+      s.snapshot = next
+      s.presentSnapshot = true
+      mark()
+      refresh()
+      return await openEntry(s, created)
+    } catch {
+      if (current === s) refresh()
+      throw new ViewError('文件已创建，暂时无法打开。请刷新目录后重试。')
+    }
   }
 
   async function run(command: string, raw?: unknown, ..._args: unknown[]): Promise<unknown> {
@@ -461,7 +440,10 @@ export function createViewTree<Entry extends LogicalEntry>(
         return pick ? await openEntry(s, pick.entry) : cancelled
       }
       if (commands.newFile?.includes(command)) {
-        throw new ViewError('请先切换到原件列表新建文件，再返回逻辑视图整理。')
+        if (command === 'unimap.newMapInFolder' && (raw as Entry)?.kind !== 'folder') {
+          throw new ViewError('请先选择目标文件夹。')
+        }
+        return await createFile(s, command, raw)
       }
       switch (command) {
         case commands.refresh:
@@ -498,9 +480,10 @@ export function createViewTree<Entry extends LogicalEntry>(
           if (commands.unlinkFolder && (command === commands.unlinkFolder) !== (entry.kind === 'folder')) throw new ViewError(stale)
           if (entries.some(e => e.parentId === entry.id)) throw new ViewError('只能移除空的逻辑文件夹。')
           const answer = await code.window.showWarningMessage(
-            '从「' + s.name + '」移除「' + entry.name + '」？磁盘原件和其他视图保持不变。',
-            { modal: true }, '移出视图')
-          if (answer !== '移出视图') return cancelled
+            directory ? '从导图目录移除「' + entry.name + '」？所有筛选都会同步隐藏该条目，磁盘原件保持不变。'
+              : '从「' + s.name + '」移除「' + entry.name + '」？磁盘原件和其他视图保持不变。',
+            { modal: true }, directory ? '移出目录' : '移出视图')
+          if (answer !== (directory ? '移出目录' : '移出视图')) return cancelled
           return await change(s, revision, { type: 'unlink', id: entry.id })
         }
         case commands.restore: {
@@ -532,6 +515,7 @@ export function createViewTree<Entry extends LogicalEntry>(
       return match?.name
     },
     active: () => !!current,
+    connected: () => !!current && bound(current),
     selected: () => current ? { viewId: current.snapshot.viewId, scope: current.scope } : undefined,
   }
 }

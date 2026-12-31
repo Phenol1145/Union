@@ -14,7 +14,6 @@ import {
   DatasetStoreError,
   KERNEL_DATASET_CATEGORY_SET,
   KernelDatasetStore,
-  NodeVaultFs,
   ZoteroLocalAdapter,
   ZoteroUnavailableError,
   computeContentHash,
@@ -47,7 +46,7 @@ import {
 import { UniDatabase } from '../db/index.js';
 import { UniVault, VaultRegistry } from '../vault/index.js';
 import { StorageVfsResources } from '../storage/vfsResources.js';
-import type { VfsAction, VfsMutation } from '../storage/vfs.js';
+import { mapDirectory, type VfsAction, type VfsMutation } from '../storage/vfs.js';
 import { parseUmFile } from '../map/index.js';
 import { mountOfficeNamespace, UniOfficeService } from '../office/index.js';
 import { computeSha256, createEngineKernels, type EngineKernels } from '../kernels/index.js';
@@ -931,10 +930,13 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
           vaultExtraIgnore: nextExtraIgnore.length > 0 ? nextExtraIgnore : undefined,
         })
       : undefined;
+    if (nextKernels) nextVault.vaultFs.managedWrite = (key, bytes) => {
+      nextKernels.vault.writeBytesAtomic(key, bytes);
+    };
     const nextDatasetStore = nextKernels ? new KernelDatasetStore(nextKernels) : undefined;
     const nextDb = gateway.services.db
       ? new UniDatabase({
-          fs: new NodeVaultFs(nextVault.root),
+          fs: nextVault.vaultFs,
           memoryPersistence: nextKernels
             ? new DbMemoryPersistenceAdapter(nextKernels.db, nextKernels.pointer)
             : undefined,
@@ -1190,8 +1192,7 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
       return resources.syncDatasets(currentStorageRoots(), view, storageMetaStoreFor(), datasetStoreFor(), mutation);
     }
     if (p.projection !== undefined && p.projection !== 'maps') throw GatewayError.invalidParams('未知的视图类型');
-    const snapshot = resources.syncMaps(currentStorageRoots(), view, storageMetaStoreFor());
-    return mutation ? resources.tree.change(snapshot.viewId, mutation.expectedRevision, mutation.action) : snapshot;
+    return resources.syncMaps(currentStorageRoots(), view, storageMetaStoreFor(), mutation);
   };
   const checkedDataset = (p: VfsRequest) => {
     const resources = checkedVfs(p);
@@ -1218,6 +1219,14 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
     return { file, text, hash: computeSha256(text) };
   };
 
+  const projectionError = (error: unknown) => {
+    if (error instanceof Error && 'code' in error) {
+      if (error.code === 'CONFLICT') return GatewayError.conflict(error.message);
+      if (error.code === 'INVALID_PARAMS') return GatewayError.invalidParams(error.message);
+      if (error.code === 'NOT_FOUND') return GatewayError.notFound(error.message);
+    }
+    return wrap(error);
+  };
   const changeProjection = (p: VfsRequest) => {
     const { expectedRevision, action } = p;
     if (typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision) ||
@@ -1227,24 +1236,53 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
     try {
       return syncView(p, { expectedRevision, action: action as VfsAction });
     } catch (error) {
-      if (error instanceof Error && 'code' in error) {
-        if (error.code === 'CONFLICT') throw GatewayError.conflict(error.message);
-        if (error.code === 'INVALID_PARAMS') throw GatewayError.invalidParams(error.message);
-        if (error.code === 'NOT_FOUND') throw GatewayError.notFound(error.message);
-      }
-      throw wrap(error);
+      throw projectionError(error);
     }
   };
 
-  // Directory operations only update SQLite. Saving an open document uses its original
-  // resource binding independently of subsequent view changes, renames and unlinks.
+  const mapDirectoryView = (p: VfsRequest) => {
+    if (p.projection !== undefined && p.projection !== 'maps') throw GatewayError.invalidParams('请选择导图目录');
+    const view = storageViewsStoreFor().getView(mapDirectory);
+    if (!view) throw GatewayError.notFound('导图目录不存在');
+    return view;
+  };
+
+  // Rearrangements only update SQLite. Content creation and writes use an original
+  // bound independently of the current filter, display name and parent.
   gateway.registerNamespace('storage.vfs', {
     list: async p => syncView(p),
+    locate: async p => {
+      const resources = checkedVfs(p);
+      const file = normalizeInside(p.file, 'file');
+      if (file !== p.file || !/\.(um|olook|mmd|mermaid)$/i.test(file)) throw GatewayError.invalidParams('无效的导图路径');
+      const result = resources.locate(currentStorageRoots(), mapDirectoryView(p), storageMetaStoreFor(), file);
+      if (!result) throw GatewayError.conflict('导图原件未登记或已替换，请在逻辑目录中重新打开');
+      return result;
+    },
+    createMap: async p => {
+      const resources = checkedVfs(p);
+      const { name, parentId, expectedRevision } = p;
+      if (p.viewId !== mapDirectory || typeof name !== 'string' ||
+          (parentId !== null && typeof parentId !== 'string') ||
+          typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision) || expectedRevision <= 0) {
+        throw GatewayError.invalidParams('请指定全部文件中的目标目录、文件名和当前版本');
+      }
+      validateMapText(name, p.text);
+      const view = mapDirectoryView(p);
+      try {
+        const created = resources.createMap(currentStorageRoots(), view, storageMetaStoreFor(),
+          expectedRevision, parentId, name, p.text);
+        state.vault.suppressor.recordWrite(created.entry.relPath!, computeContentHash(p.text));
+        return created;
+      } catch (error) {
+        throw projectionError(error);
+      }
+    },
     resolve: async p => {
       const entry = syncView(p).entries.find(item => item.kind === 'file' && item.id === p.id &&
         item.resourceId === p.resourceId);
       if (!entry) throw GatewayError.conflict('视图中的引用已变更，请刷新');
-      return entry;
+      return p.projection === 'datasets' ? entry : { ...entry, directory: mapDirectory };
     },
     change: async p => {
       if (p.projection === 'datasets') throw GatewayError.invalidParams('请使用数据集目录操作');

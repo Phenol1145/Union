@@ -9,6 +9,7 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { flatMapId, MapObjectIndex, type VaultDirent } from '@uni/unidataset';
 import { isDirectoryCycle } from './moveGuard.js';
 import type {
   ComposeInternalEdgeSpec,
@@ -133,12 +134,14 @@ export function computeSha256(data: Buffer | string): string {
 }
 
 export class VaultKernel {
+  public readonly mapObjects: MapObjectIndex;
   public readonly vaultRoot: string;
   public readonly pointer: PointerKernel;
   private readonly extraIgnore: string[];
 
   constructor(options: VaultKernelOptions) {
     this.vaultRoot = path.resolve(options.vaultRoot);
+    this.mapObjects = new MapObjectIndex(this.vaultRoot);
     this.pointer = options.pointer;
     this.extraIgnore = (options.extraIgnore ?? [])
       .map((item) => normalizeRelPath(item))
@@ -148,7 +151,7 @@ export class VaultKernel {
   /** 将相对路径解析为 Vault 内绝对路径，并防目录穿越 */
   public resolveAbsPath(relPath: string): string {
     const norm = normalizeRelPath(relPath);
-    const abs = path.resolve(this.vaultRoot, norm);
+    const abs = path.resolve(this.vaultRoot, this.mapObjects.diskKey(norm));
     const rootWithSep = this.vaultRoot.endsWith(path.sep)
       ? this.vaultRoot
       : `${this.vaultRoot}${path.sep}`;
@@ -159,12 +162,15 @@ export class VaultKernel {
   }
 
   public exists(relPath: string): boolean {
-    return fs.existsSync(this.resolveAbsPath(relPath));
+    return this.mapObjects.isDirectory(normalizeRelPath(relPath)) || fs.existsSync(this.resolveAbsPath(relPath));
   }
 
   public stat(relPath: string): VaultStatInfo | null {
     const norm = normalizeRelPath(relPath);
     const abs = this.resolveAbsPath(norm);
+    if (this.mapObjects.isDirectory(norm) && !fs.existsSync(abs)) {
+      return { relPath:norm, isFile:false, isDirectory:true, size:0, mtimeMs:0, dev:0, ino:0 };
+    }
     try {
       const st = fs.statSync(abs);
       return {
@@ -191,7 +197,7 @@ export class VaultKernel {
 
   /** Checked projections must distinguish absence from unreadable, linked or invalid UTF-8 files. */
   private projectionExists(relPath: string, directory: boolean) {
-    const parts = normalizeRelPath(relPath).split('/');
+    const parts = this.mapObjects.diskKey(normalizeRelPath(relPath)).split('/');
     let current = this.vaultRoot;
     for (const [index, part] of parts.entries()) {
       current = path.join(current, part);
@@ -218,7 +224,9 @@ export class VaultKernel {
   }
 
   public listProjectionNames(relDir: string): string[] {
-    return this.projectionExists(relDir, true) ? fs.readdirSync(this.resolveAbsPath(relDir)).sort() : [];
+    const dir = normalizeRelPath(relDir);
+    return this.mapObjects.isDirectory(dir) || this.projectionExists(dir, true)
+      ? this.mapObjects.children(dir).map(e=>e.name).sort() : [];
   }
 
   public readProjectionText(relPath: string): string | null {
@@ -242,18 +250,18 @@ export class VaultKernel {
   /** 列出目录直接子项（目录不存在或非目录时返回空数组，带路径防穿越守卫） */
   public listDir(relDir = ''): VaultDirEntry[] {
     const normDir = normalizeRelPath(relDir);
-    const absDir = this.resolveAbsPath(normDir);
-    let dirents: fs.Dirent[];
+    let dirents: VaultDirent[];
     try {
-      dirents = fs.readdirSync(absDir, { withFileTypes: true });
-    } catch {
+      dirents = this.mapObjects.children(normDir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'MAP_INDEX_CONFLICT') throw error;
       return [];
     }
     dirents.sort((a, b) => a.name.localeCompare(b.name));
     const entries: VaultDirEntry[] = [];
     for (const d of dirents) {
       const childRel = normDir ? `${normDir}/${d.name}` : d.name;
-      const childAbs = path.join(absDir, d.name);
+      const childAbs = this.resolveAbsPath(childRel);
       let size: number | undefined;
       let mtimeMs: number | undefined;
       try {
@@ -282,9 +290,17 @@ export class VaultKernel {
     return norm;
   }
 
+  private pinnedObject(key: string): string | undefined {
+    const id = flatMapId(key);
+    const db = this.pointer.db;
+    return id && db.sqlQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='storage_vfs_resources'").length &&
+      db.sqlQuery('SELECT 1 FROM storage_vfs_resources WHERE resource_id=?',[id]).length ? id : undefined;
+  }
+
   /** 若路径存在则删除文件或目录（禁止删除 Vault 根目录本身） */
   public deleteIfExists(relPath: string, options: { recursive?: boolean } = {}): boolean {
     const norm = normalizeRelPath(relPath);
+    this.mapObjects.guardMutation(norm, !this.pinnedObject(norm));
     if (!norm) {
       throw new Error('VaultKernel 安全错误：禁止删除 Vault 根目录本身');
     }
@@ -302,6 +318,8 @@ export class VaultKernel {
   ): { from: string; to: string } {
     const fromNorm = normalizeRelPath(fromRel);
     const toNorm = normalizeRelPath(toRel);
+    this.mapObjects.guardMutation(fromNorm);
+    this.mapObjects.guardMutation(toNorm);
     if (!fromNorm || !toNorm) {
       throw new Error('VaultKernel 安全错误：源路径与目标路径均不能为空');
     }
@@ -338,7 +356,17 @@ export class VaultKernel {
   public writeBytesAtomic(relPath: string, data: Buffer, expected?: string | null): { relPath: string; contentHash: string } {
     const norm = normalizeRelPath(relPath);
     const abs = this.resolveAbsPath(norm);
+    const db = this.pointer.db;
+    const managed = this.mapObjects.idFor(norm) ?? this.pinnedObject(norm);
+    if (!managed) this.mapObjects.guardMutation(norm, true);
+    const canBind = /\.(um|olook|mmd|mermaid)$/i.test(norm) &&
+      db.sqlQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='storage_vfs_resources'").length > 0;
+    const oldIdentity = canBind ? this.projectionIdentity(norm) : null;
+    const bound = oldIdentity && db.sqlQuery<{resource_id:string}>(
+      'SELECT resource_id FROM storage_vfs_resources WHERE identity=? AND rel_path=?', [oldIdentity,norm])[0];
+    if (managed && (!bound || bound.resource_id !== managed)) throw new Error('导图对象身份已改变，禁止覆盖');
     const check = () => {
+      if (bound && this.projectionIdentity(norm) !== oldIdentity) throw new Error('投影目标已变更');
       if (expected !== undefined && this.readProjectionText(norm) !== expected) {
         throw new Error('投影目标已变更，请保留外部编辑并核对');
       }
@@ -351,6 +379,14 @@ export class VaultKernel {
       fs.writeFileSync(tmpPath, data, expected === undefined ? undefined : { flag: 'wx', mode: 0o600, flush: true });
       check();
       fs.renameSync(tmpPath, abs);
+      // Atomic replacement changes the inode even for internal UniDit edits.
+      // Only transfer the exact binding that was verified before this write.
+      if (bound) {
+        const identity = this.projectionIdentity(norm);
+        if (!identity || !db.sqlExec(
+          'UPDATE storage_vfs_resources SET identity=? WHERE resource_id=? AND rel_path=? AND identity=?',
+          [identity, bound.resource_id, norm, oldIdentity]).changes) throw new Error('无法更新导图文件身份');
+      }
     } catch (err) {
       try {
         if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
@@ -484,15 +520,14 @@ export class VaultKernel {
     }
 
     const walk = (relDir: string): void => {
-      const absDir = this.resolveAbsPath(relDir);
-      const dirents = fs.readdirSync(absDir, { withFileTypes: true });
+      const dirents = this.mapObjects.children(relDir);
       dirents.sort((a, b) => a.name.localeCompare(b.name));
 
       for (const d of dirents) {
         const childRel = relDir ? `${relDir}/${d.name}` : d.name;
         if (isIgnored(d.name, childRel)) continue;
 
-        const childAbs = path.join(absDir, d.name);
+        const childAbs = this.resolveAbsPath(childRel);
         if (d.isDirectory()) {
           entries.push({
             relPath: childRel,

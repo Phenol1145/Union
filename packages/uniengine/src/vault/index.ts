@@ -13,6 +13,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   NodeVaultFs,
+  type VaultDirent,
   WriteSuppressor,
   computeContentHash,
   normalizeVaultPath,
@@ -207,7 +208,7 @@ export class UniVault {
 
   private abs(rel: string): string {
     const norm = normalizeVaultPath(rel);
-    const abs = path.resolve(this.root, norm);
+    const abs = path.resolve(this.root, this.vaultFs.mapObjects.diskKey(norm));
     const rootWithSep = this.root.endsWith(path.sep) ? this.root : this.root + path.sep;
     if (abs !== this.root && !abs.startsWith(rootWithSep)) {
       throw new Error(`Path escapes vault root: ${rel}`);
@@ -306,9 +307,9 @@ export class UniVault {
     const results: string[] = [];
 
     const walk = async (relDir: string): Promise<void> => {
-      let entries: fsSync.Dirent[];
+      let entries: VaultDirent[];
       try {
-        entries = await fs.readdir(this.abs(relDir), { withFileTypes: true });
+        entries = this.vaultFs.mapObjects.children(relDir);
       } catch {
         return;
       }
@@ -401,6 +402,7 @@ export class UniVault {
    */
   public async renameMap(file: string, newName: string): Promise<{ from: string; to: string }> {
     const norm = this.resolveMapPath(file);
+    this.vaultFs.mapObjects.guardMutation(norm);
     const ext = norm.endsWith('.olook')
       ? '.olook'
       : /\.mermaid$/i.test(norm)
@@ -413,6 +415,7 @@ export class UniVault {
 
     const parent = getParentDir(norm);
     const newRel = parent ? `${parent}/${requestedName}${ext}` : `${requestedName}${ext}`;
+    this.vaultFs.mapObjects.guardMutation(newRel);
     if (newRel !== norm && fsSync.existsSync(this.abs(newRel))) {
       // 目标已存在：dev+ino 相同 → 同一物理文件（大小写不敏感 FS 上的纯大小写重命名）放行；
       // 否则目标被其他文件占用 → 拒绝重命名（网关映射为 CONFLICT），不自动派生 (1)
@@ -595,9 +598,9 @@ export class UniVault {
     const node: FsTreeNode = { name, isDirectory: true, children: [] };
     if (depth >= maxDepth) return node;
 
-    let entries: fsSync.Dirent[];
+    let entries: VaultDirent[];
     try {
-      entries = await fs.readdir(this.abs(relDir), { withFileTypes: true });
+      entries = this.vaultFs.mapObjects.children(relDir);
     } catch {
       return node;
     }

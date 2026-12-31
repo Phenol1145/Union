@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { TextDecoder } from 'node:util'
 import type * as vscode from 'vscode'
-import type { GatewayRemoteClient, GatewayServerEvent, VaultListEntry } from '@uni/gateway-client'
+import type { GatewayRemoteClient, GatewayServerEvent } from '@uni/gateway-client'
 
 export const mapFile = /\.(um|olook|mmd|mermaid)$/i
 export const scopeOf = (root: string) => 'vault=' + createHash('sha256').update(root).digest('hex')
@@ -54,7 +54,7 @@ function excluded(file: string, patterns: readonly string[]) {
   })
 }
 
-type Binding = { identity: string; expectedHash?: string; statHash?: string; mtime: number }
+type Binding = { identity: string; resourceId?: string; expectedHash?: string; statHash?: string; mtime: number }
 type Watch = { uri: vscode.Uri; scope?: string; resourceId?: string; rel: string; recursive: boolean; excludes: readonly string[] }
 
 /** Only the gateway resolves Vault paths. No URI is interpreted as a local filesystem path. */
@@ -108,7 +108,7 @@ export function createMapFileSystem(
     const { method, detail } = ev
     if (ev.ns === 'storage.vfs') {
       if (method === 'write' && detail?.file) event(detail.file, kind.Changed)
-      if (method === 'change' || method === 'write') refresh()
+      if (method === 'change' || method === 'write' || method === 'createMap') refresh()
       return
     }
     if (ev.ns !== 'vault') return
@@ -165,12 +165,30 @@ export function createMapFileSystem(
         throw errors.NoPermissions('读取期间资料库或连接已切换')
       }
     }
-    return { remote, root, verify, binding, resourceId: query?.[2] }
+    return { remote, root, verify, binding, resourceId: query?.[2] ?? binding.resourceId }
+  }
+
+  // A legacy tab may have no resource in its URI. Pin its locator once on stat/read.
+  // The edit baseline is per URI, so a newer tab cannot bless an old tab's save.
+  type Session = Awaited<ReturnType<typeof bind>>
+  async function locate(uri: vscode.Uri, file: string, session: Session) {
+    const {remote, root, verify, binding} = session
+    if (session.resourceId) return session.resourceId
+    const found = await request(uri, () => remote.call<{file: string; resourceId: string}>('storage.vfs','locate',{
+      file, expectedVaultRoot: root,
+    }))
+    await verify()
+    if (found.file !== file || typeof found.resourceId !== 'string' ||
+        !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(found.resourceId) ||
+        (binding.resourceId && binding.resourceId !== found.resourceId)) throw errors.Unavailable(uri)
+    binding.resourceId = found.resourceId
+    return found.resourceId
   }
 
   type Resource = { file: string; hash: string }
-  async function readResource(uri: vscode.Uri, file: string, session: Awaited<ReturnType<typeof bind>>) {
-    const { remote, root, resourceId, verify, binding } = session
+  async function readResource(uri: vscode.Uri, file: string, session: Session) {
+    const { remote, root, verify, binding } = session
+    const resourceId = await locate(uri, file, session)
     const result = await request(uri, () => remote.call<Resource & { text: string }>('storage.vfs', 'read', {
       file, resourceId, expectedVaultRoot: root,
     }))
@@ -184,8 +202,16 @@ export function createMapFileSystem(
     return result
   }
 
-  function entries(uri: vscode.Uri, remote: GatewayRemoteClient, dir: string) {
-    return request(uri, () => remote.vault.listEntries({ dir }))
+  async function entries(uri: vscode.Uri, {remote, root, verify}: Session) {
+    type Entry = { path: string; kind: string; name: string }
+    const snapshot = await request(uri, () => remote.call<{
+      directory: string; viewId: string; entries: Entry[]
+    }>('storage.vfs', 'list', {viewId:'all-files',expectedVaultRoot:root}))
+    await verify()
+    if (snapshot.viewId !== 'all-files' || snapshot.directory !== 'all-files' || !Array.isArray(snapshot.entries)) {
+      throw errors.Unavailable('当前服务版本不支持统一导图目录')
+    }
+    return snapshot.entries
   }
 
   const deny = (uri: vscode.Uri): never => { throw errors.NoPermissions(uri) }
@@ -207,28 +233,20 @@ export function createMapFileSystem(
     async stat(uri) {
       const rel = relative(uri)
       const session = await bind(uri, rel)
-      const { remote, verify } = session
-      if (session.resourceId) {
+      if (mapFile.test(rel)) {
         const { text } = await readResource(uri, rel, session)
         return { type: code.FileType.File, ctime: 0, mtime: session.binding.mtime, size: Buffer.byteLength(text, 'utf8') }
       }
-      if (!rel) return { type: code.FileType.Directory, ctime: 0, mtime: 0, size: 0 }
-      const parent = rel.slice(0, Math.max(0,rel.lastIndexOf('/')))
-      const item = (await entries(uri, remote, parent)).find(entry => entry.path === rel)
-      if (!item) throw errors.FileNotFound(uri)
-      const mtime = item.mtimeMs || 0
-      if (item.kind === 'folder') return { type: code.FileType.Directory, ctime:0, mtime, size:0 }
-      if (!mapFile.test(rel)) throw errors.NoPermissions(uri)
-      const { text } = await request(uri, () => remote.vault.readText({ file:rel }))
-      await verify()
-      return { type:code.FileType.File, ctime:0, mtime, size:Buffer.byteLength(text, 'utf8') }
+      if (rel && !(await entries(uri, session)).some(e => e.kind === 'folder' && e.path === rel)) {
+        throw errors.FileNotFound(uri)
+      }
+      return { type: code.FileType.Directory, ctime: 0, mtime: 0, size: 0 }
     },
     async readDirectory(uri) {
       const rel = relative(uri)
       if (vaultQuery.exec(uri.query)?.[2]) throw errors.FileNotADirectory(uri)
-      const { remote, verify } = await bind(uri, rel)
-      const children: VaultListEntry[] = await entries(uri, remote, rel)
-      await verify()
+      const children = await entries(uri, await bind(uri, rel))
+      if (rel && !children.some(e => e.kind === 'folder' && e.path === rel)) throw errors.FileNotADirectory(uri)
       const prefix = rel ? rel + '/' : ''
       const result: [string, vscode.FileType][] = []
       for (const entry of children) {
@@ -236,57 +254,32 @@ export function createMapFileSystem(
         const name = entry.path.slice(prefix.length)
         if (name.includes('/')) continue
         if (entry.kind === 'folder') result.push([name, code.FileType.Directory])
-        else if (entry.kind === 'map' && mapFile.test(name)) result.push([name, code.FileType.File])
+        else if (entry.kind === 'file' && mapFile.test(name)) result.push([name, code.FileType.File])
       }
       return result
     },
     async readFile(uri) {
       const file = relative(uri, true)
       const session = await bind(uri, file)
-      if (session.resourceId) {
-        const { text, hash } = await readResource(uri, file, session)
-        session.binding.expectedHash = hash
-        return Buffer.from(text, 'utf8')
-      }
-      const { remote, verify } = session
-      const { text } = await request(uri, () => remote.vault.readText({ file }))
-      await verify()
+      const { text, hash } = await readResource(uri, file, session)
+      session.binding.expectedHash = hash
       return Buffer.from(text, 'utf8')
     },
     async writeFile(uri, data, options) {
       const file = relative(uri, true)
       const text = new TextDecoder('utf-8', { fatal:true, ignoreBOM:true }).decode(data)
       const { remote, root, verify, resourceId, binding } = await bind(uri, file)
-      if (resourceId) {
-        if (!options.overwrite) throw errors.FileExists(uri)
-        const expectedHash = binding.expectedHash
-        if (!expectedHash) throw errors.Unavailable('请先读取当前导图，再保存修改。')
-        await verify()
-        const result = await request(uri, () => remote.call<Resource>('storage.vfs', 'write', {
-          file, resourceId, expectedVaultRoot: root, text, expectedHash,
-        }))
-        await verify()
-        if (result.file !== file || !result.hash) throw errors.Unavailable(uri)
-        binding.expectedHash = result.hash
-        event(file, kind.Changed)
-        refresh()
-        return
-      }
-      const exists = await request(uri, async () => {
-        try {
-          await remote.vault.readText({ file })
-          return true
-        } catch (error) {
-          if ((error as {code?: string})?.code === 'NOT_FOUND') return false
-          throw error
-        }
-      })
-      if (exists && !options.overwrite) throw errors.FileExists(uri)
-      if (!exists && !options.create) throw errors.FileNotFound(uri)
-      const params = { file, text, expectedVaultRoot: root, create: options.create, overwrite: options.overwrite }
+      if (!options.overwrite) throw errors.FileExists(uri)
+      const expectedHash = binding.expectedHash
+      if (!resourceId || !expectedHash) throw errors.Unavailable('请先读取当前导图，再保存修改。新建请使用导图目录。')
       await verify()
-      await request(uri, () => remote.vault.writeText(params))
-      event(file, exists ? kind.Changed : kind.Created)
+      const result = await request(uri, () => remote.call<Resource>('storage.vfs', 'write', {
+        file, resourceId, expectedVaultRoot: root, text, expectedHash,
+      }))
+      await verify()
+      if (result.file !== file || !result.hash) throw errors.Unavailable(uri)
+      binding.expectedHash = result.hash
+      event(file, kind.Changed)
       refresh()
     },
     createDirectory: deny,

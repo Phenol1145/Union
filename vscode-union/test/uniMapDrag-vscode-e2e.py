@@ -1,7 +1,8 @@
 """Drag a real VS Code tree row against an isolated Vault. Requires Python Playwright.
 
-Run with the VSIX path to test a logical view, or add --original to start
-in the original list, choose a view on drop, and check it after a restart.
+Run with the VSIX path to test a filtered view. The legacy --original flag
+starts in all-files, verifies direct drag without a picker, switches to the
+filter and checks the shared entry after a restart.
 """
 import argparse
 import importlib.util
@@ -58,14 +59,18 @@ async function run(root) {
       assert.ok(body.ok, JSON.stringify(body.error))
       return body.result
     }
-    const viewId = 'qa-course'
+    const all = 'all-files'
+    const filtered = 'qa-course'
+    const viewId = original && !restart ? all : filtered
     if (!restart) {
       await rpc('storage.views', 'upsert', {view: {
-        id: viewId, name: viewId, source: {spaces: ['workspace']}, layout: 'list', filter: {exts: ['um']},
+        id: filtered, name: filtered, source: {spaces: ['workspace']}, layout: 'list', filter: {exts: ['um']},
       }})
     }
-    const snapshot = () => rpc('storage.vfs', 'list', {viewId, expectedVaultRoot: vault})
+    const snapshot = (id = viewId) => rpc('storage.vfs', 'list', {viewId: id, expectedVaultRoot: vault})
     const start = await snapshot()
+    assert.equal(start.directory, all)
+    assert.equal(start.viewId, viewId)
     const source = start.entries.find(e => e.path === (restart ? 'B' : 'A') + '/signal.um')
     assert.ok(source?.resourceId)
     report.identity = [source.id, source.resourceId]
@@ -73,27 +78,36 @@ async function run(root) {
     for (let i = 0; i < 150 && !api.isModuleActive('unimap'); i++) await sleep(50)
     assert.ok(api.isModuleActive('unimap'))
     const children = parent => api.invokeContribution('view', 'unimap.maps', parent)
-    const checkMoved = async () => {
-      const target = (await children()).find(e => e.path === 'B' && e.viewId === viewId)
-      assert.ok(target, 'Expected selected logical view')
+    const select = async id => {
+      const selected = await cmd('unimap.selectStorageView', id)
+      assert.equal(selected.value?.ok, true, JSON.stringify(selected))
+    }
+    const checkMoved = async id => {
+      const target = (await children()).find(e => e.path === 'B' && e.viewId === id)
+      assert.ok(target, 'Expected selected logical view ' + id)
       const file = (await children(target)).find(e => e.path === 'B/signal.um')
+      assert.equal(file?.viewId, id)
       assert.equal(file?.resourceId, source.resourceId)
       assert.equal(file?.id, source.id)
       assert.equal(file?.relPath, 'A/signal.um')
     }
     if (restart) {
-      await checkMoved()
+      await checkMoved(filtered)
+      await select('')
+      await checkMoved(all)
       report.restored = true
       return
     }
-    if (original) {
-      const parent = (await children()).find(e => e.path === 'A' && !e.viewId)
-      assert.ok(parent && (await children(parent)).some(e => e.kind === 'map' && e.path === 'A/signal.um'))
-    } else {
-      const selected = await cmd('unimap.selectStorageView', viewId)
-      assert.equal(selected.value?.ok, true, JSON.stringify(selected))
+    if (!original) {
+      await select(filtered)
       await cmd('unimap.maps.focus')
     }
+    const parent = (await children()).find(e => e.path === 'A' && e.viewId === viewId)
+    assert.ok(parent, 'Missing source folder in ' + viewId)
+    const item = (await children(parent)).find(e => e.kind === 'file' && e.path === 'A/signal.um')
+    assert.equal(item?.id, source.id)
+    assert.equal(item?.resourceId, source.resourceId)
+    report.dragView = viewId
     fs.writeFileSync(path.join(root, 'ready'), '1')
     for (let i = 0; !fs.existsSync(path.join(root, 'dropped')); i++) {
       assert.ok(i < 900, 'No drag from workbench')
@@ -112,7 +126,20 @@ async function run(root) {
       await sleep(100)
     }
     assert.ok(report.moved, 'Drag did not move the source to B')
-    await checkMoved()
+    assert.equal(report.revisionDelta, 1, 'A single drop should commit one move')
+    await checkMoved(viewId)
+    fs.writeFileSync(path.join(root, 'moved'), '1')
+    for (let i = 0; !fs.existsSync(path.join(root, 'checked')); i++) {
+      assert.ok(i < 300, 'Workbench did not acknowledge the drop')
+      await sleep(50)
+    }
+    const other = original ? filtered : all
+    await select(other)
+    await checkMoved(other)
+    const shared = await snapshot(other)
+    assert.equal(shared.directory, all)
+    assert.equal(shared.revision, start.revision + 1)
+    report.sharedView = other
   } catch (err) {
     report.error = err.stack
   } finally {
@@ -139,13 +166,13 @@ def drive(root, app, original):
         page = next(p for p in browser.contexts[0].pages if '/workbench' in p.url)
         page.set_default_timeout(6500)
         rows = page.locator('.customview-tree .monaco-list-row:visible')
-        chooser = page.locator('.quick-input-widget:visible .monaco-list-row:visible')
+        chooser = page.locator('.quick-input-widget:visible')
 
         def row(label):
             return rows.filter(has=page.get_by_text(label, exact=True))
         try:
-            if not original:
-                row('qa-course · 切换视图').wait_for()
+            title = '全部文件' if original else 'qa-course'
+            row(title + ' · 切换视图').wait_for()
             row('A').locator('.monaco-tl-twistie').click()
             source = row('signal.um').get_by_text('signal.um', exact=True)
             target = row('B').get_by_text('B', exact=True)
@@ -164,12 +191,21 @@ def drive(root, app, original):
             # Exercise VS Code's native MIME transfer, not an injected drop or a move command.
             source.drag_to(target)
             result = {'events': page.evaluate('window.dragLog')}
-            if original:
-                choice = chooser.filter(has=page.get_by_text('qa-course', exact=True)).first
-                choice.click()
-                row('qa-course · 切换视图').wait_for()
-                result['picked'] = 'qa-course'
             (root / 'dropped').touch()
+            # Keep the workbench alive until the VFS confirms the asynchronous drop.
+            # No implicit view switch, picker acceptance or command-based move.
+            for _ in range(120):
+                assert not chooser.count(), 'Unexpected view picker during a direct drag'
+                if (root / 'moved').exists():
+                    break
+                if (root / 'result.json').exists():
+                    return result
+                page.wait_for_timeout(80)
+            else:
+                raise TimeoutError('No VFS move after a native drop')
+            row(title + ' · 切换视图').wait_for()
+            result['directDrag'] = True
+            (root / 'checked').touch()
             return result
         except Exception:
             print('Visible tree rows:', rows.all_inner_texts(), file=sys.stderr)
@@ -228,6 +264,7 @@ def run_workspace(args, root, endpoint, phase):
             raise RuntimeError((root / 'code.log').read_text(errors='replace')[-1500:])
         report = {**json.loads(result.read_text()), **evidence}
         assert 'error' not in report, report
+        assert report.get('directDrag'), report
         events = evidence['events']
         assert any(e['type'] == 'dragstart' and e['label'] == 'signal.um' and e['trusted'] for e in events), events
         assert any(e['type'] == 'drop' and e['label'] == 'B' and e['trusted']

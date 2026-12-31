@@ -15,6 +15,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { StorageVfsStore } from './vfs.js';
+import { MapObjectIndex, type VaultDirent } from '@uni/unidataset';
 import type { IDbKernel } from '../kernels/index.js';
 import type { MaterialItemRecord, MaterialsSubengine } from '../materials/index.js';
 import {
@@ -235,7 +236,7 @@ export interface StorageBaseViewQueryOptions {
   maxFiles?: number;
   maxDepth?: number;
   /** Filter before collecting metadata or descending into a directory. */
-  acceptEntry?: (relative: string, entry: fs.Dirent) => boolean;
+  acceptEntry?: (relative: string, entry: VaultDirent) => boolean;
 }
 
 export interface StorageBaseViewQueryResult {
@@ -1919,6 +1920,7 @@ function walkPhysicalSpace(
   }
   if (!rootStat.isDirectory()) return;
 
+  const objects = space === 'workspace' && !mountContext ? new MapObjectIndex(spaceRoot) : undefined;
   const workspaceTopDirCache = new Map<string, string | null>();
   const stack: Array<{ absDir: string; relDir: string; depth: number }> = [
     { absDir: spaceRoot, relDir: '', depth: 0 },
@@ -1926,10 +1928,11 @@ function walkPhysicalSpace(
 
   while (stack.length > 0 && recordsByPhysicalId.size < maxFiles) {
     const current = stack.pop()!;
-    let entries: fs.Dirent[];
+    let entries: VaultDirent[];
     try {
-      entries = fs.readdirSync(current.absDir, { withFileTypes: true });
-    } catch {
+      entries = objects ? objects.children(current.relDir) : fs.readdirSync(current.absDir, { withFileTypes: true });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'MAP_INDEX_CONFLICT') throw err;
       continue;
     }
 
@@ -1937,10 +1940,10 @@ function walkPhysicalSpace(
       if (recordsByPhysicalId.size >= maxFiles) break;
       if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
 
-      const absEntry = path.join(current.absDir, entry.name);
       const relEntry = current.relDir ? `${current.relDir}/${entry.name}` : entry.name;
 
       if (acceptEntry && !acceptEntry(relEntry, entry)) continue;
+      const absEntry = objects ? path.join(spaceRoot, objects.diskKey(relEntry)) : path.join(current.absDir, entry.name);
       let fileStat: fs.Stats | null = null;
       if (entry.isSymbolicLink()) {
         // 允许指向常规文件的符号链接（例如 UniPapers/zotero/papers.json），跳过目录符号链接避免环路
@@ -2626,6 +2629,28 @@ export function queryBaseView(
     );
   }
 
+  const matched = Array.from(recordsByPhysicalId.values()).filter(compileBaseViewFilter(view, userMounts));
+  const activeForm =
+    view.forms && view.forms.length > 0
+      ? view.forms.find((f) => f.id === view.activeFormId) ?? view.forms[0]
+      : undefined;
+  sortRecords(matched, activeForm?.sortBy ?? view.sortBy ?? 'mtimeDesc');
+
+  const total = matched.length;
+  const limit =
+    typeof options?.limit === 'number' && Number.isFinite(options.limit) && options.limit > 0
+      ? Math.floor(options.limit)
+      : undefined;
+  const items = limit !== undefined ? matched.slice(0, limit) : matched;
+  return { view, total, items };
+}
+
+/** Apply the same selectors to a logical directory without walking its originals a second time. */
+export function compileBaseViewFilter(
+  view: StorageBaseView,
+  userMounts: readonly StorageMountDeclaration[] = [],
+): (rec: StorageEntryRecord) => boolean {
+  const targetSpaces = new Set(view.source.spaces?.length ? view.source.spaces : STORAGE_SPACE_KEYS);
   const allowedMountIds =
     view.source.mountIds && view.source.mountIds.length > 0
       ? new Set(view.source.mountIds)
@@ -2646,47 +2671,14 @@ export function queryBaseView(
     ? view.filter.query.trim().toLowerCase()
     : null;
 
-  const matched: StorageEntryRecord[] = [];
   // Material and folder metadata can produce entries independently of the
   // filesystem walk, including records without an explicit mountId.
   const disabledMounts = new Set(userMounts.filter(m => !m.builtin && m.enabled === false).map(m => m.id));
-  for (const rec of recordsByPhysicalId.values()) {
+  return rec => {
     if (disabledMounts.size) {
       const id = rec.mountId ?? /^[^:]+:\/\/mount\/([^/]+)(?:\/|$)/.exec(rec.physicalId)?.[1];
-      if (id && disabledMounts.has(id)) continue;
+      if (id && disabledMounts.has(id)) return false;
     }
-    if (
-      matchesView(
-        rec,
-        view,
-        targetSpaces,
-        allowedMountIds,
-        allowedZoneSlugs,
-        allowedExts,
-        requiredTags,
-        queryLower
-      )
-    ) {
-      matched.push(rec);
-    }
-  }
-
-  const activeForm =
-    view.forms && view.forms.length > 0
-      ? view.forms.find((f) => f.id === view.activeFormId) ?? view.forms[0]
-      : undefined;
-  sortRecords(matched, activeForm?.sortBy ?? view.sortBy ?? 'mtimeDesc');
-
-  const total = matched.length;
-  const limit =
-    typeof options?.limit === 'number' && Number.isFinite(options.limit) && options.limit > 0
-      ? Math.floor(options.limit)
-      : undefined;
-  const items = limit !== undefined ? matched.slice(0, limit) : matched;
-
-  return {
-    view,
-    total,
-    items,
+    return matchesView(rec, view, targetSpaces, allowedMountIds, allowedZoneSlugs, allowedExts, requiredTags, queryLower);
   };
 }

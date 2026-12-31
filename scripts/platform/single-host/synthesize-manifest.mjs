@@ -53,7 +53,7 @@ const UNIMAP_STORAGE_MENUS = {
   ],
 };
 const LOGICAL_MAP_ACTIONS = new Map([
-  ['unimap.deleteMap', { title: '从逻辑视图移除引用…', icon: '$(remove)' }],
+  ['unimap.deleteMap', { title: '从导图目录移除引用…', icon: '$(remove)' }],
   ['unimap.deleteFolder', { title: '移除空的逻辑文件夹…', icon: '$(remove)' }],
   ['unimap.renameMap', { title: '修改引用的显示名称…' }],
   ['unimap.renameFolder', { title: '修改文件夹的显示名称…' }],
@@ -62,7 +62,7 @@ const LOGICAL_MAP_ACTIONS = new Map([
   ['unimap.cancelMove', { title: 'UniMap: 取消逻辑移动标记' }],
 ]);
 const ORIGINAL_MAP_ACTIONS = new Set([
-  'unimap.newMap', 'unimap.newMapInFolder', 'unimap.newDiagram', 'unimap.duplicateMap',
+  'unimap.duplicateMap',
   'unimap.convertMapToFolder', 'unimap.convertFolderToMap', 'unimap.importMap',
 ]);
 

@@ -1,5 +1,4 @@
 import { createMapFileSystem } from './unimapVaultFs.js'
-import { createLogicalTree } from './unimapLogicalTree.js'
 import { createMapTree, mapTreeCommands } from './unimapVault.js'
 import { mapActions, UniMapEditors } from './unimapEditors.js'
 import { createHash, randomBytes } from 'node:crypto'
@@ -665,7 +664,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
 
   const editors = new UniMapEditors({
     extensionPath: ui.extensionPath,
-    logicalName: uri => logical?.sidebarName(uri),
+    logicalName: uri => tree?.sidebarName(uri),
     catalog: async () => (cachedCatalog ?? await refreshCatalog()).types,
     notify: message => ui.showNotification(message),
     openPlain: async uri => { await ui.openWithDefaultEditor?.(uri) },
@@ -1111,39 +1110,17 @@ export async function setup(api: SubpluginApi): Promise<void> {
     const binding = ui.bindMapFileSystem?.(fs.provider)
     if (binding) api.registerDisposable({ dispose() { binding.dispose() } })
     else void code.window.showWarningMessage('UniMap 资料库文件服务不可用，请检查旧版 UniMap 是否仍在运行。')
-    return createMapTree(code, getGatewayClient, fs.provider, refreshMaps)
+    return createMapTree(code, getGatewayClient, refreshMaps, ui)
   })()
-  const logical = code && tree ? createLogicalTree(code, getGatewayClient, refreshMaps, tree.open) : undefined
-  if (logical) {
-    const drop = ui.bindMapDrop?.(async (source, target) => {
-      const fromOriginals = !logical.active()
-      const result = await logical.drop(source, target)
-      if (fromOriginals && result.ok && 'viewId' in result && logical.selected()?.viewId === result.viewId) {
-        await ui.setMapView?.(logical.selected())
-      }
-      return result
-    })
+  if (tree) {
+    api.registerDisposable(tree)
+    const drop = ui.bindMapDrop?.(tree.drop)
     if (drop) api.registerDisposable({ dispose() { drop.dispose() } })
-    api.registerDisposable({ dispose() { logical.clear() } })
   }
-  // Lazily restore only inside the same Vault. No connection or module activation on startup.
-  let restoring: Promise<unknown> | undefined
-  function restoreMapView() {
-    if (!logical || restoring) return restoring
-    const saved = ui.getMapView?.()
-    restoring = typeof saved?.viewId === 'string' && saved.viewId && typeof saved.scope === 'string' && saved.scope
-      ? logical.select(saved.viewId, saved.scope) : Promise.resolve()
-    return restoring
-  }
-  const isLogicalRow = (row: unknown) => typeof (row as {viewId?: unknown})?.viewId === 'string'
   api.registerContribution('view', 'unimap.maps', async (parent?: unknown) => {
-    await restoreMapView()
-    if (logical?.active()) {
-      const rows = await logical.children(parent)
-      if (parent == null) editors.refreshSidebarName()
-      return rows
-    }
-    return isLogicalRow(parent) ? [] : tree?.children(parent) ?? []
+    const rows = await tree?.children(parent) ?? []
+    if (parent == null) editors.refreshSidebarName()
+    return rows
   })
 
   for (const webviewId of ['unimap.toolbar', 'unimap.bottomShelf']) {
@@ -1158,7 +1135,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
     api.registerContribution('customEditor', ceType, (rawPayload: unknown) => {
       const payload = rawPayload as Parameters<UniMapEditors['resolve']>[1]
       const result = editors.resolve(ceType, payload)
-      if (payload.document?.uri?.scheme === 'unimap-vault') void restoreMapView()
+      if (payload.document?.uri?.scheme === 'unimap-vault') void tree?.ready().then(() => editors.refreshSidebarName())
       return result
     })
   }
@@ -1348,62 +1325,36 @@ export async function setup(api: SubpluginApi): Promise<void> {
     })
   }
 
-  const openMap = async (create: boolean) => {
-    const code = tryGetVscodeApi()
-    if (!code?.window.showOpenDialog || !code.window.showSaveDialog) return { ok: false, reason: 'NO_FILE_PICKER' }
-    const filters = { UniMap: ['um', 'olook'] }
-    const target = create ? await code.window.showSaveDialog({ filters })
-      : (await code.window.showOpenDialog({ filters, canSelectMany: false }))?.[0]
-    if (!target) return { ok: false, reason: 'CANCELLED' }
-    if (create) {
-      const edit = new code.WorkspaceEdit()
-      edit.createFile(target, { overwrite: false, contents: Buffer.from(serializeUmFile(createMindMapDocument())) })
-      if (!await code.workspace.applyEdit(edit)) return { ok: false, reason: 'CREATE_FAILED' }
-    }
-    await code.commands.executeCommand('vscode.openWith', target, 'unimap.editor')
-    return { ok: true, uri: target.toString() }
-  }
   const logicalCommands = [
     'unimap.selectStorageView', 'unimap.restoreStorageRef', 'unimap.renameMap', 'unimap.renameFolder',
     'unimap.selectForMove', 'unimap.moveToTargetFolder', 'unimap.cancelMove', 'unimap.deleteMap', 'unimap.deleteFolder',
   ]
   for (const id of [...mapTreeCommands, ...logicalCommands]) {
     registerCmd(id, async (arg?: unknown, scope?: unknown) => {
-      if (tree && logical) {
+      if (tree) {
         if (id === 'unimap.selectStorageView') {
-          restoring = Promise.resolve()
           const { baseViewId, vaultScope } = (arg ?? {}) as { baseViewId?: unknown; vaultScope?: unknown }
           if (baseViewId && typeof vaultScope !== 'string') {
             void code?.window.showWarningMessage('无法确认 UniStorage 的资料库，请更新资料库服务并刷新侧栏。')
             return { ok: false, reason: 'MISSING_VAULT_SCOPE' }
           }
-          const result = await logical.select(typeof arg === 'string' ? arg
+          const result = await tree.select(typeof arg === 'string' ? arg
             : typeof baseViewId === 'string' ? baseViewId : undefined,
             typeof vaultScope === 'string' ? vaultScope : undefined)
           if (baseViewId && 'reason' in result && result.reason === 'CANCELLED') {
             void code?.window.showWarningMessage('UniStorage 和 UniMap 的资料库不一致，请刷新后重新选择。')
           }
           if (result.ok) {
-            await ui.setMapView?.(logical.selected())
             if (baseViewId) await code?.commands.executeCommand('unimap.maps.focus')
           }
           return result
         }
-        await restoreMapView()
         const useSelection = id.startsWith('unimap.new') || id === 'unimap.selectForMove' ||
           id === 'unimap.moveToTargetFolder' || id === 'unimap.renameMap' || id === 'unimap.renameFolder' ||
           id === 'unimap.deleteMap' || id === 'unimap.deleteFolder'
         const target = arg ?? (useSelection ? ui.selectedTreeItem?.('unimap.maps') : undefined)
-        if (logical.active() && id !== 'unimap.checkServer' && id !== 'unimap.vaultInfo') {
-          return logical.run(id, target)
-        }
-        if (isLogicalRow(target) || logicalCommands.includes(id)) {
-          void code?.window.showWarningMessage('请先在 UniMap 选择 UniStorage 逻辑视图。')
-          return { ok: false, reason: 'NO_LOGICAL_VIEW' }
-        }
         return tree.run(id, target, id === 'unimap.openMap' ? scope : undefined)
       }
-      if (id === 'unimap.newMap' || id === 'unimap.quickOpenMap') return openMap(id === 'unimap.newMap')
       return { ok: false, reason: 'NO_VSCODE' }
     })
   }
@@ -1412,13 +1363,16 @@ export async function setup(api: SubpluginApi): Promise<void> {
     const panel = ui.openSkeletonPanel({ moduleId, viewType: 'unimap', title: 'UniMap', html: '' })
     panel.webview.options = { enableScripts: true }
     const listener = panel.webview.onDidReceiveMessage?.(async raw => {
-      if (raw === 'create' || raw === 'open') await openMap(raw === 'create')
+      if (raw === 'create' || raw === 'open') {
+        if (tree) await tree.run(raw === 'create' ? 'unimap.newMap' : 'unimap.quickOpenMap')
+        else ui.showNotification('UniMap · 导图目录不可用，请检查单宿主的文件服务。')
+      }
       if (raw === 'types') await openOrFocusSharedPanel()
     })
     panel.webview.html = `<!doctype html><html lang="zh-CN"><head>
       <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'">
       <style nonce="${nonce}">main{max-width:480px;margin:12vh auto}button{font:inherit;padding:8px 14px;margin:4px;border:none;color:var(--vscode-button-foreground);background:var(--vscode-button-background);cursor:pointer}button:hover{background:var(--vscode-button-hoverBackground)}</style>
-      </head><body><main><h1>UniMap</h1><p>新建思维导图，或打开本地 .um 和 .olook 文件。</p>
+      </head><body><main><h1>UniMap</h1><p>在导图目录中新建或打开思维导图。</p>
       <button id="create">新建导图</button><button id="open">打开导图</button><button id="types">编辑节点类型</button></main>
       <script nonce="${nonce}">const api=acquireVsCodeApi(); for(const button of document.querySelectorAll('button'))button.onclick=()=>api.postMessage(button.id)</script></body></html>`
     extraPanels.add(panel)

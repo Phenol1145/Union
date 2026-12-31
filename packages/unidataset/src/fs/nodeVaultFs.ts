@@ -3,17 +3,21 @@ import * as fsSync from 'node:fs';
 import * as path from 'node:path';
 import { FileChangeType, FileStat, IVaultFileSystem, WatcherSubscription } from './types.js';
 import { normalizeVaultPath } from './pathUtils.js';
+import { flatMapId, MapObjectIndex, type VaultDirent } from './mapObjects.js';
 
 export class NodeVaultFs implements IVaultFileSystem {
   private rootPath: string;
+  readonly mapObjects: MapObjectIndex;
+  managedWrite?: (locator: string, bytes: Buffer) => void;
 
   constructor(vaultRoot: string) {
     this.rootPath = path.resolve(vaultRoot);
+    this.mapObjects = new MapObjectIndex(this.rootPath);
   }
 
   private toAbsolutePath(vaultRelativePath: string): string {
     const norm = normalizeVaultPath(vaultRelativePath);
-    const abs = path.resolve(this.rootPath, norm);
+    const abs = path.resolve(this.rootPath, this.mapObjects.diskKey(norm));
     const rootWithSep = this.rootPath.endsWith(path.sep) ? this.rootPath : this.rootPath + path.sep;
     if (abs !== this.rootPath && !abs.startsWith(rootWithSep)) {
       throw new Error(`Path escapes vault root: ${vaultRelativePath}`);
@@ -23,7 +27,7 @@ export class NodeVaultFs implements IVaultFileSystem {
 
   private toRelativePath(absolutePath: string): string {
     const rel = path.relative(this.rootPath, absolutePath);
-    return normalizeVaultPath(rel);
+    return this.mapObjects.locator(normalizeVaultPath(rel));
   }
 
   public async readText(vaultRelativePath: string): Promise<string> {
@@ -32,6 +36,9 @@ export class NodeVaultFs implements IVaultFileSystem {
   }
 
   public async writeText(vaultRelativePath: string, content: string): Promise<void> {
+    const locator = normalizeVaultPath(vaultRelativePath);
+    if ((this.mapObjects.idFor(locator) || flatMapId(locator)) && this.managedWrite) return this.managedWrite(locator, Buffer.from(content));
+    this.mapObjects.guardMutation(locator);
     const abs = this.toAbsolutePath(vaultRelativePath);
     await fs.mkdir(path.dirname(abs), { recursive: true });
 
@@ -48,6 +55,9 @@ export class NodeVaultFs implements IVaultFileSystem {
   }
 
   public async writeBinary(vaultRelativePath: string, data: Uint8Array): Promise<void> {
+    const locator = normalizeVaultPath(vaultRelativePath);
+    if ((this.mapObjects.idFor(locator) || flatMapId(locator)) && this.managedWrite) return this.managedWrite(locator, Buffer.from(data));
+    this.mapObjects.guardMutation(locator);
     const abs = this.toAbsolutePath(vaultRelativePath);
     await fs.mkdir(path.dirname(abs), { recursive: true });
 
@@ -57,6 +67,7 @@ export class NodeVaultFs implements IVaultFileSystem {
   }
 
   public async exists(vaultRelativePath: string): Promise<boolean> {
+    if (this.mapObjects.isDirectory(normalizeVaultPath(vaultRelativePath))) return true;
     try {
       const abs = this.toAbsolutePath(vaultRelativePath);
       await fs.access(abs);
@@ -69,6 +80,9 @@ export class NodeVaultFs implements IVaultFileSystem {
   public async stat(vaultRelativePath: string): Promise<FileStat | null> {
     try {
       const abs = this.toAbsolutePath(vaultRelativePath);
+      if (this.mapObjects.isDirectory(normalizeVaultPath(vaultRelativePath)) && !fsSync.existsSync(abs)) {
+        return {isDirectory:true,isFile:false,size:0,mtime:0};
+      }
       const st = await fs.stat(abs);
       return {
         isFile: st.isFile(),
@@ -86,9 +100,9 @@ export class NodeVaultFs implements IVaultFileSystem {
     const results: string[] = [];
 
     const walk = async (current: string) => {
-      let entries: fsSync.Dirent[];
+      let entries: VaultDirent[];
       try {
-        entries = await fs.readdir(current, { withFileTypes: true });
+        entries = this.mapObjects.children(this.toRelativePath(current));
       } catch {
         return;
       }
@@ -108,6 +122,7 @@ export class NodeVaultFs implements IVaultFileSystem {
   }
 
   public async deleteFile(vaultRelativePath: string): Promise<void> {
+    this.mapObjects.guardMutation(normalizeVaultPath(vaultRelativePath));
     const abs = this.toAbsolutePath(vaultRelativePath);
     try {
       await fs.unlink(abs);
@@ -138,7 +153,7 @@ export class NodeVaultFs implements IVaultFileSystem {
         { recursive: true },
         (eventType, filename) => {
           if (!filename) return;
-          const rel = normalizeVaultPath(filename.toString());
+          const rel = this.mapObjects.locator(normalizeVaultPath(filename.toString()));
           if (pattern === '**' || pattern === '*' || rel.includes(pattern.replace(/\*/g, ''))) {
             const changeType: FileChangeType = eventType === 'rename' ? 'updated' : 'updated';
             onChange(rel, changeType);
