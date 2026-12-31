@@ -5,6 +5,9 @@
  * 数据模型子集；应用层的富类型（数据集/代码仓/文献仓等）由宿主扩展。
  */
 
+import type { NodeQuery } from './query.js'
+export * from './query.js'
+
 // ---------- 节点基础 ----------
 
 // 节点形状类型（rect/round/circle/cloud/bang/hexagon 与官方 Mermaid mindmap 形状对齐）
@@ -54,6 +57,7 @@ export type TableCellType = { kind: 'formula' } | { kind: 'code'; language: stri
 
 // 节点扩展数据
 export interface NodeData {
+    query?: NodeQuery
     note?: string
     hyperlink?: string
     image?: string

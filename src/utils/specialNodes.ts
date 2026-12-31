@@ -1,4 +1,5 @@
 import type { MindMapNode, NodeData } from '@/types'
+import { nodeQuery } from '@uni/unimap-engine'
 import { previewCode, sliceContent } from '@/services/codeViews'
 import { extractMathFormula } from './latex'
 import { canvasMathOutput, measureFormula } from './formulaMeasurement'
@@ -12,7 +13,17 @@ import { entityRender } from './entityViews'
 
 // ---------- 判定 ----------
 
+/** Non-native projections have no editable table geometry or graph simulation. */
+export function hasQueryPanel(node: MindMapNode): boolean {
+    if (!node.data?.query && (!node.data?.tableView || node.data.table || node.data.tableView.cell)) return false
+    const query = nodeQuery(node)
+    if (!query || query.source === 'algorithms') return true
+    if (query.source === 'graph') return query.view !== 'graph'
+    return query.view !== 'table' || !(node.data?.table || node.data?.tableView?.cell)
+}
+
 export function isTableNode(node: MindMapNode): boolean {
+    if (hasQueryPanel(node)) return false
     return !!node.data?.tableView?.cell || Array.isArray(node.data?.table?.header)
 }
 
@@ -26,7 +37,7 @@ export function isMathNode(node: MindMapNode): boolean {
 
 /** 图视图节点：画布内 canvas 跑粒子生命模拟（几何走 getGraphGeometry） */
 export function isGraphViewNode(node: MindMapNode): boolean {
-    return !!node.data?.graphView
+    return !!node.data?.graphView && !hasQueryPanel(node)
 }
 
 /** 代码仓视图节点：数据集切片的只读物化投影（几何走 getCodeViewGeometry） */
@@ -52,6 +63,7 @@ export function getCellAnchor(node: MindMapNode): { row: number; col: number } |
  */
 export function hasAutoLayoutOnly(node: MindMapNode): boolean {
     return (
+        hasQueryPanel(node) ||
         isTableNode(node) ||
         isCodeNode(node) ||
         isMathNode(node) ||
@@ -141,6 +153,7 @@ function estimateCellWidth(text: string): number {
 }
 
 export function getTableGeometry(node: MindMapNode): TableGeometry | null {
+    if (hasQueryPanel(node)) return null
     const compact = node.data?.tableView?.cell
     const table = node.data?.table ?? (compact ? { header: [''], rows: [['']] } : undefined)
     if (!table || !Array.isArray(table.header)) return null

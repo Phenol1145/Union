@@ -138,7 +138,8 @@ import { computeGraphViewSize, getGraphNodeCount } from '@/utils/specialNodes'
 import { bumpGraphViewLayout } from '@/services/graphViewBus'
 import { generateBgMatrix } from '@/services/graphPhysics/presets'
 import type { BgMatrixPreset } from '@/services/graphPhysics/presets'
-import { parseGraphDefinition, defaultDefinitionYaml, withSeed, withSinks, withCapture } from '@/services/graphDefinition'
+import { readGraphDefinition, selectGraph } from '@/services/queryProjection'
+import { defaultDefinitionYaml, withSeed, withSinks, withCapture } from '@/services/graphDefinition'
 import type { GvSink, GvCapture } from '@/services/graphDefinition'
 import type { GPInMessage, GPOutMessage, GPLaw, GPSinkConfig } from '@/services/graphPhysics.worker'
 import { setKeymapMessage } from '@/services/keymap'
@@ -170,7 +171,7 @@ const graph = computed(() => graphStore.byId(props.graphId) ?? null)
 
 // ---------- YAML 定义层（v3 视图真身；解析失败保留旧行为并暴露错误给预览页） ----------
 
-const parsedDef = computed(() => parseGraphDefinition(props.definition ?? ''))
+const parsedDef = computed(() => readGraphDefinition(props.definition ?? ''))
 const defError = computed(() => (parsedDef.value.ok ? null : parsedDef.value.error))
 const definition = computed(() => (parsedDef.value.ok ? parsedDef.value.def : {}))
 
@@ -187,92 +188,11 @@ const panelOpen = ref(false)
 
 // ---------- 视图选取（旧式结构化 nodeIds ∩ YAML domain 过滤） ----------
 
-/**
- * YAML domain 过滤：types（类型名）/props（glob 子串）/search（label 子串）/
- * neighborhood（from 起点 BFS depth  hops；depth 0 = 仅起点）。
- * 与旧式 nodeIds 选取 AND；YAML 解析失败时回退纯旧式行为。
- */
-function domainFiltered(nodes: GraphNode[]): GraphNode[] {
-  const d = definition.value.domain
-  if (!d) return nodes
-  const g = graph.value
-  if (!g) return nodes
-  let out = nodes
-
-  if (d.neighborhood) {
-    const reach = new Set<string>(d.neighborhood.from)
-    let frontier = [...d.neighborhood.from]
-    // BFS：邻接沿数据集全量边（不局限于当前可见边型，语义 = 关系邻域）
-    const adjMap = new Map<string, string[]>()
-    const link = (a: string, b: string) => {
-      const list = adjMap.get(a)
-      if (list) list.push(b)
-      else adjMap.set(a, [b])
-    }
-    for (const e of g.edges) {
-      link(e.from, e.to)
-      link(e.to, e.from)
-    }
-    for (let step = 0; step < d.neighborhood.depth && frontier.length; step++) {
-      const next: string[] = []
-      for (const id of frontier) {
-        for (const to of adjMap.get(id) ?? []) {
-          if (!reach.has(to)) { reach.add(to); next.push(to) }
-        }
-      }
-      frontier = next
-    }
-    out = out.filter(n => reach.has(n.id))
-  }
-
-  if (d.types?.length) {
-    const want = new Set(
-      g.nodeTypes.filter(t => d.types!.includes(t.name)).map(t => t.id),
-    )
-    if (want.size) out = out.filter(n => n.typeIds.some(t => want.has(t)))
-  }
-
-  if (d.props) {
-    out = out.filter(n =>
-      Object.entries(d.props!).every(([k, v]) => globMatch(n.props[k] ?? '', v)),
-    )
-  }
-
-  if (d.search) {
-    const q = d.search.toLowerCase()
-    out = out.filter(n => n.label.toLowerCase().includes(q))
-  }
-
-  return out
-}
-
-/** glob 子串匹配：* 任意串；无 * 时按纯子串 */
-function globMatch(hay: string, pattern: string): boolean {
-  if (!pattern.includes('*')) return hay.includes(pattern)
-  const parts = pattern.split('*').filter(Boolean)
-  let idx = 0
-  for (const part of parts) {
-    const found = hay.indexOf(part, idx)
-    if (found < 0) return false
-    idx = found + part.length
-  }
-  return true
-}
-
-const visibleNodes = computed<GraphNode[]>(() => {
-  if (!graph.value) return []
-  const allow = props.nodeIds?.length ? new Set(props.nodeIds) : null
-  const base = allow ? graph.value.nodes.filter(n => allow.has(n.id)) : graph.value.nodes
-  return domainFiltered(base)
-})
-
-const visibleEdges = computed(() => {
-  const g = graph.value
-  if (!g) return []
-  const ids = new Set(visibleNodes.value.map(n => n.id))
-  const types = props.edgeTypeIds?.length ? new Set(props.edgeTypeIds) : null
-  return g.edges.filter(e => ids.has(e.from) && ids.has(e.to) && (!types || types.has(e.typeId)))
-})
+const selectedGraph = computed(() => graph.value
+  ? selectGraph(graph.value, props, definition.value.domain)
+  : null)
+const visibleNodes = computed(() => selectedGraph.value?.nodes ?? [])
+const visibleEdges = computed(() => selectedGraph.value?.edges ?? [])
 
 const activeEdgeTypes = computed<GraphEdgeType[]>(() => {
   const g = graph.value

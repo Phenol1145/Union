@@ -38,6 +38,10 @@
           <span>去类型化</span>
         </button>
         <div class="menu-divider"></div>
+        <button class="menu-item insert-query" @click="handleAddQuery">
+          <Database :size="14" />
+          <span>插入查询节点…</span>
+        </button>
         <button class="menu-item" @click="handleAddTableView">
           <Table :size="14" />
           <span>插入表格视图</span>
@@ -198,6 +202,7 @@ const canConvertToMath = computed(() => {
   const n = targetNode.value
   if (!n) return false
   return (
+    !n.data?.query &&
     !isMathNode(n) &&
     !isTableNode(n) &&
     !isCodeNode(n) &&
@@ -216,6 +221,7 @@ const emit = defineEmits<{
   'choose-display': [nodeId: string]
   untype: [nodeId: string]
   'insert-view': []
+  'insert-query': [id:string]
   'insert-math': [nodeId: string]
   'toggle-math': [nodeId: string]
   'edit-view': [nodeId: string]
@@ -358,6 +364,12 @@ function handleAddCode() {
     }
   }
   close()
+}
+
+function handleAddQuery() {
+  const id = nodeId.value
+  close()
+  if (id) emit('insert-query',id)
 }
 
 function handleAddTableView() {

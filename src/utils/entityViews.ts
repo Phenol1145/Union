@@ -2,6 +2,7 @@ import { checkEntityViews, constructRender, type EntityView, type RenderKind, ty
 import { parseBasic } from '@uni/unidataset/medium'
 import { toRaw } from 'vue'
 import type { MindMapNode, NodeData } from '@/types'
+import { nodeQuery } from '@uni/unimap-engine'
 import { previewCode } from '@/services/codeViews'
 import { isTypedBlockNode, isEdgeTypeNode, getEffectiveNodeType, isTypeCompatible,
     type UnionTypeSchema, type UnionTypeSlot } from './typedNodes'
@@ -20,7 +21,10 @@ export const entityRender = (node: MindMapNode) => display.get(toRaw(node))
 
 export function canChooseDisplay(node?: MindMapNode | null) {
     const d = node?.data
-    return isTypedBlockNode(node) && !d?.pointerRef && !d?.graphView && !d?.excerptView
+    if (!node || !isTypedBlockNode(node) || d?.pointerRef || d?.graphView || d?.excerptView) return false
+    if (d?.query === undefined) return true
+    const query = nodeQuery(node)
+    return query?.view === 'table' && (query.source === 'inline' || query.source === 'table')
 }
 
 export function entityChoices(node: MindMapNode, schema?: UnionTypeSchema): readonly EntityView[] {
@@ -104,7 +108,7 @@ export function projectEntity(node: MindMapNode, schema?: UnionTypeSchema, id = 
             (view.kind === 'code' && !view.language && (node.data?.code || node.data?.codeView)))) return node
         const term = compileView(node,view,schema)
         const data: NodeData = {...node.data}
-        for (const key of ['math','table','tableView','code','codeView','codeBlock','codeFence','image','icon'] as const) delete data[key]
+        for (const key of ['math','table','tableView','query','code','codeView','codeBlock','codeFence','image','icon'] as const) delete data[key]
         let text = node.text
         switch (term.kind) {
             case 'table': data.table = term.payload; break

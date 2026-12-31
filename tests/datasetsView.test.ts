@@ -342,7 +342,7 @@ describe('用户虚拟分组与系统表', () => {
         ]
         const api = harness.client.dataset
         const folderRpc = vi.spyOn(api, 'listVirtualFolders').mockResolvedValue({ vaultName: 'Demo', folders })
-        const listRpc = vi.spyOn(api, 'list').mockImplementation(async ({ category }) =>
+        const listRpc = vi.spyOn(api, 'list').mockImplementation(async ({ category } = {}) =>
             category === 'tables' ? [table, ...custom] : category === 'graphs' ? [graph] : [])
         try {
             const tree = new DatasetsView()

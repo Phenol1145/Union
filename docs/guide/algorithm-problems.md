@@ -1,6 +1,6 @@
 # 算法题库
 
-[图对象](abstract-graph.md) · [有序张量](ordered-tensors.md) · [共享类型的多种显示](entity-views.md)
+[图对象](abstract-graph.md) · [有序张量](ordered-tensors.md) · [共享类型的多种显示](entity-views.md) · [UniMap 查询节点](query-nodes.md)
 
 从站点题单开始时，先决定两条收录是否确实对应同一题。示例将 [Codeforces 4A](https://codeforces.com/problemset/problem/4/A) 和[洛谷 CF4A](https://www.luogu.com.cn/problem/CF4A) 显式关联到 Watermelon，再加入 [LeetCode 1](https://leetcode.com/problems/two-sum/) 的 Two Sum。跨站共两题，按站点查有三条收录。示例只包含题号、题名、链接等元数据。分类和练习记录用于演示。
 

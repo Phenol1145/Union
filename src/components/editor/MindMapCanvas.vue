@@ -109,7 +109,7 @@
             />
 
             <text
-              v-if="node.node.data?.icon && !isTableNode(node.node) && !isCodeNode(node.node) && !isMathNode(node.node) && !isGraphViewNode(node.node) && !isCodeViewNode(node.node) && !isExcerptViewNode(node.node) && !isPointerRefNode(node.node)"
+              v-if="node.node.data?.icon && !hasQueryPanel(node.node) && !isTableNode(node.node) && !isCodeNode(node.node) && !isMathNode(node.node) && !isGraphViewNode(node.node) && !isCodeViewNode(node.node) && !isExcerptViewNode(node.node) && !isPointerRefNode(node.node)"
               :x="-node.width / 2 + 12"
               :y="0"
               class="node-icon"
@@ -122,6 +122,14 @@
               :x="-node.width / 2" :y="-node.height / 2" :width="node.width" :height="node.height"
             >
               <pre class="entity-source" @wheel="scrollFormula">{{ node.node.text }}</pre>
+            </foreignObject>
+
+            <foreignObject
+              v-else-if="hasQueryPanel(node.node) && editingNodeId !== node.id"
+              :x="-node.width / 2" :y="-node.height / 2" :width="node.width" :height="node.height"
+            >
+              <QueryPanel :key="JSON.stringify([mapStore.document.id,node.id])" :node="node.node"
+                @change="switchQuery(node.id,$event)" @edit="openNodeEditOrPicker(node.node)" />
             </foreignObject>
 
             <!-- 表格节点 -->
@@ -286,14 +294,16 @@
               />
             </foreignObject>
 
-            <!-- 表格选中时的行列控制条 -->            <foreignObject
+            <!-- 表格选中时的行列控制条 -->
+            <foreignObject
               v-if="isTableNode(node.node) && entityRender(node.node)?.kind !== 'table' && selectedIds.includes(node.id)"
-              :x="-node.width / 2"
-              :y="-node.height / 2 - 30"
-              :width="node.width"
-              :height="26"
+              :x="-Math.max(node.width,410) / 2"
+              :y="-node.height / 2 - 35"
+              :width="Math.max(node.width,410)"
+              :height="32"
             >
-              <div xmlns="http://www.w3.org/1999/xhtml" class="tn-controls">
+              <div xmlns="http://www.w3.org/1999/xhtml" class="tn-controls query-controls" @mousedown.stop @dblclick.stop>
+                <QuerySwitcher view="table" @change="switchQuery(node.id,$event)" />
                 <template v-if="node.node.data?.tableView">
                   <span class="tn-view-tag">{{ node.node.data.tableView.cell ? '单元格' : '表视图' }}</span>
                   <button title="调整行/列选取" @click.stop="viewPicker = { mode: 'edit', nodeId: node.id }">编辑选取</button>
@@ -312,12 +322,13 @@
             <!-- 图视图选中控制条 -->
             <foreignObject
               v-if="isGraphViewNode(node.node) && selectedIds.includes(node.id) && editingNodeId !== node.id"
-              :x="-node.width / 2"
-              :y="-node.height / 2 - 30"
-              :width="node.width"
-              :height="26"
+              :x="-Math.max(node.width,410) / 2"
+              :y="-node.height / 2 - 35"
+              :width="Math.max(node.width,410)"
+              :height="32"
             >
-              <div xmlns="http://www.w3.org/1999/xhtml" class="tn-controls">
+              <div xmlns="http://www.w3.org/1999/xhtml" class="tn-controls query-controls" @mousedown.stop @dblclick.stop>
+                <QuerySwitcher view="graph" @change="switchQuery(node.id,$event)" />
                 <span class="tn-view-tag">图视图</span>
                 <button @click.stop="toggleGraphEdit(node.id)">
                   {{ graphEditNodeId === node.id ? '退出编辑' : '编辑图谱' }}
@@ -402,7 +413,7 @@
 
 
             <foreignObject
-              v-else-if="entityRender(node.node)?.kind !== 'source' && !isTableNode(node.node) && !isCodeNode(node.node) && !isMathNode(node.node) && !isGraphViewNode(node.node) && !isCodeViewNode(node.node) && !isExcerptViewNode(node.node) && !isPointerRefNode(node.node) && shouldRenderRichContent(node) && editingNodeId !== node.id"
+              v-else-if="entityRender(node.node)?.kind !== 'source' && !hasQueryPanel(node.node) && !isTableNode(node.node) && !isCodeNode(node.node) && !isMathNode(node.node) && !isGraphViewNode(node.node) && !isCodeViewNode(node.node) && !isExcerptViewNode(node.node) && !isPointerRefNode(node.node) && shouldRenderRichContent(node) && editingNodeId !== node.id"
               :x="-node.width / 2"
               :y="-node.height / 2"
               :width="node.width"
@@ -440,7 +451,7 @@
             
             
             <text
-              v-else-if="entityRender(node.node)?.kind !== 'source' && !isTableNode(node.node) && !isCodeNode(node.node) && !isMathNode(node.node) && !isGraphViewNode(node.node) && !isCodeViewNode(node.node) && !isExcerptViewNode(node.node) && !isPointerRefNode(node.node) && editingNodeId !== node.id"
+              v-else-if="entityRender(node.node)?.kind !== 'source' && !hasQueryPanel(node.node) && !isTableNode(node.node) && !isCodeNode(node.node) && !isMathNode(node.node) && !isGraphViewNode(node.node) && !isCodeViewNode(node.node) && !isExcerptViewNode(node.node) && !isPointerRefNode(node.node) && editingNodeId !== node.id"
               class="node-text" 
               :x="node.node.data?.icon ? 8 : 0"
               text-anchor="middle" 
@@ -691,6 +702,7 @@
       @choose-display="openDisplayPicker"
       @untype="handleUntypeNode"
       @insert-view="openViewPicker('child')"
+      @insert-query="(id) => { queryPicker = { target: id } }"
       @insert-math="handleInsertMathNode"
       @toggle-math="handleToggleMathNode"
       @edit-view="(id) => { viewPicker = { mode: 'edit', nodeId: id } }"
@@ -759,6 +771,8 @@
       @close="pointerBindNodeId = null"
       @confirm="handlePointerBindConfirm"
     />
+    <QueryPickerDialog v-if="queryPicker" :initial="queryPicker.initial"
+      @close="queryPicker = null" @confirm="confirmQuery" />
     <TableViewPickerDialog
       v-if="viewPicker"
       :mode="viewPicker.mode"
@@ -809,6 +823,10 @@ import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { canvasMathOutput as nodeLatexOutput, onFormulaMetricsChange } from '@/utils/formulaMeasurement'
 import { useMapStore } from '@/stores/mapStore'
 import type { MindMapNode, PolymorphicProjection } from '@/types'
+import { nodeQuery, type NodeQuery, type QueryView } from '@uni/unimap-engine'
+import QuerySwitcher from './QuerySwitcher.vue'
+import QueryPickerDialog from './QueryPickerDialog.vue'
+import QueryPanel from './QueryPanel.vue'
 import { isMindMapDocument, type MindMapDocument } from '@/types'
 import { generateConnectionPath, type LayoutNode } from '@/core/layout/mindLayout'
 import { layoutMindMap } from '@/core/layout/mindmapEngine'
@@ -817,7 +835,7 @@ import { isInternalReference, openInternalReference } from '@/services/reference
 import { refreshClusters } from '@/services/vault'
 import { clusterColor, clusterRootOf, clusterState } from '@/services/clusters'
 import {
-  isTableNode, isCodeNode, isMathNode, isGraphViewNode, isCodeViewNode, isExcerptViewNode, getCellAnchor, getTableGeometry, clampCellAnchors, hasAutoLayoutOnly,
+  isTableNode, isCodeNode, isMathNode, isGraphViewNode, isCodeViewNode, isExcerptViewNode, getCellAnchor, getTableGeometry, clampCellAnchors, hasAutoLayoutOnly, hasQueryPanel,
   defaultTableData, defaultCodeData, defaultCodeText, defaultMathData, defaultMathText,
 } from '@/utils/specialNodes'
 import { renderDisplayMath } from '@/utils/latex'
@@ -1717,9 +1735,41 @@ function handleNodeClick(node: LayoutNode, event: MouseEvent) {
   mapStore.selectNode(node.id, event.ctrlKey || event.metaKey)
 }
 
+// The same selector is reused across presentations. Native modes retain their editors.
+const queryPicker = ref<null | {target:string; initial?:Extract<NodeQuery,{source:'algorithms'}>}>(null)
+type SourcePicker = {mode:'insert';relation:'sibling'|'child';view?:QueryView;target?:string} | {mode:'edit';nodeId:string}
+
+function switchQuery(id:string,view:QueryView) {
+  const node = mapStore.findNode(id)
+  const query = node && nodeQuery(node)
+  if (!query || query.view === view) return
+  editSession.commitSession()
+  mapStore.selectNode(id)
+  mapStore.updateNodeData(id,{query:{...query,view}})
+  svgRef.value?.focus({preventScroll:true})
+}
+
+function confirmQuery(query:NodeQuery) {
+  const picker = queryPicker.value
+  queryPicker.value = null
+  if (!picker || !mapStore.findNode(picker.target)) return
+  if (picker.initial) {
+    mapStore.updateNodeData(picker.target,{query})
+    return
+  }
+  if (query.source === 'algorithms') {
+    const node = mapStore.addChild(picker.target,'算法题库')
+    if (node) node.data = {...node.data,query}
+    return
+  }
+  const next = {mode:'insert',relation:'child',target:picker.target,view:query.view} as const
+  if (query.source === 'graph') graphPicker.value = next
+  else viewPicker.value = next
+}
+
 // ---------- 表视图（数据集 + 行/列选取的只读视图） ----------
 
-const viewPicker = ref<null | { mode: 'insert'; relation: 'sibling' | 'child' } | { mode: 'edit'; nodeId: string }>(null)
+const viewPicker = ref<SourcePicker|null>(null)
 
 function openViewPicker(relation: 'sibling' | 'child') {
   const focusedId = mapStore.focusedId
@@ -1748,13 +1798,13 @@ function handleViewPickerConfirm(payload: TableViewDef) {
 
   const focusedId = mapStore.focusedId
   const rootId = mapStore.document.root.id
-  const target = focusedId ?? rootId
+  const target = picker.target ?? focusedId ?? rootId
   const isSibling = picker.relation === 'sibling' && target !== rootId
   const node = isSibling
     ? mapStore.addSibling(target, dataset?.name ?? '表视图')
     : mapStore.addChild(target, dataset?.name ?? '表视图')
   if (node) {
-    node.data = { ...(node.data || {}), tableView: payload, table }
+    node.data = { ...(node.data || {}), tableView: payload, table, query:{version:1,source:'table',view:picker.view ?? 'table'} }
   }
   setKeymapMessage(`已插入表视图（${isSibling ? '并列' : '子级'}），新节点已聚焦`)
 }
@@ -1763,7 +1813,7 @@ function handleViewPickerConfirm(payload: TableViewDef) {
 
 const graphEditNodeId = ref<string | null>(null)
 let graphSessionToken: number | null = null
-const graphPicker = ref<null | { mode: 'insert'; relation: 'sibling' | 'child' } | { mode: 'edit'; nodeId: string }>(null)
+const graphPicker = ref<SourcePicker|null>(null)
 
 function enterGraphEdit(nodeId: string) {
   graphSessionToken = beginSession(
@@ -1829,22 +1879,22 @@ function handleGraphPickerConfirm(payload: { graphId: string }) {
   if (picker.mode === 'edit') {
     const node = mapStore.findNode(picker.nodeId)
     if (node?.data) {
-      mapStore.updateNodeData(node.id, { graphView: { graphId: payload.graphId } })
+      mapStore.updateNodeData(node.id, { graphView: { ...(node.data.graphView?.graphId === payload.graphId ? node.data.graphView : {}), graphId: payload.graphId } })
       setKeymapMessage('图视图已切换图谱')
     }
     return
   }
   const focusedId = mapStore.focusedId
   const rootId = mapStore.document.root.id
-  const target = focusedId ?? rootId
+  const target = picker.target ?? focusedId ?? rootId
   const isSibling = picker.relation === 'sibling' && target !== rootId
   const node = isSibling
     ? mapStore.addSibling(target, graph?.name ?? '图谱')
     : mapStore.addChild(target, graph?.name ?? '图谱')
   if (node) {
-    node.data = { ...(node.data || {}), graphView: { graphId: payload.graphId } }
+    node.data = { ...(node.data || {}), graphView: { graphId: payload.graphId }, query:{version:1,source:'graph',view:picker.view ?? 'graph'} }
   }
-  setKeymapMessage(`已插入图视图（${isSibling ? '并列' : '子级'}），双击进入图编辑态`)
+  setKeymapMessage(`已插入图视图（${isSibling ? '并列' : '子级'}）`)
 }
 
 function openGraphManager() {
@@ -2045,6 +2095,14 @@ function openNodeEditOrPicker(node: MindMapNode | null | undefined) {
   editSession.commitSession()
   mapStore.selectNode(node.id)
 
+  if (hasQueryPanel(node)) {
+    const query = nodeQuery(node)
+    if (query?.source === 'algorithms') queryPicker.value = {target:node.id,initial:query}
+    else if (query?.source === 'graph') graphPicker.value = {mode:'edit',nodeId:node.id}
+    else if (query?.source === 'table') viewPicker.value = {mode:'edit',nodeId:node.id}
+    else if (query?.source === 'inline') switchQuery(node.id,'table')
+    return
+  }
   // 图视图：切换图编辑态（点空白建点/点两点连线/拖节点）
   if (node.data?.graphView) {
     if (!wasGraphEditing) enterGraphEdit(node.id)
@@ -3077,6 +3135,9 @@ watch(() => mapStore.focusedId, (id) => {
 })
 
 watch(() => mapStore.document.id, () => {
+  queryPicker.value = null
+  viewPicker.value = null
+  graphPicker.value = null
   // 数据集是异步加载的全局库：文档打开时先同步一遍，加载完成后再由 store 兜底
   void useDatasetStore().load().then(syncViewNodes)
   void useGraphStore().load()
@@ -4703,7 +4764,9 @@ onUnmounted(() => {
   justify-content: flex-end;
 }
 
-.tn-controls button {
+.query-controls { align-items:center; justify-content:center; white-space:nowrap; }
+
+.tn-controls > button {
   border: 1px solid var(--color-border);
   background: var(--color-bg);
   color: var(--color-text);
@@ -4713,7 +4776,7 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
-.tn-controls button:hover {
+.tn-controls > button:hover {
   border-color: var(--color-primary);
   color: var(--color-primary);
 }

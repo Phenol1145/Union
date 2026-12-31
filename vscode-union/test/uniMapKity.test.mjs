@@ -108,3 +108,33 @@ test('Kity malformed or foreign data does not become a display choice', () => {
     }
   }
 })
+
+test('Kity saves grids and pasted cells before the first view switch', () => {
+  const table = { header:['value'], rows:[['x']] }
+  const tableView = {datasetId:'t',rowIds:['r'],columnIds:['c'],cell:true}
+  for (const data of [{table},{table,tableView},{graphView:{graphId:'g'}}]) {
+    const codec=open(legacy())
+    codec.wrapper.document.root.data=data
+    const source=data.graphView ? 'graph' : data.tableView ? 'table' : 'inline'
+    const query={version:1,source,view:data.graphView ? 'graph' : 'table'}
+    assert.deepEqual(open(save(codec)).wrapper.document.root.data,{...data,query})
+  }
+})
+
+test('Kity retains a validated query selector and its original table or graph binding only', () => {
+  const table = { header:['value'], rows:[['x']], cellTypes:[[{kind:'formula'}]] }
+  for (const data of [
+    {query:{version:1,source:'algorithms',filter:{site:'luogu'},view:'graph'}},
+    {query:{version:1,source:'table',view:'list'},table,
+      tableView:{datasetId:'t',rowIds:['r'],columnIds:['c'],elements:[['a']],revision:1}},
+    {query:{version:1,source:'graph',view:'table'},graphView:{graphId:'g',definition:'domain: {}',width:400}},
+    {query:{version:1,source:'inline',view:'list'},table},
+  ]) {
+    const codec=open(legacy())
+    codec.wrapper.document.root.data={...data,rows:['private']}
+    assert.deepEqual(open(save(codec)).wrapper.document.root.data,data)
+  }
+  const codec=open(legacy())
+  codec.wrapper.document.root.data={query:{version:1,source:'algorithms',view:'graph',filter:{accountId:'no'}}}
+  assert.deepEqual(save(codec),legacy())
+})

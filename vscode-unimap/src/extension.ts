@@ -172,6 +172,7 @@ interface RpcRequest {
         | 'writeCopy'
         | 'openDataset'
         | 'datasetList'
+        | 'algorithm.query'
         | 'datasetRead'
         | 'datasetSave'
         | 'datasetDelete'
@@ -3138,6 +3139,11 @@ async function handleRpc(webview: vscode.Webview, msg: RpcRequest, ctx: WebviewC
                 } catch {
                     reply(false, undefined, '未检测到 Unidataset 扩展（请安装/启用 Unidataset 后打开数据集标签页）')
                 }
+                break
+            }
+            case 'algorithm.query': {
+                if (ctx.vaultScope) await checkVaultScope(ctx.vaultScope)
+                reply(true, await gatewayClient().call('algorithm', 'query', msg.args))
                 break
             }
             case 'datasetList': {

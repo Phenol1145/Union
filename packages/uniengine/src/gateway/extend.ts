@@ -10,6 +10,8 @@
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { codeLines } from '@uni/unidataset';
+import { isAlgorithmQueryFilter } from '@uni/unimap-engine';
+import { queryPublicProblems } from '../algorithms/publicQuery.js';
 import {
   DatasetStoreError,
   KERNEL_DATASET_CATEGORY_SET,
@@ -1630,6 +1632,19 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
       const selected = codeLines(content).slice(start - 1, end);
       const lines = selected.map(line => line.replace(/(?:\r\n?|\n)$/, ''));
       return { lines, source: selected.join(''), mtimeMs: stat.mtimeMs };
+    },
+  });
+
+  gateway.registerNamespace('algorithm', {
+    query: (params) => {
+      if (Object.keys(params).length !== 1 || !Object.hasOwn(params, 'filter') || !isAlgorithmQueryFilter(params.filter)) {
+        throw GatewayError.invalidParams('无效的算法题查询条件，按赛事或难度筛选时请指定站点');
+      }
+      try {
+        return queryPublicProblems(kernelsFor(), params.filter);
+      } catch {
+        throw GatewayError.internal('算法题库读取失败，请检查当前资料库');
+      }
     },
   });
 

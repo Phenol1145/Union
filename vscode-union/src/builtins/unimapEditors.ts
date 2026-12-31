@@ -2,10 +2,11 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import type * as vscode from 'vscode'
 import {
   createMindMapDocument, createMindMapNode, isAnyDocument, isMindMapDocument,
-  makeWrapper, parseUmFile, serializeUmFile,
+  makeWrapper, parseUmFile, serializeUmFile, queryExtension, nodeQuery,
   type AnyDocument, type MindMapNode, type UmFile,
 } from '../../../packages/unimap-engine/dist/index.js'
 import { buildSidebarHtml, buildWebviewHtml } from '../../../vscode-unimap/src/html'
@@ -99,7 +100,7 @@ function decode(source: string, name: string): MapFile {
       // unrelated extension. Never promote arbitrary fields into node.data.
       const entity = (raw: unknown): Data | undefined => {
         if (!record(raw)) return
-        const out: Data = {}
+        const out: Data = { ...queryExtension(raw) }
         if (raw.nodeKind === 'block' || raw.nodeKind === 'edge-type') out.nodeKind = raw.nodeKind
         for (const key of ['typeId', 'edgeRole', 'targetType'] as const) {
           const value = raw[key]
@@ -134,7 +135,10 @@ function decode(source: string, name: string): MapFile {
         const original = originals.get(node.id)
         const data: KityNode['data'] = { ...original?.data, text: node.text }
         const before = entity(data.unionEntityV1)
-        const after = entity(node.data)
+        // Old insert and paste commands produce native grids without a
+        // selector. Kity needs an explicit binding even before a view switch.
+        const after = entity(node.data && node.data.query === undefined
+          ? { ...node.data, query: nodeQuery(node) } : node.data)
         if ((before || after) && data.id == null) assignedIds.add(node.id)
         // Both sides have the same deterministic key order. Leave an unchanged
         // namespace intact, including private fields inside legacy subobjects.
@@ -380,6 +384,13 @@ export class UniMapEditors {
     }
     const applyMap = async (input: unknown, revision: number, save: boolean) => {
       if (!map || !isAnyDocument(input) || input.id !== map.wrapper.document.id) throw new Error('导图文档不匹配')
+      // The webview timestamps the saved snapshot, not the live tree. Its
+      // final draft can therefore carry the pre-save timestamp. Applying it
+      // and then restoring savedText leaves a clean VS Code tab dirty.
+      if (!save && savedMap && !doc?.isDirty && revision === externalRevision &&
+          read() === savedText && isDeepStrictEqual(
+            { ...input, updatedAt: savedMap.document.updatedAt }, savedMap.document,
+          )) return
       const next = map
       await replace(next.encode(input), revision, save)
       next.wrapper = { ...next.wrapper, document: input }
@@ -407,6 +418,7 @@ export class UniMapEditors {
           return
         }
         case 'unidit.types.list': return { types: await this.#services.catalog() }
+        case 'algorithm.query':
         case 'datasetList':
         case 'datasetRead':
         case 'openDataset': return this.#services.dataset(op, args)
@@ -417,7 +429,7 @@ export class UniMapEditors {
       if (closed || !raw || typeof raw !== 'object') return
       const msg = raw as Record<string, unknown>
       const revision = externalRevision
-      chain = chain.then(async () => {
+      const handle = async () => {
         if (closed) return
         if (msg.__onelookRpc === true && typeof msg.id === 'number') {
           const reply = { __onelookRpc: true, id: msg.id }
@@ -457,7 +469,13 @@ export class UniMapEditors {
           editor.editing = !!msg.active
           if (this.#active === editor) this.#syncFocus()
         }
-      }).catch(err => this.#services.notify(errorMessage(err)))
+      }
+      // A read-only catalog lookup cannot change the map. Never block autosave on its network round trip.
+      const report = (err: unknown) => this.#services.notify(errorMessage(err))
+      if (msg.__onelookRpc === true && typeof msg.id === 'number' && msg.op === 'algorithm.query') {
+        return handle().catch(report)
+      }
+      chain = chain.then(handle).catch(report)
       return chain
     }))
     webview.html = html

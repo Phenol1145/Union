@@ -152,6 +152,7 @@ interface RpcRequest {
         | 'writeCopy'
         | 'openDataset'
         | 'datasetList'
+        | 'algorithm.query'
         | 'datasetSave'
         | 'datasetDelete'
         | 'openSourceFile'
@@ -561,6 +562,10 @@ export async function uniditClearShelf(input?: UniditClearShelfInput): Promise<U
     return call<UniditClearShelfResult>('unidit.clearShelf', (input ?? {}) as unknown as Record<string, unknown>)
 }
 
+export function algorithmQueryRpc<T>(filter: Record<string, unknown>): Promise<T> {
+    return call<T>('algorithm.query', { filter })
+}
+
 /** 经 VSCode 扩展宿主拉取 Union 类型目录（unidit.types.list，离线由宿主回退内置 4 模板） */
 export async function uniditListTypesRpc(): Promise<UnionTypeSchema[]> {
     if (!vscodeVol.active) {
@@ -592,19 +597,20 @@ function call<T>(op: RpcRequest['op'], args?: Record<string, unknown>): Promise<
     // Stop before the host's 15 s flush deadline. A timeout cannot cancel a
     // disk write, so hold auto-save until the user has reconciled the file.
     const binding = pinned.values().next().value
-    if (!binding || binding.file !== args?.file || !['read', 'write', 'writeCopy'].includes(op)) {
+    if (op !== 'algorithm.query' && (!binding || binding.file !== args?.file || !['read', 'write', 'writeCopy'].includes(op))) {
         return response
     }
     const timer = setTimeout(() => {
         const wait = pending.get(id)
         if (!wait) return
         pending.delete(id)
+        if (op === 'algorithm.query') return wait.reject(new Error('算法题查询超时'))
         if (op === 'write' && pinned.values().next().value === binding) {
             editorRevision.value++
             editorChange.value = 'unconfirmed'
         }
         wait.reject(new Error(op === 'read' ? '读取原文件超时' : '保存超时，请核对磁盘内容'))
-    }, 12_000)
+    }, op === 'algorithm.query' ? 30_000 : 12_000)
     return response.finally(() => clearTimeout(timer))
 }
 

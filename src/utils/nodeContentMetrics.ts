@@ -1,5 +1,5 @@
 import type { MindMapNode, PolymorphicProjection } from '@/types'
-import { getCodeGeometry, getCodeViewGeometry, getExcerptGeometry, getTableGeometry, getGraphGeometry, getMathGeometry, isMathNode } from './specialNodes'
+import { getCodeGeometry, getCodeViewGeometry, getExcerptGeometry, getTableGeometry, getGraphGeometry, getMathGeometry, isMathNode, hasQueryPanel } from './specialNodes'
 import { canvasMathOutput, measureFormula } from './formulaMeasurement'
 import { hasLatex } from './latex'
 import { renderMarkdown } from './markdown'
@@ -335,6 +335,7 @@ export function hasMarkdownImage(text: string): boolean {
 }
 
 export function calculateNodeSize(node: MindMapNode): { width: number; height: number } {
+    if (hasQueryPanel(node)) return {width: 500, height: node.data?.query?.view === 'graph' ? 342 : 256}
     if (entityRender(node)?.kind === 'source') {
         const lines = node.text.split(/\r\n?|\n/)
         const width = lines.reduce((w,line) => Math.max(w, estimateTextWidth(line)), 0)

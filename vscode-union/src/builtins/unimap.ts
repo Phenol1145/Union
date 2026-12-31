@@ -671,11 +671,12 @@ export async function setup(api: SubpluginApi): Promise<void> {
     openPlain: async uri => { await ui.openWithDefaultEditor?.(uri) },
     dataset: async (op, args) => {
       if (!isUniStorageEnabled()) throw new Error('UniStorage 已停用')
+      if (op === 'algorithm.query') return getGatewayClient().call('algorithm', 'query', args)
       const raw = String(args.category ?? args.kind)
       const category = raw === 'table' ? 'tables' : raw === 'graph' ? 'graphs' : raw
       if (!['tables', 'graphs', 'docs', 'code', 'literature'].includes(category)) throw new Error('无效的数据集分类')
       const id = typeof args.id === 'string' ? args.id.trim() : ''
-      if (op === 'datasetList') return getGatewayClient().dataset.list({ category })
+      if (op === 'datasetList') return getGatewayClient().dataset.list({ category, ...(category === 'tables' && {includeTensor:true}) })
       if (!id) throw new Error('缺少数据集 ID')
       if (op === 'datasetRead') return getGatewayClient().dataset.read({ category, id })
       const code = tryGetVscodeApi()
