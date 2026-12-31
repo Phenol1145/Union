@@ -190,9 +190,12 @@ function createRealVscodeAdapter(context: vscode.ExtensionContext): VscodeHostAd
           dragMimeTypes: [mime],
           dropMimeTypes: [mime],
           handleDrag(source, transfer, token) {
-            const row = source[0] as { viewId?: string; id?: string; kind?: string } | undefined
-            if (token.isCancellationRequested || source.length !== 1 || !row?.viewId || !row.id) return
-            if (row.kind !== 'file' && row.kind !== 'folder') return
+            const row = source[0] as { viewId?: string; id?: string; kind?: string; scope?: string } | undefined
+            if (token.isCancellationRequested || source.length !== 1 || !row?.id || !row.scope) return
+            // Original UniMap rows have no view yet. Only the map tree may offer to
+            // organise those references, and never via a physical filesystem move.
+            if (row.viewId ? row.kind !== 'file' && row.kind !== 'folder'
+              : viewId !== 'unimap.maps' || (row.kind !== 'map' && row.kind !== 'folder')) return
             transfer.set(mime, new vscode.DataTransferItem(row))
           },
           async handleDrop(target, transfer, token) {

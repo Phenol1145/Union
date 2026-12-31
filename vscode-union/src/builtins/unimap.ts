@@ -1115,7 +1115,14 @@ export async function setup(api: SubpluginApi): Promise<void> {
   })()
   const logical = code && tree ? createLogicalTree(code, getGatewayClient, refreshMaps, tree.open) : undefined
   if (logical) {
-    const drop = ui.bindMapDrop?.(logical.drop)
+    const drop = ui.bindMapDrop?.(async (source, target) => {
+      const fromOriginals = !logical.active()
+      const result = await logical.drop(source, target)
+      if (fromOriginals && result.ok && 'viewId' in result && logical.selected()?.viewId === result.viewId) {
+        await ui.setMapView?.(logical.selected())
+      }
+      return result
+    })
     if (drop) api.registerDisposable({ dispose() { drop.dispose() } })
     api.registerDisposable({ dispose() { logical.clear() } })
   }

@@ -13,6 +13,12 @@
 
 ## 整理 UniMap 导图
 
+直接打开 UniMap 后，**可以从原件列表把一张导图拖到另一个文件夹**。第一次松开鼠标时选择要整理的逻辑视图，例如「全部文件」。UniMap 随即在该视图里完成这次移动，并记住选择。按 `Esc` 可以取消。已经在逻辑视图中时，拖放会直接生效。
+
+例如，把 `A/signal.um` 拖到 `B` 后，所选视图中显示 `B/signal.um`，磁盘上的原件仍是 `A/signal.um`。若文件在视图中有别名，移动后仍使用别名。拖到另一张导图上表示移入它所在的目录，拖到树的空白处表示移到根目录。同一目录内按名称显示，拖动不会手动排序。
+
+原件列表中的目标路径按所选视图内的同名逻辑路径解释。如果磁盘上有空文件夹，而该视图中还没有这个目录，UniMap 会先询问是否补齐逻辑目录。撤销移动只恢复条目位置，会保留已确认创建的目录。视图筛选掉了源文件、源文件夹内的条目已经重新编排或目标目录改了名时，请先切到相应的视图，再根据视图里的位置拖动。
+
 1. 在 UniStorage 展开「逻辑视图」，选择包含工作区导图的视图，点击旁边的树形图标。也可以从 UniMap 顶部或命令面板运行 **UniMap: 选择 UniStorage 逻辑视图**。
 2. 需要自定义范围时，在 UniStorage 新建视图并把来源设为 Workspace。视图的筛选条件决定哪些原件进入树中。只想按磁盘目录浏览时，在切换菜单里选「原件列表」。
 3. 在逻辑视图中新建文件夹。将条目拖到目标目录，或先选中条目按 `Cmd+X`，再选中目录按 `Cmd+V`。Windows 和 Linux 使用 `Ctrl`。按 `Esc` 取消待移动状态。标记后也可以点击树顶的「移动到此视图根目录」。
@@ -60,4 +66,8 @@ node --test vscode-union/test/uniMapLogicalTree.test.mjs vscode-union/test/unima
 node --test vscode-union/test/uniStorageLogicalTree.test.mjs vscode-union/test/datasetVfsSession.test.mjs
 python3 -I -B vscode-union/test/uniStorageViews-vscode-e2e.py /path/to/union.union-2.1.0.vsix
 python3 -I -B vscode-union/test/uniMapViews-vscode-e2e.py /path/to/union.union-2.1.0.vsix
+python3 -I -B vscode-union/test/uniMapDrag-vscode-e2e.py /path/to/union.union-2.1.0.vsix --original
+python3 -I -B vscode-union/test/uniMapDrag-vscode-e2e.py /path/to/union.union-2.1.0.vsix
 ```
+
+最后两项需要 Python Playwright，分别从原件列表和已选视图开始。它们在临时 VS Code 窗口中执行鼠标拖放，并核对文件内容、修改时间和标识。
