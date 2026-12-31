@@ -29,7 +29,7 @@ function fixture() {
     { id:'second', parentId:null, kind:'folder', name:'第二章', path:'第二章' },
     table,graph,
   ]
-  const opened=[],calls=[],messages=[],contexts=[]
+  const opened=[],simulated=[],calls=[],messages=[],contexts=[]
   const state = {
     root:'/workspace', projection:'datasets', revision:1, input:'改名', confirm:false,
     hidden:[{ resourceId:'ptr:removed', relPath:'UniMaterials/tables/removed.ustd' }],
@@ -62,7 +62,9 @@ function fixture() {
       async showInformationMessage(message,undo){messages.push(message);return state.undo?.(undo)},
     },
   }
-  const tree=createDatasetLogicalTree(code,()=>client,()=>{},async (...args)=>{opened.push(args);return {ok:true}})
+  const tree=createDatasetLogicalTree(code,()=>client,()=>{},
+    async (...args)=>{opened.push(args);return {ok:true}},
+    async (...args)=>{simulated.push(args);return {ok:true}})
   const rows = async () => {
     const roots=await tree.children()
     const folder=roots.find(row=>row.id==='chapter')
@@ -71,7 +73,7 @@ function fixture() {
     return {roots,folder,other,files,table:files[0],graph:files[1]}
   }
   const actions=()=>calls.filter(c=>c.method==='changeDatasets').map(c=>c.params.action)
-  return {tree,state,rows,opened,calls,actions,contexts,messages,entries,table,graph}
+  return {tree,state,rows,opened,simulated,calls,actions,contexts,messages,entries,table,graph}
 }
 
 test('workspace views bind aliases to distinct original table and graph pointers with the same dataset ID',async()=>{
@@ -103,6 +105,30 @@ test('workspace views bind aliases to distinct original table and graph pointers
   assert.equal((await tree.select('')).ok,true)
   assert.equal(tree.active(),false)
   assert.deepEqual(contexts.filter(c=>c[1]==='unistorage.datasetViewActive').map(c=>c[2]),[true,false])
+})
+
+test('dynamics resolves only a current graph pointer and ignores supplied alias data',async()=>{
+  const {tree,state,rows,opened,simulated,calls}=fixture()
+  await tree.select('class')
+  const {graph,table,folder}=await rows()
+  const simulate=ref=>tree.run('unistorage.openDynamics',ref)
+  assert.equal((await simulate({...graph,dataset:{category:'tables',id:'wrong'},name:'other',
+    serverUrl:'https://wrong',vfs:{expectedVaultRoot:'/wrong'}})).ok,true)
+  assert.equal(calls.at(-1).method,'resolve')
+  assert.equal((await simulate(table)).ok,false)
+  assert.equal((await simulate(folder)).ok,false)
+  assert.equal((await simulate({...graph,projection:undefined})).ok,false)
+  assert.equal((await simulate({...graph,resourceId:'wrong'})).ok,false)
+  assert.equal((await simulate({...graph,revision:0})).ok,false)
+  state.resolved={...graph,dataset:{category:'graphs',id:'other',name:'other'}}
+  assert.equal((await simulate(graph)).ok,false)
+  state.resolved=undefined
+  state.root='/other'
+  assert.equal((await simulate(graph)).ok,false)
+  assert.deepEqual(simulated,[
+    [{category:'graphs',id:'identical',name:'原名'},{expectedVaultRoot:'/workspace',resourceId:'ptr:graph'}],
+  ])
+  assert.deepEqual(opened,[])
 })
 
 test('move, rename, nested folders, unlink and restore submit only VFS changes at the current revision',async()=>{

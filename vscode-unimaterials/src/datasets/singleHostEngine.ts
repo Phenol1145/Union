@@ -3,6 +3,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } fr
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import * as vm from 'node:vm'
+import { isDeepStrictEqual } from 'node:util'
 import { GatewayClientError, GatewayRemoteClient } from '@uni/gateway-client'
 import { SHARED_DATASET_COMMAND_MAP } from '../datasetAliases'
 import {
@@ -10,7 +11,7 @@ import {
     extractDatasetId, isDatasetCategory, newDatasetPayload, type DatasetCategory,
 } from './datasetModel'
 import { listVisibleDatasets } from './legacyVaultIndex.js'
-import { buildDynamicsHtml } from './dynamicsHtml'
+import { bindDynamicsPanel, type GraphSnapshot } from './dynamicsSession'
 import { buildEditorHtml, editorKindOf } from './editorHtml'
 import { buildQueryConsoleHtml } from './queryConsoleHtml'
 import { TABLE_RENDERER_JS } from './tableRendererBundle'
@@ -167,12 +168,13 @@ export interface HostSessionBridgeFacade {
 
 export interface HostWebviewPanelLike {
     readonly active?: boolean
+    reveal?(): void
     onDidChangeViewState?(listener: () => unknown): { dispose(): void }
     readonly viewType: string
     title: string
     readonly webview: {
         html: string
-        options: { enableScripts?: boolean } & object
+        options: { enableScripts?: boolean; localResourceRoots?: readonly unknown[] } & object
         onDidReceiveMessage?: (listener: (msg: unknown) => unknown) => { dispose(): void }
         postMessage?: (msg: unknown) => PromiseLike<boolean> | Promise<boolean>
     }
@@ -556,6 +558,9 @@ export class DatasetRuntimeController {
     readonly #documents: HostDocumentsFacade
     readonly #sessionBridge: HostSessionBridgeFacade | null
     readonly #sessions = new Map<string, TableSessionRecord>()
+    readonly #dynamics = new Map<string, ReturnType<typeof bindDynamicsPanel> & {
+        id: string; binding: DatasetVfsBinding; endpoint: string
+    }>()
     readonly #vfsReads = new WeakMap<TableSessionRecord, Promise<Record<string, unknown>>>()
     readonly #vfsSaving = new WeakSet<TableSessionRecord>()
     readonly #clients = new Map<string, GatewayRemoteClient>()
@@ -673,6 +678,12 @@ export class DatasetRuntimeController {
         const window = tryGetVscodeApi()?.window
         const active = this.getActiveSession()
         if (action === 'saveDatasetItem' || action === 'reloadDatasetItem') {
+            const simulation = [...this.#dynamics.values()].find(item => item.panel.active)
+            if (simulation) {
+                if (action === 'saveDatasetItem') await simulation.panel.webview.postMessage?.({type:'request-save'})
+                else await simulation.refresh()
+                return { ...meta, ok:true }
+            }
             if (!active?.panel || active.panel.active === false) return reject('NO_ACTIVE_SESSION')
             // The in-progress input lives in the webview until it posts a save.
             // Writing the host cache here would overwrite that input.
@@ -898,6 +909,9 @@ export class DatasetRuntimeController {
                         return this.#handleWebviewSave(session, msg, serverUrl)
                     case 'reload':
                         return this.#handleWebviewReady(session, serverUrl, true)
+                    case 'open-dynamics':
+                        if (session.category === 'graphs') return this.openDynamics(session)
+                        break
                     case 'copy-cell-ref':
                         void this.copyCellRef(session.sessionId, String(msg.rowId ?? ''), String(msg.colId ?? ''))
                         break
@@ -1144,6 +1158,13 @@ export class DatasetRuntimeController {
         }
         session.dirty = false
         session.rawPayload = payload
+        if (session.category === 'graphs') {
+            for (const item of this.#dynamics.values()) {
+                if (item.id === session.id && this.#matchesGraph(session, item.binding, item.endpoint)) {
+                    void item.refresh()
+                }
+            }
+        }
         await this.#documents.saveDocument({
             moduleId: this.#api.id,
             docKey: session.docKey,
@@ -1482,21 +1503,107 @@ export class DatasetRuntimeController {
         return this.#activeSessionId ? this.#sessions.get(this.#activeSessionId) ?? null : null
     }
 
-    openAuxPanel(kind: 'queryConsole' | 'dynamics', id?: string, name?: string): HostWebviewPanelLike {
-        const nonce = crypto.randomBytes(16).toString('hex')
-        if (kind === 'queryConsole') {
-            return this.#ui.openSkeletonPanel({
-                moduleId: this.#shortId,
-                viewType: `${this.#shortId}.queryConsole`,
-                title: `${this.#shortId === 'unistorage' ? 'UniStorage' : 'UniData'} 查询控制台`,
-                html: buildQueryConsoleHtml(nonce),
-            })
+    #matchesGraph(session: TableSessionRecord, binding: DatasetVfsBinding, endpoint: string) {
+        if (session.vfs && (session.vfs.expectedVaultRoot !== binding.expectedVaultRoot ||
+            session.vfs.resourceId !== binding.resourceId)) return false
+        return this.getGatewayClient(session.serverUrl).currentServerUrl === endpoint
+    }
+
+    #publishDynamics(id: string, binding: DatasetVfsBinding, endpoint: string, before: GraphSnapshot, saved: GraphSnapshot) {
+        for (const session of this.#sessions.values()) {
+            if (session.disposed || session.category !== 'graphs' || session.id !== id ||
+                !this.#matchesGraph(session, binding, endpoint)) continue
+            const unchanged = session.vfs ? session.vfsHash === before.hash
+                : isDeepStrictEqual(datasetContent(session.rawPayload, id), before.data)
+            const canRefresh = unchanged && !session.dirty && !this.#vfsSaving.has(session) && !this.#vfsReads.has(session)
+            if (canRefresh) {
+                session.rawPayload = saved.data
+                if (session.vfs) session.vfsHash = saved.hash
+            }
+            void session.panel?.webview.postMessage?.({ type:'external-change', kind:'changed',
+                ...(canRefresh ? { data:saved.data } : {}) })
         }
+    }
+
+    async openDynamics(input: {
+        category?: DatasetCategory; id?: string; name?: string; serverUrl?: string; vfs?: DatasetVfsBinding
+    } = {}) {
+        const reject = (reason: string, message?: string) => {
+            if (message) void this.#ui.showNotification(message)
+            return { ok: false, reason }
+        }
+        if (this.#disposed || (input.category && input.category !== 'graphs')) return reject('NOT_GRAPH')
+        const active = this.getActiveSession()
+        const options = !input.id && active?.category === 'graphs' && active.panel?.active !== false ? active : input
+        const client = this.getGatewayClient(options.serverUrl)
+        let id = options.id?.trim()
+        let name = options.name
+        if (options.vfs && (!id || !options.vfs.expectedVaultRoot?.trim() || !options.vfs.resourceId?.trim())) {
+            return reject('INVALID_GRAPH_BINDING')
+        }
+        if (!id) {
+            const window = tryGetVscodeApi()?.window
+            if (!window?.showQuickPick) return reject('NO_GRAPH_SELECTED')
+            const graphs = await listVisibleDatasets(client.dataset, 'graphs').catch(() => undefined)
+            if (!graphs) return reject('OPEN_FAILED', '无法读取图谱列表，请检查资料库连接。')
+            const items = graphs.map(item => {
+                const key = extractDatasetId(item)
+                return { label: String(item.name || key), description: key, id: key }
+            }).filter(item => item.id && !item.id.startsWith('_system_'))
+            if (!items.length) return reject('EMPTY_GRAPH_LIST', '请先在 GraphDB 新建图谱。')
+            const choice = await window.showQuickPick(items, { placeHolder: '选择要进行动力学模拟的图谱' })
+            if (!choice) return reject('CANCELLED')
+            id = choice.id
+            name = choice.label
+        }
+        if (id.startsWith('_system_')) return reject('NOT_GRAPH')
+        try {
+            // Even an original-list launch must use the same pointer and revision
+            // checks as a logical entry. No fallback to an unchecked dataset.save.
+            let binding = options.vfs
+            if (!binding) {
+                const { vaultRoot } = await client.server.info()
+                const pointer = await client.pointer.resolvePointer({ idOrAlias: 'unidataset://graphs/' + id })
+                if (!vaultRoot || !pointer?.id) return reject('MISSING_ORIGINAL', '找不到图谱原件，请刷新列表后重试。')
+                binding = { expectedVaultRoot: vaultRoot, resourceId: pointer.id }
+            }
+            if (this.#disposed) return reject('DISPOSED')
+            const endpoint = client.currentServerUrl
+            const target = { expectedVaultRoot: binding.expectedVaultRoot, resourceId: binding.resourceId }
+            const key = JSON.stringify([endpoint, target, id])
+            const existing = this.#dynamics.get(key)
+            if (existing) {
+                existing.panel.reveal?.()
+                return { ok: true }
+            }
+            if ([...this.#sessions.values()].some(s => s.category === 'graphs' && s.id === id &&
+                s.dirty && this.#matchesGraph(s, target, endpoint))) {
+                return reject('UNSAVED_CHANGES', '图谱有未保存的更改，请保存后再打开动力学模拟。')
+            }
+            const config = tryGetVscodeApi()?.workspace?.getConfiguration(this.#shortId === 'unistorage' ? 'unistorage' : 'unidataset')
+            const sync = { autoSync: config?.get<boolean>('autoSync') !== false,
+                autoSyncDelayMs: config?.get<number>('autoSyncDelayMs') ?? 500 }
+            const panel = this.#ui.openSkeletonPanel({
+                moduleId: this.#shortId, viewType: `${this.#shortId}.dynamics`,
+                title: `动力学模拟 · ${name || id}`, html: '',
+            })
+            const graphId = id
+            const session = bindDynamicsPanel(panel, client, graphId, target, sync, datasetContent,
+                (before, saved) => this.#publishDynamics(graphId, target, endpoint, before, saved),
+                () => this.#dynamics.delete(key))
+            this.#dynamics.set(key, { ...session, id, binding: target, endpoint })
+            return { ok: true }
+        } catch (err) {
+            return reject('OPEN_FAILED', '无法打开动力学模拟。' + (err instanceof Error ? err.message : '请检查资料库连接。'))
+        }
+    }
+
+    openQueryConsole(): HostWebviewPanelLike {
         return this.#ui.openSkeletonPanel({
             moduleId: this.#shortId,
-            viewType: `${this.#shortId}.dynamics`,
-            title: `动力学模拟 · ${name || id || 'GraphDB'}`,
-            html: buildDynamicsHtml(nonce),
+            viewType: `${this.#shortId}.queryConsole`,
+            title: `${this.#shortId === 'unistorage' ? 'UniStorage' : 'UniData'} 查询控制台`,
+            html: buildQueryConsoleHtml(crypto.randomBytes(16).toString('hex')),
         })
     }
 
@@ -1534,6 +1641,8 @@ export class DatasetRuntimeController {
     dispose(): void {
         if (this.#disposed) return
         this.#disposed = true
+        for (const item of this.#dynamics.values()) item.panel.dispose()
+        this.#dynamics.clear()
         for (const s of [...this.#sessions.values()]) {
             this.#cleanupSession(s, true)
         }

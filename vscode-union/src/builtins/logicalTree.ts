@@ -56,6 +56,7 @@ type Profile<Entry extends LogicalEntry> = {
     select: string
     refresh: string
     open: string
+    openWith?: string
     search?: readonly string[]
     newFolder: string
     rename: string
@@ -71,7 +72,7 @@ type Profile<Entry extends LogicalEntry> = {
   validFile?(entry: Entry): boolean
   restoreItem?(ref: Hidden<Entry>): vscode.QuickPickItem | undefined
   decorate(row: vscode.TreeItem, entry: Entry, scope: string): void
-  open(entry: Entry, root: string, scope: string): Promise<unknown>
+  open(entry: Entry, root: string, scope: string, command: string): Promise<unknown>
 }
 
 /** View-scoped actions only. The adapter decides which original an editor can open. */
@@ -284,7 +285,7 @@ export function createViewTree<Entry extends LogicalEntry>(
     }
   }
 
-  async function openEntry(s: Active, entry: Entry) {
+  async function openEntry(s: Active, entry: Entry, command = commands.open) {
     const { id, resourceId } = entry
     if (entry.kind !== 'file' || !resourceId) throw new ViewError('请选择逻辑视图中的' + profile.noun + '。')
     await check(s)
@@ -294,7 +295,7 @@ export function createViewTree<Entry extends LogicalEntry>(
     if (resolved.id !== id || resolved.resourceId !== resourceId || resolved.kind !== 'file'
       || !visible(resolved) || (projection && entry.relPath !== resolved.relPath)) throw new ViewError(stale)
     await check(s)
-    return profile.open(resolved, s.root, s.scope)
+    return profile.open(resolved, s.root, s.scope, command)
   }
 
   async function change(s: Active, expectedRevision: number, action: Action, offerUndo = true, attempt = selection) {
@@ -452,13 +453,14 @@ export function createViewTree<Entry extends LogicalEntry>(
         }
         return await createFile(s, command, raw)
       }
+      if (command === commands.open || (commands.openWith && command === commands.openWith)) {
+        return await openEntry(s, entryOf(s, raw), command)
+      }
       switch (command) {
         case commands.refresh:
           s.presentSnapshot = false
           refresh()
           return { ok: true }
-        case commands.open:
-          return await openEntry(s, entryOf(s, raw))
         case commands.newFolder:
           return await renameOrCreate(s, targetParent(s, raw))
         case commands.renameFolder:

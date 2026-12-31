@@ -3,6 +3,8 @@ import { createViewTree, type LogicalEntry } from './logicalTree.js'
 
 type Dataset = { category: 'tables' | 'graphs'; id: string; name: string }
 type DatasetEntry = LogicalEntry & { dataset?: Dataset }
+type OpenDataset = (dataset: Dataset, binding: { resourceId: string; expectedVaultRoot: string }) => Promise<unknown>
+const dynamicsCommand = 'unistorage.openDynamics'
 
 // Only accept the physical locator corresponding to the supplied canonical ID.
 // Never derive an ID from either the display name or its logical directory.
@@ -19,7 +21,8 @@ export function createDatasetLogicalTree(
   code: typeof import('vscode'),
   client: () => GatewayRemoteClient,
   refresh: () => void,
-  open: (dataset: Dataset, binding: { resourceId: string; expectedVaultRoot: string }) => Promise<unknown>,
+  open: OpenDataset,
+  openDynamics: OpenDataset,
 ) {
   return createViewTree<DatasetEntry>(code, client, refresh, {
     title: 'UniStorage',
@@ -33,6 +36,7 @@ export function createDatasetLogicalTree(
       select: 'unistorage.selectDatasetView',
       refresh: 'unistorage.refreshDatasets',
       open: 'unistorage.openLogicalDataset',
+      openWith: dynamicsCommand,
       newFolder: 'unistorage.newLogicalFolder',
       rename: 'unistorage.renameLogicalEntry',
       selectMove: 'unistorage.selectLogicalMove',
@@ -55,9 +59,11 @@ export function createDatasetLogicalTree(
       row.contextValue = folder ? 'unistorage.logicalFolder' : table ? 'unistorage.logicalTable' : 'unistorage.logicalGraph'
       if (!folder) Object.assign(row, { dataset: { ...entry.dataset } })
     },
-    open(entry, root) {
+    async open(entry, root, _scope, command) {
       const { category, id, name } = entry.dataset!
-      return open({ category, id, name }, { resourceId: entry.resourceId!, expectedVaultRoot: root })
+      if (command === dynamicsCommand && category !== 'graphs') return { ok: false, reason: 'INVALID_CATEGORY' }
+      const launch = command === dynamicsCommand ? openDynamics : open
+      return launch({ category, id, name }, { resourceId: entry.resourceId!, expectedVaultRoot: root })
     },
   })
 }

@@ -371,7 +371,7 @@ export class SingleHostKernel {
       }): VscodeWebviewPanelLike => {
         const panel = this.#adapter.createWebviewPanel(opts.viewType, opts.title, {
           enableScripts: false,
-          ...(['unistorage.dataset-editor', 'unidataset.dataset-editor'].includes(opts.viewType)
+          ...(['unistorage.dataset-editor', 'unidataset.dataset-editor', 'unistorage.dynamics', 'unidata.dynamics'].includes(opts.viewType)
             ? { retainContextWhenHidden: true } : {}),
         })
         panel.webview.options = { enableScripts: false }

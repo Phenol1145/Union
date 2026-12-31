@@ -22,8 +22,9 @@ const request = (category = 'tables') => ({
     vfs: { resourceId: 'pointer:' + category, expectedVaultRoot: '/source' },
 })
 
-function fixture(t) {
+function fixture(t, shortId = 'unistorage') {
     const calls = []
+    const panels = []
     const client = {
         dataset: {
             async read() { throw Error('unexpected dataset.read') },
@@ -50,24 +51,123 @@ function fixture(t) {
             saveDocument({ persist }) { return persist() },
         },
         'union.vscodeUi': {
-            openSkeletonPanel() {
+            openSkeletonPanel(opts) {
                 const sent = []
-                return {
+                const panel = {
+                    ...opts, reveal() { this.revealed = true },
                     sent, webview: {
                         onDidReceiveMessage(fn) { this.send = fn; return { dispose() {} } },
                         async postMessage(msg) { sent.push(msg); return true },
                     },
                     onDidDispose(fn) { this.dispose = fn; return { dispose() {} } },
                 }
+                panels.push(panel)
+                return panel
             },
         },
     }
-    const api = { id: 'union.unistorage', hostService: name => services[name] }
-    const controller = new DatasetRuntimeController({ api, shortId: 'unistorage' })
+    const api = { id: 'union.' + shortId, hostService: name => services[name] }
+    const controller = new DatasetRuntimeController({ api, shortId })
     controller.getGatewayClient = () => client
     t.after(() => controller.dispose())
-    return { controller, calls, client }
+    return { controller, calls, client, panels }
 }
+
+const network = {
+    ...graph, name:'Network', extra:'keep', bgRadius:120,
+    nodeTypes: [{ id:'n', name:'N', color:'#112233', custom:1 }],
+    edgeTypes: [{ id:'e', directed:true, params:{ linkStrength:0.5, custom:2 } }],
+    nodes:[{id:'a', props:{x:42}}, {id:'b'}], edges:[{id:'ab',from:'a',to:'b',typeId:'e',notes:'keep'}],
+}
+
+test('graph toolbar starts a scripted simulation bound to the original graph and saves only parameters', async t => {
+    const { controller, panels, calls, client } = fixture(t)
+    client.read = () => ({ data:{...network,filePath:'never.usgd'}, hash:'v1' })
+    const original = await controller.openSession(request('graphs'))
+    const editor = original.panel.webview
+    await editor.send({type:'open-dynamics', id:'wrong'})
+    assert.equal(panels.length, 2)
+    const sim = panels[1]
+    assert.equal(sim.viewType, 'unistorage.dynamics')
+    assert.equal(sim.webview.options.enableScripts, true)
+    assert.match(sim.webview.html,/requestAnimationFrame/)
+    await sim.webview.send({type:'ready'})
+    assert.deepEqual(sim.sent[0].data,network)
+    await editor.send({type:'open-dynamics'})
+    assert.equal(panels.length, 2)
+    assert.ok(sim.revealed)
+    const edit = {type:'dynamics-save',seq:7,auto:true,data:{
+        id:'fake', nodes:[], edges:[], extra:'wrong', name:'wrong', filePath:'bad', bgRadius:210,
+        nodeTypes:[{id:'n', name:'wrong', color:'#abcdef'}], bgMatrix:{n:{n:0.3}},
+        edgeTypes:[{id:'e',directed:false,params:{linkStrength:-0.2,custom:999}}],
+    }}
+    await sim.webview.send(edit)
+    assert.equal(sim.sent.at(-1).ok,true)
+    assert.equal(sim.sent.at(-1).seq,7)
+    const {ns,method,params} = calls.at(-1)
+    assert.equal(ns,'storage.vfs')
+    assert.equal(method,'saveDataset')
+    assert.equal(params.expectedHash,'v1')
+    assert.equal(params.expectedVaultRoot,'/source')
+    assert.equal(params.resourceId,'pointer:graphs')
+    assert.deepEqual(params.data,{...network,updatedAt:params.data.updatedAt,bgRadius:210,
+        bgMatrix:{n:{n:0.3}},nodeTypes:[{...network.nodeTypes[0],color:'#abcdef'}],
+        edgeTypes:[{id:'e',directed:false,params:{linkStrength:-0.2,custom:2}}]})
+    assert.equal(original.panel.sent.at(-1).data.bgRadius,210)
+    assert.equal(original.vfsHash,'saved')
+    client.save = () => { throw Object.assign(Error('stale'),{code:'CONFLICT'}) }
+    await sim.webview.send({...edit,seq:8})
+    assert.equal(calls.at(-1).params.expectedHash,'saved')
+    assert.ok(sim.sent.some(msg=>msg.type==='save-result' && !msg.ok && msg.seq===8))
+    client.read = () => ({data:{...network,bgRadius:99},hash:'v3'})
+    await sim.webview.send({type:'reload'})
+    assert.equal(sim.sent.at(-1).type,'external-change')
+    assert.equal(sim.sent.at(-1).data,undefined)
+    await sim.webview.send({type:'reload',discard:true})
+    assert.equal(sim.sent.at(-1).data.bgRadius,99)
+    await sim.webview.send(edit)
+    assert.equal(calls.at(-1).params.expectedHash,'v3')
+    sim.dispose()
+    await editor.send({type:'open-dynamics'})
+    assert.equal(panels.length,3)
+})
+
+test('setting a force back to zero removes that cell without discarding unrelated graph metadata', async t => {
+    const { controller, client, panels, calls } = fixture(t)
+    const data = { ...network, bgMatrix: { n: { n: 0.6, legacy: 0.2 }, extra: { n: 0.3 } } }
+    client.read = () => ({ data, hash:'initial' })
+    await controller.openDynamics(request('graphs'))
+    const sim = panels[0].webview
+    await sim.send({type:'ready'})
+    // The renderer represents zero by omitting an entry in its sparse matrix.
+    await sim.send({type:'dynamics-save',data:{bgMatrix:{}}})
+    assert.deepEqual(calls.at(-1).params.data.bgMatrix,{ n:{legacy:0.2}, extra:{n:0.3} })
+    assert.equal(data.bgMatrix.n.n,0.6)
+})
+
+test('physical UniData simulation resolves its pointer and refuses missing versions and out-of-scope targets', async t => {
+    const {controller,client,panels,calls}=fixture(t,'unidata')
+    client.server={info:async()=>({vaultRoot:'/source'})}
+    client.pointer={resolvePointer:async args=>{
+        assert.equal(args.idOrAlias,'unidataset://graphs/same')
+        return {id:'abc'}
+    }}
+    assert.equal((await controller.openDynamics(request())).ok,false)
+    assert.equal(panels.length,0)
+    const editor = await controller.openSession({category:'tables',id:'same'})
+    await editor.panel.webview.send({type:'open-dynamics'})
+    assert.equal(panels.length,1)
+    assert.equal((await controller.openDynamics({category:'graphs',id:'same'})).ok,true)
+    const sim=panels[1]
+    assert.equal(sim.viewType,'unidata.dynamics')
+    client.read=()=>({data:network})
+    await sim.webview.send({type:'ready'})
+    assert.ok(sim.sent.at(-1).error)
+    assert.equal(calls[0].params.resourceId,'abc')
+    await sim.webview.send({type:'dynamics-save',data:{bgRadius:120}})
+    assert.equal(sim.sent.at(-1).ok,false)
+    assert.equal(calls.length,1)
+})
 
 test('a logical table uses one original snapshot on open and ready, and keeps element references across saves', async t => {
     const { controller, calls } = fixture(t)

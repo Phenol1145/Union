@@ -108,6 +108,7 @@ const SINGLE_HOST_ADDITIONS = new Map([
           when: 'view == unistorage.nav && (viewItem == unistorage.baseView.custom || viewItem == unistorage.baseView.builtin)',
           group: 'inline@0',
         },
+        { command: 'unistorage.openDynamics', when: DATASET_TREE + ' && viewItem == unistorage.logicalGraph && unistorage.datasetViewActive', group: 'inline@1' },
         { command: 'unistorage.newLogicalFolder', when: DATASET_FOLDER, group: '1_logical@1' },
         { command: 'unistorage.renameLogicalEntry', when: DATASET_ENTRY, group: '1_logical@2' },
         { command: 'unistorage.selectLogicalMove', when: DATASET_ENTRY, group: '2_move@1' },

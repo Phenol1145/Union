@@ -1443,7 +1443,8 @@ export function buildDynamicsHtml(nonce: string): string {
   }
 
   function doSave(isAuto) {
-    if (saving || !g) return;
+    if (saving || !g || (isAuto && !dirty)) return;
+    if (autoSyncTimer) { clearTimeout(autoSyncTimer); autoSyncTimer = null; }
     var auto = isAuto === true;
     saving = true;
     inFlightSeq = editSeq;
@@ -1453,7 +1454,11 @@ export function buildDynamicsHtml(nonce: string): string {
   }
 
   document.getElementById('saveBtn').addEventListener('click', function () { doSave(); });
-  document.getElementById('reloadBtn').addEventListener('click', function () { post({ type: 'reload' }); });
+  document.getElementById('reloadBtn').addEventListener('click', function () {
+    if (saving) return;
+    if (dirty) { showConflictBanner(true); return; }
+    post({ type: 'reload' });
+  });
 
   window.addEventListener('keydown', function (e) {
     if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
@@ -1466,16 +1471,19 @@ export function buildDynamicsHtml(nonce: string): string {
 
   function clearBanner() { bannerSlot.textContent = ''; }
 
-  function showConflictBanner() {
+  function showConflictBanner(manual) {
     bannerSlot.textContent = '';
     var bar = el('div', 'banner');
-    bar.appendChild(el('span', null, '图谱已被其他客户端更新，本地参数存在未保存更改。'));
+    bar.appendChild(el('span', null, manual ? '本地参数尚未保存，重载会丢弃这些更改。' : '图谱已被其他客户端更新，本地参数存在未保存更改。'));
     var keep = el('button', 'act', '保留本地');
     keep.addEventListener('click', clearBanner);
     var reload = el('button', 'act secondary', '丢弃本地并重载远端');
     reload.addEventListener('click', function () {
+      if (saving) return;
+      if (autoSyncTimer) { clearTimeout(autoSyncTimer); autoSyncTimer = null; }
+      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
       clearBanner();
-      post({ type: 'reload' });
+      post({ type: 'reload', discard: true });
     });
     bar.appendChild(keep);
     bar.appendChild(reload);
@@ -1548,7 +1556,10 @@ export function buildDynamicsHtml(nonce: string): string {
       } else {
         dirty = true;
         setStatus((msg.auto ? '自动同步失败：' : '保存失败：') + (msg.error || '未知错误'), true);
-        if (autoSyncEnabled) {
+        if (msg.conflict) {
+          if (autoSyncTimer) { clearTimeout(autoSyncTimer); autoSyncTimer = null; }
+          showConflictBanner();
+        } else if (autoSyncEnabled) {
           if (retryTimer) clearTimeout(retryTimer);
           retryTimer = setTimeout(function () {
             retryTimer = null;
@@ -1558,10 +1569,12 @@ export function buildDynamicsHtml(nonce: string): string {
       }
       return;
     }
+    if (msg.type === 'request-save') { doSave(); return; }
     if (msg.type === 'external-change') {
       if (msg.kind === 'deleted') { showDeletedBanner(); return; }
       if (msg.error) { setStatus('重载失败：' + msg.error, true); return; }
       if (msg.data) {
+        clearBanner();
         resetSyncState();
         applyData(msg.data);
         dirty = false;

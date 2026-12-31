@@ -193,7 +193,7 @@ test('positive: synthesizes all 18 modules and accounts for the retired Vault in
     grammars: 11,
     keybindings: 89,
     languages: 14,
-    menuItems: 352,
+    menuItems: 353,
     submenus: 1,
     uniqueGrammarScopeNames: 10,
     viewContainers: 23,
@@ -203,7 +203,7 @@ test('positive: synthesizes all 18 modules and accounts for the retired Vault in
     assert.equal(delta, 0, `Expected zero inventory delta for ${k}`);
   }
   assert.equal(first.reconciliation.synthesizedCommandPaletteGates, 338);
-  assert.equal(first.reconciliation.totalMenuItemsWithPaletteGates, 690);
+  assert.equal(first.reconciliation.totalMenuItemsWithPaletteGates, 691);
 
   // No eager wildcard activation
   assert.equal(first.manifest.activationEvents.includes('*'), false);
@@ -217,7 +217,7 @@ test('positive: synthesizes all 18 modules and accounts for the retired Vault in
 
   // Provenance covers every single contribution 1:1
   assert.equal(first.provenance.commands.length, 363);
-  assert.equal(first.provenance.menus.length, 352);
+  assert.equal(first.provenance.menus.length, 353);
   assert.equal(first.provenance.keybindings.length, 89);
   assert.equal(first.provenance.views.length, 33);
   assert.equal(first.provenance.viewContainers.length, 23);
@@ -309,6 +309,11 @@ test('UniStorage selects a dataset view and confines logical actions to that tre
     assert.ok(result.manifest.activationEvents.includes('onCommand:' + id));
   }
   assert.equal(palette.get(open), 'false');
+  const dynamics = context.filter(m => m.command === 'unistorage.openDynamics');
+  assert.equal(dynamics.length, 2);
+  assert.ok(dynamics.some(m => m.when.includes('viewItem == unidataset.graphItem')));
+  assert.ok(dynamics.some(m => m.when === '!union.module.unistorage.disabled && view == unistorage.datasets && viewItem == unistorage.logicalGraph && unistorage.datasetViewActive'));
+  assert.ok(dynamics.every(m => m.group === 'inline@1'));
   assert.equal(palette.get(select), '!union.module.unistorage.disabled');
   assert.equal(title.find(m => m.command === select).when, '!union.module.unistorage.disabled && view == unistorage.datasets');
   for (const id of ['unistorage.newDataset', 'unistorage.syncDbFiles']) {

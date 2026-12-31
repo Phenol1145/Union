@@ -93,17 +93,14 @@ export async function setup(api: SubpluginApi): Promise<void> {
         'unidataset.createDatasetItem': (arg?: unknown) => controller.editorCommand('unidataset.createDatasetItem', arg),
         'unidataset.renameDatasetItem': (arg?: unknown) => controller.editorCommand('unidataset.renameDatasetItem', arg),
         'unidataset.openQueryConsole': async () => {
-            const panel = controller.openAuxPanel('queryConsole')
+            const panel = controller.openQueryConsole()
             openPanels.add(panel)
             panel.onDidDispose(() => openPanels.delete(panel))
             return { ok: true, moduleId, canonicalId: api.id, commandId: 'unidataset.openQueryConsole' }
         },
         'unidataset.openDynamics': async (arg?: unknown) => {
             const opts = extractDatasetArg(arg)
-            const panel = controller.openAuxPanel('dynamics', opts.id, opts.name)
-            openPanels.add(panel)
-            panel.onDidDispose(() => openPanels.delete(panel))
-            return { ok: true, moduleId, canonicalId: api.id, commandId: 'unidataset.openDynamics' }
+            return { ...await controller.openDynamics(opts), moduleId, canonicalId: api.id, commandId: 'unidataset.openDynamics' }
         },
         'unidataset.saveDatasetItem': (arg?: unknown) => controller.editorCommand('unidataset.saveDatasetItem', arg),
         'unidataset.reloadDatasetItem': (arg?: unknown) => controller.editorCommand('unidataset.reloadDatasetItem', arg),

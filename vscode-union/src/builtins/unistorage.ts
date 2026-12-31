@@ -134,13 +134,17 @@ export async function setup(api: SubpluginApi): Promise<void> {
     const clientForTree = () => controller.getGatewayClient()
     const nav = code?.TreeItem && createStorageNav(code, clientForTree)
     const datasets = code?.TreeItem && createDatasetTree(code, clientForTree)
+    const openDynamics = async (options: Parameters<typeof controller.openDynamics>[0]) => ({
+        ...await controller.openDynamics(options), moduleId, canonicalId: api.id, commandId: 'unistorage.openDynamics',
+    })
     const logical = code?.TreeItem && createDatasetLogicalTree(code, clientForTree, refreshDatasets,
         async (dataset, vfs) => {
             const session = await controller.openSession({
                 ...dataset, vfs, autoLoad: true, serverUrl: clientForTree().currentServerUrl,
             })
             return { ok: true, sessionId: session.sessionId, snapshot: controller.getSnapshot(session.sessionId) }
-        })
+        },
+        (dataset, vfs) => openDynamics({ ...dataset, vfs, serverUrl: clientForTree().currentServerUrl }))
     if (logical) {
         const drop = ui.bindDatasetDrop?.(logical.drop)
         if (drop) api.registerDisposable(drop)
@@ -250,17 +254,18 @@ export async function setup(api: SubpluginApi): Promise<void> {
         'unistorage.newDataset': (arg?: unknown) => editDataset('unistorage.newDataset', arg),
         'unistorage.renameDatasetItem': (arg?: unknown) => editDataset('unistorage.renameDatasetItem', arg),
         'unistorage.openQueryConsole': async () => {
-            const panel = controller.openAuxPanel('queryConsole')
+            const panel = controller.openQueryConsole()
             openPanels.add(panel)
             panel.onDidDispose(() => openPanels.delete(panel))
             return { ok: true, moduleId, canonicalId: api.id, commandId: 'unistorage.openQueryConsole' }
         },
         'unistorage.openDynamics': async (arg?: unknown) => {
-            const opts = extractDatasetArg(datasetTarget(arg))
-            const panel = controller.openAuxPanel('dynamics', opts.id, opts.name)
-            openPanels.add(panel)
-            panel.onDidDispose(() => openPanels.delete(panel))
-            return { ok: true, moduleId, canonicalId: api.id, commandId: 'unistorage.openDynamics' }
+            if (isLogicalRow(arg) || (arg as { projection?: unknown })?.projection === 'datasets') {
+                await restoreDatasetView()
+                if (!logical?.active()) return { ok: false, reason: 'NO_LOGICAL_VIEW' }
+                return logical.run('unistorage.openDynamics', arg)
+            }
+            return openDynamics(extractDatasetArg(datasetTarget(arg)))
         },
         'unistorage.saveDatasetItem': (arg?: unknown) => controller.editorCommand('unistorage.saveDatasetItem', arg),
         'unistorage.reloadDatasetItem': (arg?: unknown) => controller.editorCommand('unistorage.reloadDatasetItem', arg),
@@ -306,7 +311,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
         }
     }
     const physicalCommands = new Set(['unistorage.openDataset', 'unistorage.newDataset',
-        'unistorage.renameDatasetItem', 'unistorage.deleteDatasetItem', 'unistorage.openDynamics'])
+        'unistorage.renameDatasetItem', 'unistorage.deleteDatasetItem'])
     for (const cmdId of registry.commands) {
         const handler = specificHandlers[cmdId]
         registerOwnedCommand(cmdId, async (...args: unknown[]) => {
