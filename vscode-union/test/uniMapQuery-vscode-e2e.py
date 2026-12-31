@@ -208,8 +208,17 @@ async (site,phase) => {
     await mode('list')
   }
   const list=await find('.qr-list')
+  if(phase==='reopen' && site==='codeforces'){
+    // Reverting to the saved view before autosave must also clear the VS Code dirty flag.
+    await mode('table')
+    await find('.query-result table')
+    await mode('graph')
+    await find('.qr-graph')
+    await mode('list')
+    await find('.qr-list')
+  }
   if(problem){
-    check(list.innerText.includes(site==='leetcode'?'Two Sum':'Watermelon'),'title')
+    check(get('.qr-list').innerText.includes(site==='leetcode'?'Two Sum':'Watermelon'),'title')
     check(get('.query-panel a')?.href.includes(site),'source link')
     check(count('.qr-list>li')===1,'listing count')
   }else if(site==='network')check(list.innerText.includes('Alpha')&&!list.innerText.includes('Excluded'),'lost filter')

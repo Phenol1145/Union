@@ -283,6 +283,7 @@ export class UniMapEditors {
     }
     const initial = read()
     let savedText = initial
+    let cleanBaseline = !doc?.isDirty
     let map = mermaid ? undefined : decode(initial, fsPath)
     let savedMap = map?.wrapper
     // Keep the URI stable across filters. A filter can hide an open file, so
@@ -359,6 +360,7 @@ export class UniMapEditors {
         map = decode(text, fsPath)
         savedMap = map.wrapper
         savedText = text
+        cleanBaseline = !doc.isDirty
         return send({ __onelookCommand: true, action: 'external-reload', payload: { file: fsPath } })
       } catch (err) {
         map = undefined
@@ -397,6 +399,7 @@ export class UniMapEditors {
       if (save) {
         savedMap = next.wrapper
         savedText = read()
+        cleanBaseline = true
       }
     }
     const rpc = async (op: string, args: Record<string, unknown>, revision: number) => {
@@ -456,8 +459,21 @@ export class UniMapEditors {
         } else if (!mermaid && msg.__onelookDraft === true) {
           if (msg.document) await applyMap(msg.document, revision, false)
           else if (msg.document === null && map && savedMap) {
+            const reverting = read() !== savedText
             await replace(savedText, revision, false)
             map.wrapper = savedMap
+            // VS Code tracks edit versions. Switching back before autosave
+            // restores the bytes but does not by itself clear the dirty tab.
+            // Never save a recovered buffer, a concurrent edit, or a disk change.
+            if (reverting && cleanBaseline && code && doc?.isDirty && !doc.isClosed &&
+                revision === externalRevision && doc.getText() === savedText) {
+              const version = doc.version
+              const stored = await code.workspace.fs.readFile(doc.uri)
+              if (!closed && !doc.isClosed && doc.version === version && doc.isDirty &&
+                  revision === externalRevision && Buffer.from(stored).toString('utf8') === savedText) {
+                await replace(savedText, revision, true)
+              }
+            }
           }
         } else if (!mermaid && msg.__onelookState === true) {
           editor.state = msg.state

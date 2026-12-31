@@ -16,6 +16,40 @@
 
 站内题号保留字符串及前导零。标题和题号相同都不足以合并两道题。若约束变化影响解法，给变式分配新 ID，并通过 `variantOf` 引用原题。导入前由数据提供方确认同题关系。更改标题不改变身份。已有收录禁止改绑题目或更换站内身份，已有提交禁止改绑账号、收录和时间。
 
+## 批量导入公开题录
+
+在工作区构建完成后，使用 Node 24 运行离线导入器。命令行只创建新目录，所有输入都来自本地 JSON 文件。每个文件是一个数组，每行描述一条站点收录，可同时传入多份文件。
+
+```sh
+node scripts/workflow/algorithm-import.mjs ./new-vault ./rows.json
+```
+
+```json
+[
+  {
+    "site": "codeforces",
+    "externalId": "4A",
+    "title": "Watermelon",
+    "url": "https://codeforces.com/problemset/problem/4/A",
+    "contest": "4",
+    "difficulty": 800,
+    "topics": [{"id": "codeforces:math", "name": "math"}]
+  }
+]
+```
+
+| 站点 | 题号与来源 | 查询示例 |
+| --- | --- | --- |
+| `codeforces` | [官方题单](https://codeforces.com/apiHelp/methods#problemset.problems)的赛事号和原始索引拼接。保留数字索引的前导零，另填 `contest` | 数值难度 `800`，主题 `codeforces:math` |
+| `leetcode` | 英文站展示题号和原题链接。导入前应校对同一份目录的题号、链接和版本 | 文本难度 `Easy`，主题 `leetcode:array` |
+| `luogu` | [洛谷导出说明](https://docs.lgapi.cn/open/judge/)中的主站题号，或单独核对的 CF 镜像号 | 文本难度 `入门`，主题 `luogu:1` |
+
+站点题号必须是字符串，主题 ID 使用对应站点前缀。导入器只接受公开元数据，题面、解答和账号字段会使整批输入被拒绝。遇到重复的站内身份或相互矛盾的归属时会停止。只有明确的洛谷 CF 镜像题号使用对应 Codeforces 题目的身份。先核对镜像来源，不要按名称猜测镜像。主题挂在共享题目上，难度和赛事挂在具体收录上。
+
+对已获授权的现有库，可由本地受信任宿主调用 [`importRows(db, workspace, rows, expectedRevision)`](../../scripts/workflow/algorithm-import.mjs)。`workspace` 使用引擎实际的资料库根路径。先备份并核对目标与修订号。增量导入保留已有 ID、标题、题面、非缺省难度、赛事、笔记和提交历史，只添加缺失的字段、主题关联与收录。图修订与三个公共张量在同一事务内提交。相同输入重放不增加修订号。个人进度索引由有权访问该账号的宿主另行重建。
+
+打开[查询节点](query-nodes.md)时，资料库服务按当前图修订建立公共查询索引。同一资料库的后续筛选会复用索引，切换工作区或提交新修订后重新构建。节点可点击「刷新」读取最新结果。
+
 ## 一次写入与查询
 
 构建工作区后，使用 Node 24 运行离线示例。它只打开内存 SQLite，向标准输出写入样例快照、查询结果和四个张量。
@@ -62,5 +96,5 @@ const review = query({ site: 'codeforces', state: 'accepted', review: true })
 [Lean 模型](../../packages/type-kernel/Union/AlgorithmProblem.lean)在一个工作区快照内证明了更新后的进度可读回、其他账号和其他收录的进度保持不变、跨站进度隔离，以及题目投影精确且无重复。跨站结论以每个收录 ID 唯一归属一个站点为前提。六项定理编译时检查公理依赖。运行时格式校验和 TypeScript 实现由测试覆盖，尚未证明实现与模型等价。
 
 ```sh
-node --test packages/uniengine/test/algorithm*.test.ts scripts/workflow/algorithm-templates.test.mjs packages/type-kernel/test/algorithmProblem.test.ts
+node --test packages/uniengine/test/algorithm*.test.ts scripts/workflow/algorithm-*.test.mjs packages/type-kernel/test/algorithmProblem.test.ts
 ```
