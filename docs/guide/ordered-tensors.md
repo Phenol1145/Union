@@ -1,6 +1,6 @@
 # 从 TableDB 到有序张量
 
-[议题 #52](https://github.com/Phenol1145/Union/issues/52) · [图对象](abstract-graph.md) · [资源索引](resource-index.md)
+[议题 #52](https://github.com/Phenol1145/Union/issues/52) · [图对象](abstract-graph.md) · [资源索引](resource-index.md) · [算法题库与多维索引](algorithm-problems.md)
 
 ## 坐标与身份
 
