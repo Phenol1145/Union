@@ -10,13 +10,18 @@
             <td v-for="(_, i) in row.cells" :key="i">
               <Cell :row="row" :index="i" />
               <SourceLinks v-if="!i" :row="row" />
+              <button v-if="!i && canBranch && row.problemId" type="button" class="qr-branch"
+                @mousedown.stop @dblclick.stop @click.stop="emit('branch',row.problemId)">＋分支</button>
             </td>
           </tr>
         </tbody>
       </table>
       <ol v-else-if="view === 'list'" class="qr-list" :start="start + 1" aria-label="查询结果">
         <li v-for="row in rows" :key="row.id" :data-row-id="row.id">
-          <div class="qr-title" :title="result.columns[0]"><Cell :row="row" :index="0" /><SourceLinks :row="row" /></div>
+          <div class="qr-title" :title="result.columns[0]"><Cell :row="row" :index="0" /><SourceLinks :row="row" />
+            <button v-if="canBranch && row.problemId" type="button" class="qr-branch"
+              @mousedown.stop @dblclick.stop @click.stop="emit('branch',row.problemId)">＋分支</button>
+          </div>
           <dl>
             <template v-for="(_, i) in row.cells" :key="i">
               <div v-if="i">
@@ -63,7 +68,8 @@ import type { QueryResult } from '@/services/queryProjection'
 import { hasCellMath, renderCellFormula, renderCellMathHtml } from '@/utils/tableCell'
 import { highlightCode, highlightVersion } from '@/utils/highlight'
 
-const props = defineProps<{ result: QueryResult; view: 'table' | 'list' | 'graph' }>()
+const props = defineProps<{ result: QueryResult; view: 'table' | 'list' | 'graph'; canBranch?:boolean }>()
+const emit = defineEmits<{branch:[id:string]}>()
 type Row = QueryResult['rows'][number]
 type Vertex = QueryResult['nodes'][number]
 
@@ -183,6 +189,8 @@ td { min-width: 72px; max-width: 320px; white-space: pre-wrap; overflow-wrap: an
 td:first-child, .qr-title { font-weight: 600; }
 .qr-list { list-style: decimal; padding: 0 14px 0 36px; }
 .qr-list li { padding: 10px 0; overflow-wrap: anywhere; }
+.qr-branch { margin-left:8px; cursor:pointer; color:var(--color-primary); background:transparent;
+  border:1px solid currentColor; border-radius:5px; padding:2px 5px; font-size:12px; white-space:nowrap; }
 .qr-list li + li { border-top: 1px solid var(--color-border); }
 .qr-list li::marker, dt { color: var(--color-text-secondary); font-size: 12px; }
 .qr-title, dl { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; white-space: pre-wrap; }

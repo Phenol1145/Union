@@ -7,6 +7,7 @@
 
 import type { NodeQuery } from './query.js'
 export * from './query.js'
+export * from './problemClassification.js'
 
 // ---------- 节点基础 ----------
 

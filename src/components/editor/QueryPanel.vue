@@ -6,13 +6,17 @@
       <QuerySwitcher :view="query.view" @change="emit('change',$event)"/>
       <button v-if="query.source === 'algorithms'" type="button" class="query-refresh"
         @mousedown.stop @dblclick.stop @click.stop="refresh" :disabled="status === 'pending'">刷新</button>
-      <button v-if="query.source !== 'inline'" type="button" class="query-edit"
+      <button v-if="canOutline && query.source==='algorithms' && query.filter.site &&
+          Object.keys(query.filter).length===1 && result?.problems.length" type="button" class="query-outline"
+        @mousedown.stop @dblclick.stop @click.stop="outline">生成分类</button>
+      <button v-if="query.source !== 'inline' && !(query.source==='algorithms' && query.filter.problemId)" type="button" class="query-edit"
         @mousedown.stop @dblclick.stop @click.stop="emit('edit')">编辑查询</button>
     </header>
     <div v-if="!query" class="query-message" role="status">查询定义无效或版本不兼容</div>
     <div v-else-if="projection.message" class="query-message" role="status">{{ projection.message }}</div>
     <div v-else-if="projection.data" class="query-body">
-      <QueryResultView :result="projection.data" :view="query.view"/>
+      <QueryResultView :result="projection.data" :view="query.view"
+        :can-branch="query.source==='algorithms' && !query.filter.problemId" @branch="addBranch"/>
     </div>
   </div>
 </template>
@@ -20,6 +24,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { nodeQuery, type MindMapNode, type QueryView } from '@uni/unimap-engine'
+import { problemBranch, problemOutline, problemClassLabels, problemGroupLabels } from '@uni/unimap-engine'
 import { useGraphStore } from '@/stores/graphStore'
 import { useDatasetStore } from '@/stores/datasetStore'
 import { materializeViewTable } from '@/services/tableViews'
@@ -29,17 +34,27 @@ import { queryAlgorithmProblems } from '@/services/algorithmQuery'
 import QueryResultView from './QueryResultView.vue'
 import QuerySwitcher from './QuerySwitcher.vue'
 
-const props = defineProps<{node:MindMapNode}>()
-const emit = defineEmits<{ change:[view:QueryView]; edit:[] }>()
+const props = defineProps<{node:MindMapNode; canOutline?:boolean}>()
+const emit = defineEmits<{ change:[view:QueryView]; edit:[]; branch:[node:MindMapNode]; outline:[nodes:MindMapNode[]] }>()
 const tables = useDatasetStore()
 const graphs = useGraphStore()
 const query = computed(() => nodeQuery(props.node))
 const {result,refresh,status} = useProblemQuery(() => query.value,queryAlgorithmProblems)
+function addBranch(id:string) {
+  const q = query.value
+  const problem = result.value?.problems.find(item=>item.id===id)
+  if (q?.source==='algorithms' && problem && !q.filter.problemId) emit('branch',problemBranch(problem,q.filter.site))
+}
+function outline() {
+  if (props.canOutline && result.value?.problems.length) emit('outline',problemOutline(props.node,result.value.problems))
+}
 const title = computed(() => {
   const q = query.value
   if (q?.source === 'algorithms') {
     const site = q.filter.site
     return [site ? {codeforces:'Codeforces',luogu:'洛谷',leetcode:'LeetCode'}[site] : '全部题目',
+      q.filter.category && problemClassLabels[q.filter.category],q.filter.group && problemGroupLabels[q.filter.group],
+      q.filter.problemId && (result.value?.problems[0]?.title || q.filter.problemId),
       q.filter.topicId,q.filter.difficulty,q.filter.contest].filter(v=>v !== undefined).join(' · ')
   }
   const data = props.node.data

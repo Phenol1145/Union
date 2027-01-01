@@ -13,6 +13,9 @@ import { codeLines } from '@uni/unidataset';
 import { isAlgorithmQueryFilter } from '@uni/unimap-engine';
 import { queryPublicProblems } from '../algorithms/publicQuery.js';
 import {
+  isDatasetPage, isVirtualDatasetId, listVirtualDatasets, virtualDatasetPage,
+} from '../algorithms/virtualDatasets.js';
+import {
   DatasetStoreError,
   KERNEL_DATASET_CATEGORY_SET,
   KernelDatasetStore,
@@ -1179,6 +1182,14 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
   };
 
   type VfsRequest = Record<string, unknown>;
+  const currentScope = () => 'vault=' + computeSha256(kernelsFor().vault.vaultRoot);
+  const virtualDatasets = () => {
+    try {
+      return listVirtualDatasets(kernelsFor(), currentScope());
+    } catch {
+      throw GatewayError.internal('题库目录读取失败，请检查当前资料库');
+    }
+  };
   const checkedVfs = (p: VfsRequest) => {
     if (p.expectedVaultRoot !== state.vault.root || kernelsFor().vault.vaultRoot !== state.vault.root) {
       throw GatewayError.conflict('当前资料库已切换，请重新选择视图');
@@ -1191,7 +1202,13 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
     const view = storageViewsStoreFor().getView(p.viewId);
     if (!view) throw GatewayError.notFound('UniStorage 视图不存在');
     if (p.projection === 'datasets') {
-      return resources.syncDatasets(currentStorageRoots(), view, storageMetaStoreFor(), datasetStoreFor(), mutation);
+      const snapshot = resources.syncDatasets(currentStorageRoots(), view, storageMetaStoreFor(), datasetStoreFor(), mutation);
+      // Derived views have no mutable relPath, identity or file mirror. Never
+      // inject them into raw map listings or user-filtered dataset views.
+      if (!mutation && view.id === mapDirectory && p.includeVirtual === true) {
+        return { ...snapshot, virtual: virtualDatasets() };
+      }
+      return snapshot;
     }
     if (p.projection !== undefined && p.projection !== 'maps') throw GatewayError.invalidParams('未知的视图类型');
     return resources.syncMaps(currentStorageRoots(), view, storageMetaStoreFor(), mutation);
@@ -1635,7 +1652,30 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
     },
   });
 
+  const readAlgorithmPage = (params: Record<string, unknown>) => {
+    if (!isDatasetPage(params)) throw GatewayError.invalidParams('无效的题库视图或分页条件');
+    let page;
+    try {
+      page = virtualDatasetPage(kernelsFor(), currentScope(), params);
+    } catch {
+      throw GatewayError.internal('题库索引读取失败，请检查当前资料库');
+    }
+    if (page === 'conflict') throw GatewayError.conflict('题库或资料库已切换，请刷新后重试');
+    if (page === 'not_found') throw GatewayError.notFound('当前题库修订尚无该索引');
+    return page;
+  };
+  const readVirtual = ({category, ...params}: Record<string, unknown>) => {
+    if (category !== (params.id === 'algorithm.problems' ? 'graphs' : 'tables')) {
+      throw GatewayError.invalidParams('题库视图分类不匹配');
+    }
+    return readAlgorithmPage({offset:0, limit:25, ...params});
+  };
   gateway.registerNamespace('algorithm', {
+    datasets: (params) => {
+      if (Object.keys(params).length) throw GatewayError.invalidParams('题库目录不接受参数');
+      return virtualDatasets();
+    },
+    dataset: readAlgorithmPage,
     query: (params) => {
       if (Object.keys(params).length !== 1 || !Object.hasOwn(params, 'filter') || !isAlgorithmQueryFilter(params.filter)) {
         throw GatewayError.invalidParams('无效的算法题查询条件，按赛事或难度筛选时请指定站点');
@@ -1675,18 +1715,20 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
   gateway.registerNamespace('dataset', {
     list: async (p) => {
       try {
-        if (p.category !== undefined) {
-          const category = String(p.category);
-          if (!KERNEL_DATASET_CATEGORY_SET.has(category)) {
-            throw GatewayError.invalidParams(`未知数据集分类: ${category}`);
-          }
-          return datasetStoreFor()
-            .listEntries(category)
-            .map((entry) => presentDataset(entry, p.includeTensor));
+        const category = p.category === undefined ? undefined : String(p.category);
+        if (category !== undefined && !KERNEL_DATASET_CATEGORY_SET.has(category)) {
+          throw GatewayError.invalidParams(`未知数据集分类: ${category}`);
         }
-        return datasetStoreFor()
-          .listEntries()
+        const items = datasetStoreFor()
+          .listEntries(category)
           .map((entry) => presentDataset(entry, p.includeTensor));
+        if (p.includeVirtual === true && (!category || category === 'tables' || category === 'graphs')) {
+          const {revision, vaultScope, datasets} = virtualDatasets();
+          for (const d of datasets) {
+            if (!category || category === d.category) items.push({...d, revision, vaultScope, readMethod: 'algorithm.dataset'});
+          }
+        }
+        return items;
       } catch (e) {
         throw mapDatasetError(e);
       }
@@ -1694,6 +1736,7 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
 
     read: async (p) => {
       const category = String(p.category ?? '');
+      if (isVirtualDatasetId(p.id)) return readVirtual(p);
       if (!KERNEL_DATASET_CATEGORY_SET.has(category)) {
         throw GatewayError.invalidParams(`未知数据集分类: ${category}`);
       }
@@ -1711,6 +1754,7 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
 
     get: async (p) => {
       const category = String(p.category ?? '');
+      if (isVirtualDatasetId(p.id)) return readVirtual(p);
       if (!KERNEL_DATASET_CATEGORY_SET.has(category)) {
         throw GatewayError.invalidParams(`未知数据集分类: ${category}`);
       }
@@ -1728,6 +1772,7 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
 
     save: async (p) => {
       const category = String(p.category ?? '');
+      if (isVirtualDatasetId(p.id)) throw GatewayError.invalidParams('题库索引为只读视图');
       if (!KERNEL_DATASET_CATEGORY_SET.has(category)) {
         throw GatewayError.invalidParams(`未知数据集分类: ${category}`);
       }
@@ -1748,6 +1793,7 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
 
     delete: async (p) => {
       const category = String(p.category ?? '');
+      if (isVirtualDatasetId(p.id)) throw GatewayError.invalidParams('题库索引为只读视图');
       if (!KERNEL_DATASET_CATEGORY_SET.has(category)) {
         throw GatewayError.invalidParams(`未知数据集分类: ${category}`);
       }

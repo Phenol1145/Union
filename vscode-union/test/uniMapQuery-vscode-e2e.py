@@ -221,6 +221,27 @@ async (site,phase) => {
     check(get('.qr-list').innerText.includes(site==='leetcode'?'Two Sum':'Watermelon'),'title')
     check(get('.query-panel a')?.href.includes(site),'source link')
     check(count('.qr-list>li')===1,'listing count')
+    if(phase==='reopen' && site==='luogu'){
+      // Demo topics are intentionally unqualified. None proves a specific method.
+      const node=label=>[...document.querySelectorAll('.mindmap-canvas .node')].find(
+        el=>!el.querySelector('.query-panel')&&el.textContent.includes(label))
+      const expand=async label=>{
+        const button=node(label)?.querySelector('.expand-btn')
+        check(button,'missing folded group '+label)
+        button.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}))
+        await delay(120)
+      }
+      await click('.query-outline')
+      check(!get('.query-panel') && node('全部题目 · 1') && node('基础算法问题 · 0'),'outline')
+      await expand('待分类 · 1')
+      await expand('其他线索 · 1')
+      await find('.qr-list')
+      check(get('.qr-list').innerText.includes('待分类'),'classification')
+      await click('.query-edit')
+      check(get('.qp-category').value==='unclassified' && get('.qp-group').value==='other','branch filter')
+      await click('.qp-confirm')
+      await find('.qr-branch')
+    }
   }else if(site==='network')check(list.innerText.includes('Alpha')&&!list.innerText.includes('Excluded'),'lost filter')
   else if(site==='newgraph')check(count('.qr-list>li')===3&&list.innerText.includes('Alpha'),'lost graph')
   else check(list.innerText.includes('Sample'),'lost table')

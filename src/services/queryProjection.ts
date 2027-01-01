@@ -1,5 +1,6 @@
 import type { GraphDataset, NodeData, TableCellType } from '@/types'
 import type { AlgorithmQueryResult } from './algorithmQuery'
+import { classifyProblem, problemClassLabels, problemGroupLabels } from '@uni/unimap-engine'
 import { parseGraphDefinition, type GraphDefinitionResult, type GvDomain } from './graphDefinition'
 
 export interface QueryResult {
@@ -7,6 +8,7 @@ export interface QueryResult {
     rows: {
         id: string
         cells: string[]
+        problemId?: string
         types?: (TableCellType | null)[]
         url?: string
         links?: {label:string; url:string}[]
@@ -170,7 +172,7 @@ function siteUrl(site: string, text: string) {
 }
 
 export function projectAlgorithms(input: AlgorithmQueryInput): QueryResult {
-    const out = empty(['题目','站点题号','主题','站内难度','赛事'])
+    const out = empty(['题目','站点题号','主题','站内难度','赛事','分类','算法依据'])
     const topics = new Set<string>()
     for (const problem of input.problems) {
         const id = key('problem',problem.id)
@@ -193,12 +195,16 @@ export function projectAlgorithms(input: AlgorithmQueryInput): QueryResult {
             if (url) links.push({label,url})
             return label
         })
+        const {category, group, algorithms} = classifyProblem(problem.topics.map(topic=>topic.id))
         const cells = [
             problem.title, labels.join('\n'), problem.topics.map(topic=>topic.name).join('、'),
             problem.listings.map(item=>item.difficulty ?? '—').join('\n'),
             problem.listings.map(item=>item.contest ?? '—').join('\n'),
+            problemClassLabels[category]+' · '+problemGroupLabels[group],
+            algorithms.length ? algorithms.length+' 种 · '+algorithms.join('、')
+                : category==='syntax' ? '语法标签' : '缺少明确的算法标签',
         ]
-        const row: QueryResult['rows'][number] = {id,cells}
+        const row: QueryResult['rows'][number] = {id,cells,problemId:problem.id}
         if (labels.length === 1 && links.length) row.url = links[0].url
         else if (links.length) row.links = links
         out.rows.push(row)

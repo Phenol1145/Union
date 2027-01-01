@@ -16,6 +16,7 @@ import { UNISTORAGE_EXCLUSIVE_DATASET_ALIAS } from '../../../vscode-unimaterials
 import { buildInspectorHtml } from '../../../vscode-unimaterials/src/inspectorHtml'
 import { createDatasetLogicalTree } from './unistorageLogicalTree.js'
 import { createDatasetTree } from './unistorageDatasets.js'
+import { isAlgorithmEntry, openAlgorithmDataset } from './unistorageAlgorithm.js'
 import { createStorageNav, datasetTarget, storageTabs } from './unistorageNav.js'
 import { BUILTIN_SYSTEM_TABLES, isSystemTableId } from '../../../vscode-unimaterials/src/systemTablesHelpers'
 import { InspectorHub } from '../../../vscode-unimaterials/src/inspectorHub'
@@ -146,7 +147,8 @@ export async function setup(api: SubpluginApi): Promise<void> {
         },
         (dataset, vfs) => openDynamics({ ...dataset, vfs, serverUrl: clientForTree().currentServerUrl }))
     if (logical) {
-        const drop = ui.bindDatasetDrop?.(logical.drop)
+        const drop = ui.bindDatasetDrop?.(async (source,target) =>
+            isAlgorithmEntry(source) || isAlgorithmEntry(target) ? {ok:false,reason:'READ_ONLY'} : logical.drop(source,target))
         if (drop) api.registerDisposable(drop)
         api.registerDisposable({ dispose: () => logical.clear() })
     }
@@ -250,7 +252,12 @@ export async function setup(api: SubpluginApi): Promise<void> {
         },
         'unistorage.setServerUrl': () => code?.commands.executeCommand('workbench.action.openSettings', 'unistorage.serverUrl'),
         'unistorage.focusBottomInspector': () => code?.commands.executeCommand('unistorage.bottomInspector.focus'),
-        'unistorage.openDataset': (arg?: unknown) => editDataset('unistorage.openDataset', arg),
+        'unistorage.openDataset': async (arg?: unknown) => {
+            if (!isAlgorithmEntry(arg)) return editDataset('unistorage.openDataset', arg)
+            const result = await openAlgorithmDataset(arg, ui, clientForTree, openPanels, () => disposed)
+            if (!result.ok && !disposed) void code?.window.showWarningMessage('题库已变更，请刷新侧栏后重新打开。')
+            return result
+        },
         'unistorage.newDataset': (arg?: unknown) => editDataset('unistorage.newDataset', arg),
         'unistorage.renameDatasetItem': (arg?: unknown) => editDataset('unistorage.renameDatasetItem', arg),
         'unistorage.openQueryConsole': async () => {
@@ -307,7 +314,9 @@ export async function setup(api: SubpluginApi): Promise<void> {
         specificHandlers[id] = async (arg?: unknown) => {
             await restoreDatasetView()
             if (!logical?.active()) return { ok: false, reason: 'NO_LOGICAL_VIEW' }
-            return logical.run(id, arg ?? (useSelection.has(id) ? ui.selectedTreeItem?.('unistorage.datasets') : undefined))
+            const target = arg ?? (useSelection.has(id) ? ui.selectedTreeItem?.('unistorage.datasets') : undefined)
+            if (isAlgorithmEntry(target)) return { ok:false, reason:'READ_ONLY' }
+            return logical.run(id, target)
         }
     }
     const physicalCommands = new Set(['unistorage.openDataset', 'unistorage.newDataset',
@@ -320,6 +329,9 @@ export async function setup(api: SubpluginApi): Promise<void> {
                 return { ok:false, moduleId, commandId:cmdId, reason:'UNSUPPORTED_COMMAND' }
             }
             try {
+                if (cmdId !== 'unistorage.openDataset' && isAlgorithmEntry(args[0])) {
+                    return { ok:false, reason:'READ_ONLY' }
+                }
                 if (physicalCommands.has(cmdId) && (isLogicalRow(args[0]) || logical?.active() &&
                     (cmdId === 'unistorage.deleteDatasetItem' || cmdId === 'unistorage.renameDatasetItem'))) {
                     void code?.window.showWarningMessage('要修改原件，请先切回原件列表。')
@@ -456,7 +468,7 @@ export async function setup(api: SubpluginApi): Promise<void> {
             api.registerContribution('view', viewId, async (parent?: unknown) => {
                 if (viewId !== 'unistorage.datasets') return nav?.children(parent) ?? []
                 await restoreDatasetView()
-                if (logical?.active()) return logical.children(parent)
+                if (logical?.active()) return datasets?.logicalChildren(logical, parent) ?? []
                 return isLogicalRow(parent) ? [] : datasets?.children(parent) ?? []
             })
         }

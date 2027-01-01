@@ -8,6 +8,7 @@
  * - codec    .um / .olook 文件编解码
  */
 export * from './model/index.js'
+export * from './model/problemOutline.js'
 export * from './layout/index.js'
 export * from './geometry/index.js'
 export * from './codec/index.js'

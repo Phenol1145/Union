@@ -96,6 +96,18 @@ describe('query result projections', () => {
         expect(projectGraph(source,{graphId:'g',definition:'domain: {props: {file: b}}'}).rows).toHaveLength(3)
     })
 
+    it('shows the stable problem and method evidence, independent of general topic count', () => {
+        const p = {id:'source:1',title:'题目',listings:[],topics:[
+            'codeforces:dp','leetcode:dynamic-programming','leetcode:binary-search','leetcode:array'
+        ].map(id=>({id,name:id}))}
+        const out = projectAlgorithms({revision:1,problems:[p]})
+        expect(out.rows[0].problemId).toBe(p.id)
+        expect(out.rows[0].cells[5]).toContain('高阶算法问题')
+        expect(out.rows[0].cells[6]).toMatch(/^2 种/)
+        expect(out.rows[0].cells[6]).toContain('动态规划')
+        expect(out.rows[0].cells[6]).toContain('二分')
+    })
+
     it('groups a problem once, retains its separate listings, site URLs, topics and missing difficulty', () => {
         const topic = {id:'same',name:'数论'}
         const p = {id:'same',title:'同名',topics:[topic],listings:[

@@ -3,12 +3,42 @@ import type * as vscode from 'vscode'
 import { CATEGORY_CONFIG, extractDatasetId } from '../../../vscode-unimaterials/src/datasets/datasetModel'
 import { listVisibleDatasets } from '../../../vscode-unimaterials/src/datasets/legacyVaultIndex.js'
 import { BUILTIN_SYSTEM_TABLES, getDatasetFileExtension } from '../../../vscode-unimaterials/src/systemTablesHelpers'
+import { algorithmCatalog, isAlgorithmEntry } from './unistorageAlgorithm.js'
+import type { createDatasetLogicalTree } from './unistorageLogicalTree.js'
 
 type Category = 'tables' | 'graphs'
 
 /** Listing is lazy and read-only. Tree IDs are distinct from the dataset IDs used by the editor. */
 export function createDatasetTree(code: typeof import('vscode'), client: () => GatewayRemoteClient) {
     const state = code.TreeItemCollapsibleState
+    // These entries never acquire the resourceId or context menu of an editable file.
+    const folders = new WeakMap<object, { scope:string; logical:boolean; items:vscode.TreeItem[] }>()
+    async function catalogFolder(category?: Category, scope?: string) {
+        const remote = client()
+        const endpoint = remote.currentServerUrl
+        const catalog = await algorithmCatalog(remote).catch(() => undefined)
+        if (!catalog || (scope && scope !== catalog.vaultScope) || remote.currentServerUrl !== endpoint) return
+        const key = 'unistorage.algorithm:' + catalog.vaultScope + ':' + (category ?? 'all-files')
+        const items = catalog.datasets.filter(d => !category || d.category === category).map(d => {
+            const row = new code.TreeItem(d.name, state.None)
+            row.id = key + ':' + d.id
+            row.contextValue = 'unistorage.algorithmDataset'
+            row.iconPath = new code.ThemeIcon(d.category === 'graphs' ? 'type-hierarchy' : 'table')
+            row.description = String(d.count) + (d.category === 'graphs' ? ' 题' : ' 项')
+            row.tooltip = (d.category === 'graphs' ? 'GraphDB' : 'TensorDB') + ' · 只读 · v' + catalog.revision
+            const ref = { kind:'algorithmDataset', id:d.id, scope:catalog.vaultScope }
+            row.command = { command:'unistorage.openDataset', title:'查看题库', arguments:[ref] }
+            return Object.assign(row, {kind:ref.kind, datasetId:d.id, scope:ref.scope})
+        })
+        if (!items.length) return
+        const folder = new code.TreeItem('算法题库', state.Collapsed)
+        folder.id = key
+        folder.contextValue = 'unistorage.algorithmFolder'
+        folder.iconPath = new code.ThemeIcon('library')
+        folder.description = category === 'graphs' ? 'GraphDB' : category === 'tables' ? 'TensorDB' : 'GraphDB · TensorDB'
+        folders.set(folder, { scope:catalog.vaultScope, logical:!category, items })
+        return Object.assign(folder, { kind:'algorithmFolder' })
+    }
 
     function categoryNode(category: Category) {
         const meta = CATEGORY_CONFIG[category]
@@ -68,20 +98,40 @@ export function createDatasetTree(code: typeof import('vscode'), client: () => G
             retry.command = { command: 'unistorage.refreshDatasets', title: '刷新数据集' }
             return [retry]
         }
-        if (rows.length) return rows
+        const folder = await catalogFolder(category)
+        if (folder) rows.unshift(folder)
+        if (seen.size) return rows
         const create = new code.TreeItem('新建' + kind + '…', state.None)
         create.iconPath = new code.ThemeIcon('add')
         create.command = { command: 'unistorage.newDataset', title: '新建' + kind, arguments: [{ category }] }
-        return [create]
+        return [...rows,create]
     }
 
     async function children(raw?: unknown): Promise<vscode.TreeItem[]> {
         if (raw == null) return roots()
+        const folder = folders.get(raw)
+        if (folder && !folder.logical) return folder.items
         const { kind, category } = raw as { kind?: string; category?: string }
         if (kind === 'systemTablesGroup') return systemTables()
         if (kind === 'category' && (category === 'tables' || category === 'graphs')) return datasets(category)
         return []
     }
 
-    return { children }
+    async function logicalChildren(logical: ReturnType<typeof createDatasetLogicalTree>, parent?: unknown) {
+        const active = logical.selected()
+        if (isAlgorithmEntry(parent)) {
+            const folder = folders.get(parent as object)
+            return folder?.logical && active?.viewId === 'all-files' && active.scope === folder.scope && logical.connected()
+                ? folder.items : []
+        }
+        const rows = await logical.children(parent)
+        if (parent != null || active?.viewId !== 'all-files' || !logical.connected()) return rows
+        const folder = await catalogFolder(undefined, active.scope)
+        const now = logical.selected()
+        if (now?.viewId !== active.viewId || now.scope !== active.scope || !logical.connected()) return []
+        if (folder) rows.splice(1, 0, folder)
+        return rows
+    }
+
+    return { children, logicalChildren }
 }

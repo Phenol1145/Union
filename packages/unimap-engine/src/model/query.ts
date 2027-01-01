@@ -1,8 +1,12 @@
 import type { MindMapNode, NodeData } from './index.js'
+import { isProblemGroup, problemClassLabels, type ProblemClass } from './problemClassification.js'
 
 export type QueryView = 'table' | 'list' | 'graph'
 export interface AlgorithmQueryFilter {
     site?: 'codeforces' | 'luogu' | 'leetcode'
+    category?: ProblemClass
+    group?: string
+    problemId?: string
     topicId?: string
     difficulty?: number | string
     contest?: string
@@ -35,6 +39,11 @@ export function isAlgorithmQueryFilter(value: unknown): value is AlgorithmQueryF
       case 'site':
         if (item !== 'codeforces' && item !== 'leetcode' && item !== 'luogu') return false
         break
+      case 'category':
+        if (typeof item !== 'string' || !Object.prototype.hasOwnProperty.call(problemClassLabels,item)) return false
+        break
+      case 'problemId':
+      case 'group':
       case 'topicId':
       case 'contest':
         if (!id(item)) return false
@@ -46,6 +55,7 @@ export function isAlgorithmQueryFilter(value: unknown): value is AlgorithmQueryF
     }
   }
   const has = (key:string) => Object.prototype.hasOwnProperty.call(filter,key)
+  if (has('group') && (!has('category') || !isProblemGroup(filter.category,filter.group))) return false
   return has('site') || (!has('contest') && !has('difficulty'))
 }
 

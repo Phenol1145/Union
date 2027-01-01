@@ -23,6 +23,18 @@
               <option value="luogu">洛谷</option>
             </select>
           </label>
+          <label>问题分类
+            <select v-model="category" class="qp-category" @change="group=''">
+              <option value="">全部分类</option>
+              <option v-for="(name,id) in problemClassLabels" :key="id" :value="id">{{ name }}</option>
+            </select>
+          </label>
+          <label v-if="category">分组
+            <select v-model="group" class="qp-group">
+              <option value="">全部分组</option>
+              <option v-for="id in problemGroupsByClass[category]" :key="id" :value="id">{{ problemGroupLabels[id] }}</option>
+            </select>
+          </label>
           <label>主题 ID<input v-model.trim="topic" class="qp-topic" placeholder="不限，例如 math"></label>
           <label v-if="site">赛事 ID<input v-model.trim="contest" placeholder="不限"></label>
           <label v-if="site">站内难度
@@ -35,7 +47,7 @@
           </label>
         </template>
         <div class="qp-mode">显示方式 <QuerySwitcher :view="view" @change="view=$event"/></div>
-        <p v-if="source === 'algorithms'">查询当前资料库中已收录的题目。切换显示方式会保留相同的筛选条件。</p>
+        <p v-if="source === 'algorithms'">按明确标签合并同类算法。识别到一种归为基础，两种及以上归为高阶。其余按语法标签或待分类收录。</p>
         <p v-else>{{ source === 'table' ? '下一步选择数据集和行列范围。' : '下一步选择图谱，关系图保留动力学编辑功能。' }}</p>
         <p v-if="!valid" role="alert">请检查条件，数值难度必须是非负安全整数。</p>
         <footer>
@@ -50,6 +62,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { isAlgorithmQueryFilter, type AlgorithmQueryFilter, type NodeQuery, type QueryView } from '@uni/unimap-engine'
+import { problemClassLabels, problemGroupsByClass, problemGroupLabels, type ProblemClass } from '@uni/unimap-engine'
 import { beginSession, endSession, isImeComposing } from '@/services/editSession'
 import QuerySwitcher from './QuerySwitcher.vue'
 
@@ -58,12 +71,17 @@ const emit = defineEmits<{close:[]; confirm:[query:NodeQuery]}>()
 const source = ref<'algorithms'|'table'|'graph'>('algorithms')
 const view = ref<QueryView>(props.initial?.view ?? 'table')
 const initialFilter = props.initial?.filter
+const category = ref<ProblemClass|''>(initialFilter?.category ?? '')
+const group = ref(initialFilter?.group ?? '')
 const site = ref<AlgorithmQueryFilter['site']|''>(initialFilter?.site ?? '')
 const topic = ref(initialFilter?.topicId ?? '')
 const contest = ref(initialFilter?.contest ?? '')
 const numeric = ref(typeof initialFilter?.difficulty === 'number')
 const difficulty = ref(String(initialFilter?.difficulty ?? ''))
 const filter = computed(() => ({
+  ...(initialFilter?.problemId && {problemId:initialFilter.problemId}),
+  ...(category.value && {category:category.value}),
+  ...(category.value && group.value && {group:group.value}),
   ...(site.value && {site:site.value}),
   ...(topic.value && {topicId:topic.value}),
   ...(site.value && contest.value && {contest:contest.value}),

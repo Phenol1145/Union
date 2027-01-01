@@ -129,6 +129,8 @@
               :x="-node.width / 2" :y="-node.height / 2" :width="node.width" :height="node.height"
             >
               <QueryPanel :key="JSON.stringify([mapStore.document.id,node.id])" :node="node.node"
+                :can-outline="node.node.parentId===mapStore.document.root.id"
+                @branch="attachProblem(node.node,$event)" @outline="expandSite(node.node,$event)"
                 @change="switchQuery(node.id,$event)" @edit="openNodeEditOrPicker(node.node)" />
             </foreignObject>
 
@@ -1738,6 +1740,38 @@ function handleNodeClick(node: LayoutNode, event: MouseEvent) {
 // The same selector is reused across presentations. Native modes retain their editors.
 const queryPicker = ref<null | {target:string; initial?:Extract<NodeQuery,{source:'algorithms'}>}>(null)
 type SourcePicker = {mode:'insert';relation:'sibling'|'child';view?:QueryView;target?:string} | {mode:'edit';nodeId:string}
+
+function attachProblem(parent:MindMapNode,branch:MindMapNode) {
+  const detail = nodeQuery(branch.children[0])
+  if (detail?.source!=='algorithms' || !detail.filter.problemId) return
+  editSession.commitSession()
+  const existing = parent.children.find(child=>child.children.some(leaf=>{
+    const q = nodeQuery(leaf)
+    return q?.source==='algorithms' && q.filter.problemId===detail.filter.problemId
+  }))
+  if (existing) {
+    if (!parent.isExpanded) mapStore.toggleExpand(parent.id)
+    mapStore.selectNode(existing.id)
+    setKeymapMessage('已定位到已有的题目分支')
+  } else {
+    mapStore.pasteNodeData(parent.id,branch)
+    setKeymapMessage('已添加题目分支，展开可查看原题与分类')
+  }
+  svgRef.value?.focus({preventScroll:true})
+}
+
+function expandSite(source:MindMapNode,branches:MindMapNode[]) {
+  const root = mapStore.document.root
+  const index = root.children.findIndex(child=>child.id===source.id)
+  if (index<0) return
+  editSession.commitSession()
+  mapStore.recordHistory()
+  root.children.splice(index,1,...branches)
+  mapStore.document.updatedAt = Date.now()
+  mapStore.selectNode(root.id)
+  setKeymapMessage('已按标签生成分类，原查询保留在全部题目下')
+  svgRef.value?.focus({preventScroll:true})
+}
 
 function switchQuery(id:string,view:QueryView) {
   const node = mapStore.findNode(id)
