@@ -30,6 +30,10 @@ export class StatsPanel {
             count: 0,
         })),
     }
+    public dispose(): void {
+        if (!this.disposed) this.panel.dispose()
+    }
+
     private disposed = false
 
     public static async open(options: StatsOpenOptions = {}): Promise<StatsPanel | null> {

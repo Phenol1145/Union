@@ -45,15 +45,30 @@ interface EventSubscription {
 
 let client: GatewayRemoteClient | null = null
 const eventSubscriptions = new Set<EventSubscription>()
+let localOwnerToken: ((httpBase: string) => string | undefined) | undefined
+
+/** The single host supplies its endpoint-bound resolver, never a cached credential. */
+export function bindLocalOwner(resolver: typeof localOwnerToken): void {
+    localOwnerToken = resolver
+}
 
 export function gatewayClient(): GatewayRemoteClient {
     if (!client) {
         client = new GatewayRemoteClient({
             serverUrl: serverUrlFromConfig(),
+            localOwnerToken,
             client: CLIENT_ID,
         })
     }
     return client
+}
+
+export function disposeGatewayClient(): void {
+    localOwnerToken = undefined
+    for (const sub of eventSubscriptions) sub.unsub?.()
+    eventSubscriptions.clear()
+    client?.dispose()
+    client = null
 }
 
 export function resetGatewayClient(): GatewayRemoteClient {

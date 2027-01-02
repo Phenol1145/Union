@@ -61,6 +61,10 @@ export class BrowserPanel {
     private editor: BrowserEditorState | null = null
     private message = ''
     private pendingTemplateStudio = false
+    public dispose(): void {
+        if (!this.disposed) this.panel.dispose()
+    }
+
     private disposed = false
     private unregisterStripActions: (() => void) | null = null
 

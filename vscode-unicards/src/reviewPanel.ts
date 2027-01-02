@@ -55,6 +55,10 @@ export class ReviewPanel {
     private models: CardsNoteType[] = []
     private canUndo = false
     private message = ''
+    public dispose(): void {
+        if (!this.disposed) this.panel.dispose()
+    }
+
     private disposed = false
     private session: ReviewSessionState = freshSession()
     private lastAction: LastAction | null = null

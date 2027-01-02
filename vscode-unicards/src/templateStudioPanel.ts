@@ -43,6 +43,10 @@ export class TemplateStudioPanel {
     private isNew = false
     private fallback = false
     private statusMessage = ''
+    public dispose(): void {
+        if (!this.disposed) this.panel.dispose()
+    }
+
     private disposed = false
 
     public static async open(options: OpenTemplateStudioOptions = {}): Promise<TemplateStudioPanel> {

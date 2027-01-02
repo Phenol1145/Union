@@ -25,6 +25,8 @@ import {
 } from './folderMountPicker'
 import {
     CLIENT_ID,
+    bindLocalOwner,
+    disposeGatewayClient,
     gatewayClient,
     gatewayErrorMessage,
     onGatewayEvent,
@@ -60,20 +62,23 @@ function scheduleTreeRefresh(): void {
 // ---------- 服务端连通性状态栏 ----------
 
 async function refreshServerStatus(silent = false): Promise<void> {
-    if (!serverStatusItem) return
+    const status = serverStatusItem
+    if (!status) return
     try {
         const summary = await pingServer()
-        serverStatusItem.text = `$(layout) UniAnki · ${summary.vaultName}`
-        serverStatusItem.tooltip = `UniGateway 已连接\n地址：${summary.serverUrl}\nVault：${summary.vaultRoot}\n客户端：${CLIENT_ID}`
-        serverStatusItem.backgroundColor = undefined
-        serverStatusItem.command = 'unianki.checkServer'
+        if (serverStatusItem !== status) return
+        status.text = `$(layout) UniAnki · ${summary.vaultName}`
+        status.tooltip = `UniGateway 已连接\n地址：${summary.serverUrl}\nVault：${summary.vaultRoot}\n客户端：${CLIENT_ID}`
+        status.backgroundColor = undefined
+        status.command = 'unianki.checkServer'
         decksViewRef?.refresh()
         templatesViewRef?.refresh()
     } catch (err) {
-        serverStatusItem.text = '$(plug) UniAnki Server 离线'
-        serverStatusItem.tooltip = `无法连接 UniGateway（${gatewayClient().currentServerUrl}）\n${gatewayErrorMessage(err)}\n可先执行 uni server start 启动本地实例，或配置远端地址\n点击重连服务端`
-        serverStatusItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground')
-        serverStatusItem.command = 'unianki.checkServer'
+        if (serverStatusItem !== status) return
+        status.text = '$(plug) UniAnki Server 离线'
+        status.tooltip = `无法连接 UniGateway（${gatewayClient().currentServerUrl}）\n${gatewayErrorMessage(err)}\n可先执行 uni server start 启动本地实例，或配置远端地址\n点击重连服务端`
+        status.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground')
+        status.command = 'unianki.checkServer'
         if (!silent) {
             void vscode.window.showWarningMessage(
                 `UniAnki：无法连接 UniGateway（${gatewayClient().currentServerUrl}）。可先执行 uni server start，或配置远端地址。`,
@@ -385,8 +390,8 @@ async function setServerUrlCommand(): Promise<void> {
  * - 已安装 UniStorage（union.unistorage / union.unimaterials）：提供「挂载 UniStorage 受管文件夹」与「挂载外部文件夹」
  * - 未安装 UniStorage：仅提供「挂载外部文件夹」（不给出第一个选项）
  */
-async function selectWorkingDirCommand(): Promise<void> {
-    const hasUniStorage = isUniStorageInstalled(id => vscode.extensions.getExtension(id))
+async function selectWorkingDirCommand(available?: () => Promise<boolean>): Promise<void> {
+    const hasUniStorage = available ? await available() : isUniStorageInstalled(id => vscode.extensions.getExtension(id))
     const modeItems = buildFolderMountModeItems(hasUniStorage)
     const pickedMode = await vscode.window.showQuickPick<FolderMountModeItem>(modeItems, {
         title: 'UniAnki: 挂载 / 切换工作目录',
@@ -549,115 +554,136 @@ async function deleteTemplateOrPresetCommand(node?: TemplateTreeNode): Promise<v
 
 // ---------- 激活入口 ----------
 
+/** Both hosts use the same panels and Gateway. Only the owner registers VS Code contributions. */
+export interface AnkiWorkbenchHost {
+    registerTree<T extends object>(id: string, provider: vscode.TreeDataProvider<T>): void
+    registerStrip(id: string, provider: CardStripViewProvider): void
+    registerCommand<T>(id: string, run: (arg: T) => unknown): void
+    addDisposable(disposable: vscode.Disposable): void
+    hasStorage?: () => Promise<boolean>
+    localOwnerToken?: (httpBase: string) => string | undefined
+}
+
 export function activate(context: vscode.ExtensionContext): void {
+    const addDisposable = (d: vscode.Disposable) => { context.subscriptions.push(d) }
+    mountAnkiWorkbench({
+        addDisposable,
+        registerTree: (id, provider) => addDisposable(vscode.window.createTreeView(id, {
+            treeDataProvider: provider, showCollapseAll: id === 'unianki.decks',
+        })),
+        registerStrip: (id, provider) => addDisposable(vscode.window.registerWebviewViewProvider(id, provider, {
+            webviewOptions: { retainContextWhenHidden: true },
+        })),
+        registerCommand: (id, handler) => addDisposable(vscode.commands.registerCommand(id, handler)),
+    })
+}
+
+export function mountAnkiWorkbench(host: AnkiWorkbenchHost): void {
+    bindLocalOwner(host.localOwnerToken)
     decksViewRef = new DecksView()
     templatesViewRef = new TemplatesTreeView()
     cardStripProviderRef = new CardStripViewProvider()
-
-    const treeView = vscode.window.createTreeView('unianki.decks', {
-        treeDataProvider: decksViewRef,
-        showCollapseAll: true,
-    })
-
-    const templatesTreeView = vscode.window.createTreeView('unianki.templates', {
-        treeDataProvider: templatesViewRef,
-        showCollapseAll: false,
-    })
+    host.registerTree('unianki.decks', decksViewRef)
+    host.registerTree('unianki.templates', templatesViewRef)
+    host.addDisposable(cardStripProviderRef)
+    host.registerStrip(CardStripViewProvider.viewId, cardStripProviderRef)
 
     serverStatusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 90)
     serverStatusItem.name = 'UniAnki Server'
     serverStatusItem.text = '$(layout) UniAnki'
     serverStatusItem.show()
 
-    const broadcastWatcher = startCardsBroadcastWatcher()
+    host.addDisposable(serverStatusItem)
+    host.addDisposable(startCardsBroadcastWatcher())
 
-    context.subscriptions.push(
-        treeView,
-        templatesTreeView,
-        cardStripProviderRef,
-        vscode.window.registerWebviewViewProvider(CardStripViewProvider.viewId, cardStripProviderRef, {
-            webviewOptions: { retainContextWhenHidden: true },
-        }),
-        serverStatusItem,
-        broadcastWatcher,
-        vscode.commands.registerCommand('unianki.reviewDeck', (node?: NodeLike) => void reviewDeckCommand(node)),
-        vscode.commands.registerCommand('unianki.createDeck', () => void createDeckCommand()),
-        vscode.commands.registerCommand('unianki.createSubDeck', (node?: DeckNode) => void createDeckCommand(node)),
-        vscode.commands.registerCommand('unianki.deleteDeck', (node?: DeckNode) => void deleteDeckCommand(node)),
-        vscode.commands.registerCommand('unianki.createLecture', (node?: DeckNode) => void createDeckCommand(node)),
-        vscode.commands.registerCommand('unianki.deleteLecture', (node?: DeckNode) => void deleteDeckCommand(node)),
-        vscode.commands.registerCommand('unianki.newNote', (node?: DeckNode) => void newNoteCommand(node)),
-        vscode.commands.registerCommand('unianki.openBrowser', () => void BrowserPanel.open()),
-        vscode.commands.registerCommand('unianki.openEditMode', (node?: NodeLike) => void openEditModeCommand(node)),
-        vscode.commands.registerCommand('unianki.openStats', () => void StatsPanel.open()),
-        vscode.commands.registerCommand('unianki.openTemplateStudio', (opts?: OpenTemplateStudioOptions) =>
-            void TemplateStudioPanel.open(opts ?? { kind: 'uat' }),
-        ),
-        vscode.commands.registerCommand('unianki.manageTemplates', () =>
-            void TemplateStudioPanel.open({ kind: 'uat' }),
-        ),
-        vscode.commands.registerCommand('unianki.templates.create', () =>
-            void TemplateStudioPanel.open({ kind: 'uat', createNew: true }),
-        ),
-        vscode.commands.registerCommand('unianki.presets.create', () =>
-            void TemplateStudioPanel.open({ kind: 'uap', createNew: true }),
-        ),
-        vscode.commands.registerCommand('unianki.templates.importFromUnidit', () =>
-            void importFromUniditCommand(),
-        ),
-        vscode.commands.registerCommand('unianki.templates.refresh', () => {
-            templatesViewRef?.refresh()
-        }),
-        vscode.commands.registerCommand('unianki.templates.openEditor', (node?: TemplateTreeNode) => {
-            if (node && node.kind !== 'group') {
-                void TemplateStudioPanel.open({ kind: node.kind, id: node.artifact.id })
-            } else {
-                void TemplateStudioPanel.open({ kind: 'uat' })
-            }
-        }),
-        vscode.commands.registerCommand('unianki.templates.extractToUnidit', (node?: TemplateTreeNode) =>
-            void extractTemplateToUniditCommand(node),
-        ),
-        vscode.commands.registerCommand('unianki.templates.openSource', (node?: TemplateTreeNode) =>
-            void openTemplateSourceCommand(node),
-        ),
-        vscode.commands.registerCommand('unianki.templates.deleteItem', (node?: TemplateTreeNode) =>
-            void deleteTemplateOrPresetCommand(node),
-        ),
-        vscode.commands.registerCommand('unianki.focusCardStrip', () => void vscode.commands.executeCommand('unianki.bottomCards.focus')),
-        vscode.commands.registerCommand('unianki.prevCard', () => void CardStripHub.getInstance().stepCard(-1)),
-        vscode.commands.registerCommand('unianki.nextCard', () => void CardStripHub.getInstance().stepCard(1)),
-        vscode.commands.registerCommand('unianki.inspectCardLineage', (arg?: string | LineageInspectTarget) => void inspectCardLineage(arg)),
-        vscode.commands.registerCommand('unianki.seedDemo', () => void seedDemoCommand()),
-        vscode.commands.registerCommand('unianki.importApkg', () => void importApkgCommand()),
-        vscode.commands.registerCommand('unianki.exportApkg', (node?: DeckNode) => void exportApkgCommand(node)),
-        vscode.commands.registerCommand('unianki.backendInfo', () => void backendInfoCommand()),
-        vscode.commands.registerCommand('unianki.refresh', () => {
-            decksViewRef?.refresh()
-            templatesViewRef?.refresh()
-            if (!BrowserPanel.current) void cardStripProviderRef?.refreshFromGateway()
-        }),
-        vscode.commands.registerCommand('unianki.checkServer', () => void refreshServerStatus()),
-        vscode.commands.registerCommand('unianki.setServerUrl', () => void setServerUrlCommand()),
-        vscode.commands.registerCommand('unianki.selectWorkingDir', () => void selectWorkingDirCommand()),
-        vscode.workspace.onDidChangeConfiguration(e => {
-            if (
-                e.affectsConfiguration('unianki.serverUrl') ||
-                e.affectsConfiguration('unicards.serverUrl') ||
-                e.affectsConfiguration('unimap.serverUrl')
-            ) {
-                resetGatewayClient()
-                void refreshServerStatus(true)
-            }
-            if (e.affectsConfiguration('unianki.workingDir')) {
-                templatesViewRef?.refresh()
-            }
-        }),
-        new vscode.Disposable(() => {
-            if (treeRefreshTimer) clearTimeout(treeRefreshTimer)
-            treeRefreshTimer = null
-        }),
+    host.registerCommand('unianki.reviewDeck', (node?: NodeLike) => reviewDeckCommand(node))
+    host.registerCommand('unianki.createDeck', () => createDeckCommand())
+    host.registerCommand('unianki.createSubDeck', (node?: DeckNode) => createDeckCommand(node))
+    host.registerCommand('unianki.deleteDeck', (node?: DeckNode) => deleteDeckCommand(node))
+    host.registerCommand('unianki.createLecture', (node?: DeckNode) => createDeckCommand(node))
+    host.registerCommand('unianki.deleteLecture', (node?: DeckNode) => deleteDeckCommand(node))
+    host.registerCommand('unianki.newNote', (node?: DeckNode) => newNoteCommand(node))
+    host.registerCommand('unianki.openBrowser', () => BrowserPanel.open())
+    host.registerCommand('unianki.openEditMode', (node?: NodeLike) => openEditModeCommand(node))
+    host.registerCommand('unianki.openStats', () => StatsPanel.open())
+    host.registerCommand('unianki.openTemplateStudio', (opts?: OpenTemplateStudioOptions) =>
+        TemplateStudioPanel.open(opts ?? { kind: 'uat' }),
     )
+    host.registerCommand('unianki.manageTemplates', () =>
+        TemplateStudioPanel.open({ kind: 'uat' }),
+    )
+    host.registerCommand('unianki.templates.create', () =>
+        TemplateStudioPanel.open({ kind: 'uat', createNew: true }),
+    )
+    host.registerCommand('unianki.presets.create', () =>
+        TemplateStudioPanel.open({ kind: 'uap', createNew: true }),
+    )
+    host.registerCommand('unianki.templates.importFromUnidit', () =>
+        importFromUniditCommand(),
+    )
+    host.registerCommand('unianki.templates.refresh', () => {
+        templatesViewRef?.refresh()
+    })
+    host.registerCommand('unianki.templates.openEditor', (node?: TemplateTreeNode) => {
+        if (node && node.kind !== 'group') {
+            return TemplateStudioPanel.open({ kind: node.kind, id: node.artifact.id })
+        } else {
+            return TemplateStudioPanel.open({ kind: 'uat' })
+        }
+    })
+    host.registerCommand('unianki.templates.extractToUnidit', (node?: TemplateTreeNode) =>
+        extractTemplateToUniditCommand(node),
+    )
+    host.registerCommand('unianki.templates.openSource', (node?: TemplateTreeNode) =>
+        openTemplateSourceCommand(node),
+    )
+    host.registerCommand('unianki.templates.deleteItem', (node?: TemplateTreeNode) =>
+        deleteTemplateOrPresetCommand(node),
+    )
+    host.registerCommand('unianki.focusCardStrip', () => vscode.commands.executeCommand('unianki.bottomCards.focus'))
+    host.registerCommand('unianki.prevCard', () => CardStripHub.getInstance().stepCard(-1))
+    host.registerCommand('unianki.nextCard', () => CardStripHub.getInstance().stepCard(1))
+    host.registerCommand('unianki.inspectCardLineage', (arg?: string | LineageInspectTarget) => inspectCardLineage(arg))
+    host.registerCommand('unianki.seedDemo', () => seedDemoCommand())
+    host.registerCommand('unianki.importApkg', () => importApkgCommand())
+    host.registerCommand('unianki.exportApkg', (node?: DeckNode) => exportApkgCommand(node))
+    host.registerCommand('unianki.backendInfo', () => backendInfoCommand())
+    host.registerCommand('unianki.refresh', () => {
+        decksViewRef?.refresh()
+        templatesViewRef?.refresh()
+        if (!BrowserPanel.current) void cardStripProviderRef?.refreshFromGateway()
+    })
+    host.registerCommand('unianki.checkServer', () => refreshServerStatus())
+    host.registerCommand('unianki.setServerUrl', () => setServerUrlCommand())
+    host.registerCommand('unianki.selectWorkingDir', () => selectWorkingDirCommand(host.hasStorage))
+    host.addDisposable(vscode.workspace.onDidChangeConfiguration(e => {
+        if (
+            e.affectsConfiguration('unianki.serverUrl') ||
+            e.affectsConfiguration('unicards.serverUrl') ||
+            e.affectsConfiguration('unimap.serverUrl')
+        ) {
+            resetGatewayClient()
+            void refreshServerStatus(true)
+        }
+        if (e.affectsConfiguration('unianki.workingDir')) {
+            templatesViewRef?.refresh()
+        }
+    }))
+    host.addDisposable(new vscode.Disposable(() => {
+        if (treeRefreshTimer) clearTimeout(treeRefreshTimer)
+        treeRefreshTimer = null
+        decksViewRef = null
+        templatesViewRef = null
+        cardStripProviderRef = null
+        serverStatusItem = null
+        BrowserPanel.current?.dispose()
+        ReviewPanel.current?.dispose()
+        TemplateStudioPanel.current?.dispose()
+        StatsPanel.current?.dispose()
+        CardStripHub.getInstance().reset()
+        disposeLineageOutput()
+        disposeGatewayClient()
+    }))
 
     void refreshServerStatus(true)
 }

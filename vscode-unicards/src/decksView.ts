@@ -71,13 +71,9 @@ export class DecksView implements vscode.TreeDataProvider<DeckNode> {
     public async getChildren(parent?: DeckNode): Promise<DeckNode[]> {
         if (parent) return parent.children
         if (this.tree) return this.tree
-        let lectures: LectureSummary[]
-        try {
-            lectures = await gatewayClient().cards.listLectures()
-        } catch {
-            this.tree = []
-            return []
-        }
+        // Propagate connection failures to the view. An offline result must not
+        // be cached as a successfully loaded empty library.
+        const lectures = await gatewayClient().cards.listLectures()
         this.tree = buildLectureTree(lectures)
         return this.tree
     }

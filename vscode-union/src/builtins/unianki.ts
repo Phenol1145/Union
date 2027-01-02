@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { SubpluginApi } from '@uni/subplugin-sdk'
+import { localOwnerToken } from '../../../vscode-unimaterials/src/datasets/localOwnerToken'
 import {
   BUILTIN_MODELS,
   DAY_MS,
@@ -49,6 +50,7 @@ const PAPERS_STATE_URI = 'union-state:///unipapers/store.json'
 const PAPERS_STATE_MODULE_SCOPE = 'union.unipapers:state'
 
 interface VscodeUiHostFacade {
+  refreshTreeView?(id: string): void
   getModuleMetadata(moduleId: string): {
     readonly registry: ManifestModuleRegistryEntry
     readonly viewTypes: Readonly<Record<string, 'tree' | 'webview'>>
@@ -924,6 +926,202 @@ export async function setup(api: SubpluginApi): Promise<void> {
     cardStripView = null
   })
 
+  // ---------- Languages ----------
+  api.registerContribution('language', 'unianki-template', (docUri?: unknown) => ({
+    ok: true,
+    moduleId,
+    languageId: 'unianki-template',
+    uri: typeof docUri === 'string' ? docUri : null,
+  }))
+
+  api.registerContribution('language', 'unianki-preset', (docUri?: unknown) => ({
+    ok: true,
+    moduleId,
+    languageId: 'unianki-preset',
+    uri: typeof docUri === 'string' ? docUri : null,
+  }))
+
+  const selectWorkingDir = async (arg?: unknown) => {
+    const opts = (arg && typeof arg === 'object' ? arg : {}) as {
+      readonly mode?: 'unistorage' | 'external'
+      readonly path?: string
+    }
+    const avail = await checkUniStorageAvailability()
+    const modeItems = buildFolderMountModeItems(avail.available)
+
+    if (opts.mode === 'unistorage' || (!opts.mode && !opts.path)) {
+      const outcome = await resolveUniStorageMountQuery(avail, async () => {
+        if (customStorageFetcher) return customStorageFetcher()
+        return { mounts: [], zones: [] }
+      })
+      if (!outcome.ok) {
+        return {
+          ok: false,
+          moduleId,
+          errorCode: outcome.errorCode,
+          message: outcome.message,
+          fallbackMode: outcome.fallbackMode,
+          modeItems,
+        }
+      }
+      if (!opts.path) {
+        return {
+          ok: true,
+          moduleId,
+          mode: 'unistorage',
+          items: outcome.items,
+          modeItems,
+        }
+      }
+    }
+
+    if (opts.path) {
+      const wsId = getWorkspaceId()
+      const state = readStore(wsId)
+      const res = registerWorkingDirMount(state.mounts, opts.path)
+      state.mounts = res.mounts
+      state.workingDir = res.mount.description
+      persistStore(wsId)
+      return {
+        ok: true,
+        moduleId,
+        status: res.status,
+        deduplicated: res.deduplicated,
+        mount: res.mount,
+        workingDir: state.workingDir,
+        registerPayload: buildExternalMountRegisterPayload(res.mount.description, 'unianki'),
+        message: res.message,
+      }
+    }
+
+    return { ok: true, moduleId, availability: avail, modeItems }
+  }
+
+  // ---------- Programmatic / E2E Session Bridge ----------
+  api.registerContribution('event', 'unianki.session', async (rawReq?: unknown) => {
+    const req = (rawReq && typeof rawReq === 'object' ? rawReq : { action: 'getSnapshot' }) as Record<string, unknown>
+    const state = readStore()
+
+    switch (req.action) {
+      case 'generateCard': {
+        return generateCardFromSelection(req as unknown as GenerateCardFromPaperInput)
+      }
+      case 'reviewQueue': {
+        return getReviewQueue({
+          deckId: typeof req.deckId === 'string' ? req.deckId : undefined,
+          query: typeof req.query === 'string' ? req.query : undefined,
+          nowMs: typeof req.nowMs === 'number' ? req.nowMs : undefined,
+          limit: typeof req.limit === 'number' ? req.limit : undefined,
+        })
+      }
+      case 'answerCard': {
+        return reviewCard({
+          cardId: String(req.cardId ?? ''),
+          rating: Number(req.rating ?? 3) as ReviewRating,
+          nowMs: typeof req.nowMs === 'number' ? req.nowMs : undefined,
+        })
+      }
+      case 'undoReview': {
+        return undoReview()
+      }
+      case 'jumpToSource': {
+        return jumpBackToPaper(String(req.cardId ?? ''))
+      }
+      case 'listCards': {
+        return Object.freeze([...state.cards])
+      }
+      case 'listNotes': {
+        return Object.freeze([...state.notes])
+      }
+      case 'listProvenances': {
+        return Object.freeze([...state.provenances])
+      }
+      case 'setStorageProbe': {
+        if (typeof req.authorized === 'boolean') storageAuthorized = req.authorized
+        if (typeof req.fetcher === 'function') {
+          customStorageFetcher = req.fetcher as typeof customStorageFetcher
+        } else if (req.fetcher === null) {
+          customStorageFetcher = null
+        }
+        return { ok: true, storageAuthorized }
+      }
+      case 'checkUniStorage': {
+        return checkUniStorageAvailability()
+      }
+      case 'getSnapshot':
+      default: {
+        return {
+          moduleId,
+          workspaceId: getWorkspaceId(),
+          stats: getStats(),
+          decksCount: state.decks.length,
+          notesCount: state.notes.length,
+          cardsCount: state.cards.length,
+          provenancesCount: state.provenances.length,
+          workingDir: state.workingDir,
+          mountsCount: state.mounts.length,
+        }
+      }
+    }
+  })
+
+  if (vscodeApi?.window?.createWebviewPanel) {
+    // VS Code already owns the contribution IDs via the single host. Mount the
+    // same Gateway-backed workbench without activating a second extension.
+    const { mountAnkiWorkbench } = await import('../../../vscode-unicards/src/extension')
+    mountAnkiWorkbench({
+      localOwnerToken,
+      addDisposable: disposable => api.registerDisposable(disposable),
+      hasStorage: async () => (await checkUniStorageAvailability()).available,
+      registerTree<T extends object>(id: string, provider: import('vscode').TreeDataProvider<T>) {
+        const changed = provider.onDidChangeTreeData?.(() => ui.refreshTreeView?.(id))
+        if (changed) api.registerDisposable(changed)
+        api.registerContribution('view', id, async (parent?: unknown) => {
+          try {
+            const nodes = await provider.getChildren(parent as T | undefined)
+            return await Promise.all((nodes ?? []).map(async node => {
+              const row = await provider.getTreeItem(node)
+              // The host uses the item itself for getChildren and context menus.
+              // DeckNode.collapsibleState is a string, VS Code requires the numeric enum.
+              return Object.assign(row, node, { collapsibleState: row.collapsibleState })
+            }))
+          } catch {
+            const retry = new vscodeApi.TreeItem('读取失败，点击重新连接 UniGateway')
+            retry.command = { command: 'unianki.checkServer', title: '重新连接' }
+            return [retry]
+          }
+        })
+      },
+      registerStrip(id, provider) {
+        api.registerContribution('view', id, view => {
+          provider.resolveWebviewView(view as import('vscode').WebviewView)
+          return { ok: true, viewId: id, type: 'webview' }
+        })
+      },
+      registerCommand<T>(id: string, run: (arg: T) => unknown) {
+        api.registerContribution('command', id, async (arg?: unknown) => {
+          // Explicit inter-module calls retain their provenance and mount protocols.
+          if (id === 'unianki.newNote' && arg && typeof arg === 'object' && 'selection' in arg) {
+            return generateCardFromSelection(arg as GenerateCardFromPaperInput)
+          }
+          if (id === 'unianki.inspectCardLineage') {
+            const cardId = typeof arg === 'string' ? arg : arg && typeof arg === 'object' && 'cardId' in arg ? arg.cardId : undefined
+            if (typeof cardId === 'string' && readStore().provenances.some(p => p.cardIds.includes(cardId))) {
+              return jumpBackToPaper(cardId)
+            }
+          }
+          if (id === 'unianki.selectWorkingDir' && arg && typeof arg === 'object' && ('mode' in arg || 'path' in arg)) {
+            return selectWorkingDir(arg)
+          }
+          await run(arg as T)
+          return { ok: true, moduleId, commandId: id }
+        })
+      },
+    })
+    return
+  }
+
+  // Headless contribution hosts have no VS Code runtime or interactive UI.
   // ---------- Views ----------
   api.registerContribution('view', 'unianki.decks', () => {
     const state = readStore()
@@ -961,21 +1159,6 @@ export async function setup(api: SubpluginApi): Promise<void> {
     renderCardStrip()
     return { ok: true, viewId: 'unianki.bottomCards', type: 'webview' }
   })
-
-  // ---------- Languages ----------
-  api.registerContribution('language', 'unianki-template', (docUri?: unknown) => ({
-    ok: true,
-    moduleId,
-    languageId: 'unianki-template',
-    uri: typeof docUri === 'string' ? docUri : null,
-  }))
-
-  api.registerContribution('language', 'unianki-preset', (docUri?: unknown) => ({
-    ok: true,
-    moduleId,
-    languageId: 'unianki-preset',
-    uri: typeof docUri === 'string' ? docUri : null,
-  }))
 
   // ---------- Commands ----------
   const openSimplePanel = (viewType: string, title: string, details: readonly string[], body = '') => {
@@ -1175,127 +1358,5 @@ export async function setup(api: SubpluginApi): Promise<void> {
   api.registerContribution('command', 'unianki.templates.openSource', () => ({ ok: true, moduleId }))
   api.registerContribution('command', 'unianki.templates.deleteItem', () => ({ ok: true, moduleId }))
 
-  api.registerContribution('command', 'unianki.selectWorkingDir', async (arg?: unknown) => {
-    const opts = (arg && typeof arg === 'object' ? arg : {}) as {
-      readonly mode?: 'unistorage' | 'external'
-      readonly path?: string
-    }
-    const avail = await checkUniStorageAvailability()
-    const modeItems = buildFolderMountModeItems(avail.available)
-
-    if (opts.mode === 'unistorage' || (!opts.mode && !opts.path)) {
-      const outcome = await resolveUniStorageMountQuery(avail, async () => {
-        if (customStorageFetcher) return customStorageFetcher()
-        return { mounts: [], zones: [] }
-      })
-      if (!outcome.ok) {
-        return {
-          ok: false,
-          moduleId,
-          errorCode: outcome.errorCode,
-          message: outcome.message,
-          fallbackMode: outcome.fallbackMode,
-          modeItems,
-        }
-      }
-      if (!opts.path) {
-        return {
-          ok: true,
-          moduleId,
-          mode: 'unistorage',
-          items: outcome.items,
-          modeItems,
-        }
-      }
-    }
-
-    if (opts.path) {
-      const wsId = getWorkspaceId()
-      const state = readStore(wsId)
-      const res = registerWorkingDirMount(state.mounts, opts.path)
-      state.mounts = res.mounts
-      state.workingDir = res.mount.description
-      persistStore(wsId)
-      return {
-        ok: true,
-        moduleId,
-        status: res.status,
-        deduplicated: res.deduplicated,
-        mount: res.mount,
-        workingDir: state.workingDir,
-        registerPayload: buildExternalMountRegisterPayload(res.mount.description, 'unianki'),
-        message: res.message,
-      }
-    }
-
-    return { ok: true, moduleId, availability: avail, modeItems }
-  })
-
-  // ---------- Programmatic / E2E Session Bridge ----------
-  api.registerContribution('event', 'unianki.session', async (rawReq?: unknown) => {
-    const req = (rawReq && typeof rawReq === 'object' ? rawReq : { action: 'getSnapshot' }) as Record<string, unknown>
-    const state = readStore()
-
-    switch (req.action) {
-      case 'generateCard': {
-        return generateCardFromSelection(req as unknown as GenerateCardFromPaperInput)
-      }
-      case 'reviewQueue': {
-        return getReviewQueue({
-          deckId: typeof req.deckId === 'string' ? req.deckId : undefined,
-          query: typeof req.query === 'string' ? req.query : undefined,
-          nowMs: typeof req.nowMs === 'number' ? req.nowMs : undefined,
-          limit: typeof req.limit === 'number' ? req.limit : undefined,
-        })
-      }
-      case 'answerCard': {
-        return reviewCard({
-          cardId: String(req.cardId ?? ''),
-          rating: Number(req.rating ?? 3) as ReviewRating,
-          nowMs: typeof req.nowMs === 'number' ? req.nowMs : undefined,
-        })
-      }
-      case 'undoReview': {
-        return undoReview()
-      }
-      case 'jumpToSource': {
-        return jumpBackToPaper(String(req.cardId ?? ''))
-      }
-      case 'listCards': {
-        return Object.freeze([...state.cards])
-      }
-      case 'listNotes': {
-        return Object.freeze([...state.notes])
-      }
-      case 'listProvenances': {
-        return Object.freeze([...state.provenances])
-      }
-      case 'setStorageProbe': {
-        if (typeof req.authorized === 'boolean') storageAuthorized = req.authorized
-        if (typeof req.fetcher === 'function') {
-          customStorageFetcher = req.fetcher as typeof customStorageFetcher
-        } else if (req.fetcher === null) {
-          customStorageFetcher = null
-        }
-        return { ok: true, storageAuthorized }
-      }
-      case 'checkUniStorage': {
-        return checkUniStorageAvailability()
-      }
-      case 'getSnapshot':
-      default: {
-        return {
-          moduleId,
-          workspaceId: getWorkspaceId(),
-          stats: getStats(),
-          decksCount: state.decks.length,
-          notesCount: state.notes.length,
-          cardsCount: state.cards.length,
-          provenancesCount: state.provenances.length,
-          workingDir: state.workingDir,
-          mountsCount: state.mounts.length,
-        }
-      }
-    }
-  })
+  api.registerContribution('command', 'unianki.selectWorkingDir', selectWorkingDir)
 }
