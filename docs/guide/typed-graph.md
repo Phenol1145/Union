@@ -1,5 +1,7 @@
 # 按字段位置复用固定修订
 
+实验分支另有[构造语法、端口与代换](graph-construction.md)和[索引与增量校验实验](graph-construction-cost.md)。两项实验均不改变现有资料库格式。
+
 [架构方案](../superpowers/specs/2026-12-19-typed-views.md) · [G2 实施计划](../superpowers/plans/2026-12-19-typed-views.md#g2) · [验收测试](../../packages/uniengine/test/typedGraph.test.ts)
 
 在 Node 24 宿主中从 `@uni/uniengine/kernels` 使用 `DbKernel` 和 `PointerKernel`。图内核与现有指针共用 SQLite 连接。宿主先核准工作区和对象权限，再查询图或把可见的字段位置交给界面。这里没有增加对外 RPC，也没有迁移旧文件。

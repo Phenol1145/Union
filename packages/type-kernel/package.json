@@ -7,9 +7,16 @@
     ".": {
       "types": "./dist/check.d.ts",
       "import": "./dist/check.js"
+    },
+    "./graph": {
+      "types": "./dist/graph.d.ts",
+      "import": "./dist/graph.js"
     }
   },
-  "files": ["dist", "lean-toolchain", "Union/Check.lean", "Union/Render.lean", "Union/AlgorithmProblem.lean"],
+  "files": [
+    "dist", "lean-toolchain", "Union/Check.lean", "Union/Render.lean", "Union/AlgorithmProblem.lean",
+    "Union/GraphConstruction.lean", "Union/GraphDomain.lean", "Union/GraphElab.lean", "Union/GraphImpact.lean"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test test/*.test.ts"
