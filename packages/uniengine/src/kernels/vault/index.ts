@@ -378,15 +378,19 @@ export class VaultKernel {
     try {
       fs.writeFileSync(tmpPath, data, expected === undefined ? undefined : { flag: 'wx', mode: 0o600, flush: true });
       check();
-      fs.renameSync(tmpPath, abs);
-      // Atomic replacement changes the inode even for internal UniDit edits.
-      // Only transfer the exact binding that was verified before this write.
       if (bound) {
-        const identity = this.projectionIdentity(norm);
-        if (!identity || !db.sqlExec(
-          'UPDATE storage_vfs_resources SET identity=? WHERE resource_id=? AND rel_path=? AND identity=?',
-          [identity, bound.resource_id, norm, oldIdentity]).changes) throw new Error('无法更新导图文件身份');
-      }
+        // Reserve this exact temp inode inside the transaction before replacing
+        // the original. A failed identity update must leave the old inode intact.
+        const stat = fs.lstatSync(tmpPath,{bigint:true});
+        const identity = [stat.dev, stat.ino, stat.birthtimeNs].join(':');
+        db.transaction(() => {
+          if (!stat.isFile() || stat.nlink !== 1n || !db.sqlExec(
+            'UPDATE storage_vfs_resources SET identity=? WHERE resource_id=? AND rel_path=? AND identity=?',
+            [identity, bound.resource_id, norm, oldIdentity]).changes) throw new Error('无法更新导图文件身份');
+          check();
+          fs.renameSync(tmpPath,abs);
+        });
+      } else fs.renameSync(tmpPath, abs);
     } catch (err) {
       try {
         if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);

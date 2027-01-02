@@ -298,14 +298,14 @@
 
             <!-- 表格选中时的行列控制条 -->
             <foreignObject
-              v-if="isTableNode(node.node) && entityRender(node.node)?.kind !== 'table' && selectedIds.includes(node.id)"
+              v-if="isTableNode(node.node) && node.node.data?.shared?.mode !== 'pinned' && entityRender(node.node)?.kind !== 'table' && selectedIds.includes(node.id)"
               :x="-Math.max(node.width,410) / 2"
               :y="-node.height / 2 - 35"
               :width="Math.max(node.width,410)"
               :height="32"
             >
               <div xmlns="http://www.w3.org/1999/xhtml" class="tn-controls query-controls" @mousedown.stop @dblclick.stop>
-                <QuerySwitcher view="table" @change="switchQuery(node.id,$event)" />
+                <QuerySwitcher v-if="!node.node.data?.shared" view="table" @change="switchQuery(node.id,$event)" />
                 <template v-if="node.node.data?.tableView">
                   <span class="tn-view-tag">{{ node.node.data.tableView.cell ? '单元格' : '表视图' }}</span>
                   <button title="调整行/列选取" @click.stop="viewPicker = { mode: 'edit', nodeId: node.id }">编辑选取</button>
@@ -493,6 +493,14 @@
               >{{ getNodeTypeBadge(node.node)!.label }}</text>
             </g>
 
+            <g v-if="node.node.data?.shared && vscodeVol.active && isVaultScoped() && editingNodeId !== node.id"
+              class="node-share-badge" :class="{pinned:node.node.data.shared.mode === 'pinned'}"
+              :transform="`translate(${node.width / 2 - 27}, ${node.height / 2 - 9})`"
+              @mousedown.stop @click.stop="openSharedInstances(node.id)" @dblclick.stop>
+              <title>{{ node.node.data.shared.mode === 'pinned' ? '固定快照，编辑前请解绑或跟随最新' : '双向共享，保存后同步内容' }}</title>
+              <rect width="32" height="16" rx="8" />
+              <text x="16" y="8" text-anchor="middle" dominant-baseline="central">{{ node.node.data.shared.mode === 'pinned' ? '固定' : '共享' }}</text>
+            </g>
             <g 
               v-if="node.node.children.length > 0"
               class="expand-btn"
@@ -705,6 +713,7 @@
       @untype="handleUntypeNode"
       @insert-view="openViewPicker('child')"
       @insert-query="(id) => { queryPicker = { target: id } }"
+      @shared-instances="openSharedInstances"
       @insert-math="handleInsertMathNode"
       @toggle-math="handleToggleMathNode"
       @edit-view="(id) => { viewPicker = { mode: 'edit', nodeId: id } }"
@@ -775,6 +784,8 @@
     />
     <QueryPickerDialog v-if="queryPicker" :initial="queryPicker.initial"
       @close="queryPicker = null" @confirm="confirmQuery" />
+    <SharedInstanceDialog v-if="sharedTargetId" :target-id="sharedTargetId"
+      @changed="saveSharedChange" @close="closeSharedInstances" />
     <TableViewPickerDialog
       v-if="viewPicker"
       :mode="viewPicker.mode"
@@ -828,6 +839,8 @@ import type { MindMapNode, PolymorphicProjection } from '@/types'
 import { nodeQuery, type NodeQuery, type QueryView } from '@uni/unimap-engine'
 import QuerySwitcher from './QuerySwitcher.vue'
 import QueryPickerDialog from './QueryPickerDialog.vue'
+import SharedInstanceDialog from './SharedInstanceDialog.vue'
+import { createFollowSync } from '@/services/sharedInstances'
 import QueryPanel from './QueryPanel.vue'
 import { isMindMapDocument, type MindMapDocument } from '@/types'
 import { generateConnectionPath, type LayoutNode } from '@/core/layout/mindLayout'
@@ -1593,9 +1606,11 @@ function scheduleAutoSave() {
   }, 2000)
 }
 
+const syncFollowers = createFollowSync()
 watch(
   () => mapStore.document,
   () => {
+    if (vscodeVol.active && isVaultScoped()) syncFollowers(mapStore.document.root)
     updateLayout()
     scheduleAutoSave()
   },
@@ -1654,6 +1669,7 @@ function availableProjectionsOf(node: MindMapNode): PolymorphicProjection[] {
 }
 
 function openPointerBindDialog(nodeId: string) {
+  if (requiresDetach(nodeId)) return
   pointerBindNodeId.value = nodeId
 }
 
@@ -1739,6 +1755,38 @@ function handleNodeClick(node: LayoutNode, event: MouseEvent) {
 
 // The same selector is reused across presentations. Native modes retain their editors.
 const queryPicker = ref<null | {target:string; initial?:Extract<NodeQuery,{source:'algorithms'}>}>(null)
+const sharedTargetId = ref<string | null>(null)
+function openSharedInstances(id:string) {
+  if (!vscodeVol.active || !isVaultScoped() || !mapStore.findNode(id)) return
+  editSession.commitSession()
+  mapStore.selectNode(id)
+  sharedTargetId.value = id
+}
+function closeSharedInstances() {
+  sharedTargetId.value = null
+  nextTick(() => svgRef.value?.focus({preventScroll:true}))
+}
+async function saveSharedChange() {
+  // Queue the initial binding before a subsequent edit can turn it into a stale insertion.
+  const doc = mapStore.document
+  await nextTick()
+  if (mapStore.document !== doc || !initialLoadDone.value || !vscodeVol.active || !isVaultScoped()) return
+  try {
+    await documentService.save(JSON.parse(JSON.stringify(doc)))
+  } catch {
+    setKeymapMessage('共享操作尚未保存，请检查保存提示后重试')
+  }
+}
+function requiresDetach(id:string) {
+  if (!mapStore.findNode(id)?.data?.shared) return false
+  setKeymapMessage('请先在共享实例中解绑，再改变节点的逻辑类型或绑定指针')
+  return true
+}
+function isPinned(node:MindMapNode) {
+  if (node.data?.shared?.mode !== 'pinned') return false
+  setKeymapMessage('固定快照只读，请先解绑或跟随最新版本')
+  return true
+}
 type SourcePicker = {mode:'insert';relation:'sibling'|'child';view?:QueryView;target?:string} | {mode:'edit';nodeId:string}
 
 function attachProblem(parent:MindMapNode,branch:MindMapNode) {
@@ -2124,7 +2172,7 @@ function openDatasetManager() {
  *   严禁对只读物化视图强开普通文本编辑框。
  */
 function openNodeEditOrPicker(node: MindMapNode | null | undefined) {
-  if (!node) return
+  if (!node || isPinned(node)) return
   const wasGraphEditing = graphEditNodeId.value === node.id
   editSession.commitSession()
   mapStore.selectNode(node.id)
@@ -2344,7 +2392,7 @@ function applyDisplay(id: string) {
 }
 
 function openAssignTypePicker(nodeId: string) {
-  if (!nodeId || !mapStore.findNode(nodeId)) return
+  if (!nodeId || !mapStore.findNode(nodeId) || requiresDetach(nodeId)) return
   void refreshTypeCatalog()
   const pos = getNodeScreenAnchor(nodeId)
   typePicker.value = { mode: 'assign-type', nodeId, x: pos.x, y: pos.y }
@@ -2468,7 +2516,7 @@ function executeUntypeNode(nodeId: string) {
 }
 
 function handleUntypeNode(nodeId: string) {
-  if (!nodeId) return
+  if (!nodeId || requiresDetach(nodeId)) return
   const node = mapStore.findNode(nodeId)
   if (!node) return
   const threshold = getTypedConfirmThreshold()
@@ -2676,7 +2724,7 @@ function anchorCount(node: MindMapNode, row: number, col: number): number {
 
 function startCellEdit(node: LayoutNode, row: number, col: number) {
   // 表视图只读：单元格编辑走数据库
-  if (node.node.data?.tableView) return
+  if (node.node.data?.tableView || isPinned(node.node)) return
   const geo = getTableGeometry(node.node)
   const table = node.node.data?.table
   if (!geo || !table) return
@@ -2767,30 +2815,42 @@ function handleCellAddChild(node: LayoutNode, row: number, col: number) {
 
 function addTableRow(node: LayoutNode) {
   const table = node.node.data?.table
-  if (!table) return
+  if (!table || isPinned(node.node)) return
+  mapStore.recordHistory()
   table.rows.push(new Array(table.header.length).fill(''))
+  table.cellTypes?.push(new Array(table.header.length).fill(null))
+  mapStore.document.updatedAt = Date.now()
 }
 
 function addTableCol(node: LayoutNode) {
   const table = node.node.data?.table
-  if (!table) return
+  if (!table || isPinned(node.node)) return
+  mapStore.recordHistory()
   table.header.push('')
   for (const row of table.rows) row.push('')
+  table.cellTypes?.forEach(row => row.push(null))
+  mapStore.document.updatedAt = Date.now()
 }
 
 function removeTableRow(node: LayoutNode) {
   const table = node.node.data?.table
-  if (!table || table.rows.length === 0) return
+  if (!table || table.rows.length === 0 || isPinned(node.node)) return
+  mapStore.recordHistory()
   table.rows.pop()
+  table.cellTypes?.pop()
+  mapStore.document.updatedAt = Date.now()
   const geo = getTableGeometry(node.node)
   if (geo) clampCellAnchors(node.node.children, geo.rowCount, geo.colCount)
 }
 
 function removeTableCol(node: LayoutNode) {
   const table = node.node.data?.table
-  if (!table || table.header.length <= 1) return
+  if (!table || table.header.length <= 1 || isPinned(node.node)) return
+  mapStore.recordHistory()
   table.header.pop()
   for (const row of table.rows) row.pop()
+  table.cellTypes?.forEach(row => row.pop())
+  mapStore.document.updatedAt = Date.now()
   const geo = getTableGeometry(node.node)
   if (geo) clampCellAnchors(node.node.children, geo.rowCount, geo.colCount)
 }
@@ -2819,7 +2879,7 @@ const currentLangCandidate = computed(() => langCandidates(langQueryInput.value)
 
 function enterLangMode(nodeId: string) {
   const node = mapStore.findNode(nodeId)
-  if (!node?.data?.code) return
+  if (!node?.data?.code || isPinned(node)) return
   langSessionToken = beginSession(
     { kind: 'code-lang', targetId: nodeId, source: 'MindMapCanvas' },
     { commit: () => commitLangMode(false), cancel: () => exitLangMode(false) },
@@ -3170,6 +3230,7 @@ watch(() => mapStore.focusedId, (id) => {
 
 watch(() => mapStore.document.id, () => {
   queryPicker.value = null
+  sharedTargetId.value = null
   viewPicker.value = null
   graphPicker.value = null
   // 数据集是异步加载的全局库：文档打开时先同步一遍，加载完成后再由 store 兜底
@@ -4082,7 +4143,7 @@ function handleToggleMathNode(nodeId?: string) {
   const node = mapStore.findNode(targetId)
   if (!node) return
   if (isTypedBlockNode(node)) return openDisplayPicker(node.id)
-  if (isEdgeTypeNode(node)) return
+  if (isEdgeTypeNode(node) || isPinned(node)) return
   const wasMath = isMathNode(node)
   mapStore.updateNodeData(node.id, { math: wasMath ? undefined : defaultMathData() })
   setKeymapMessage(wasMath ? '已转为 Markdown 节点' : '已转为公式节点')
@@ -4372,6 +4433,10 @@ onUnmounted(() => {
   pointer-events: none;
 }
 .node-type-badge.selectable { pointer-events: auto; cursor: pointer; }
+.node-share-badge { cursor:pointer; }
+.node-share-badge rect { fill:var(--color-primary,#2968a8); stroke:var(--color-bg); }
+.node-share-badge.pinned rect { fill:#625679; }
+.node-share-badge text { fill:#fff; font-size:10px; font-weight:600; }
 .node-type-badge.has-issue .node-type-badge-bg { stroke: var(--vscode-editorWarning-foreground, #c47c21); }
 .entity-source {
   margin: 0; padding: 8px 12px; height: 100%; overflow: auto; box-sizing: border-box;

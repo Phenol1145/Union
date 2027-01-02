@@ -136,7 +136,7 @@ export function copyUnimapNodePayload(source: MindMapNode, target: MindMapNode):
 }
 
 /** 与 src/services/clusters.ts computeClusterGroups 保持 100% 语义一致 */
-export function computeUnimapClusterGroups(docs: MindMapDocument[]): Map<string, string[]> {
+export function computeUnimapClusterGroups(docs: MindMapDocument[], shared = new Set<string>()): Map<string, string[]> {
   const parent = new Map<string, string>();
 
   const ensure = (key: string): void => {
@@ -168,7 +168,7 @@ export function computeUnimapClusterGroups(docs: MindMapDocument[]): Map<string,
       const key = clusterKey(doc.id, node.id);
       ensure(key);
       const ref = node.data?.ref;
-      if (ref?.docId && ref?.nodeId) {
+      if (ref?.docId && ref?.nodeId && !shared.has(key) && !shared.has(clusterKey(ref.docId,ref.nodeId))) {
         const refKey = clusterKey(ref.docId, ref.nodeId);
         ensure(refKey);
         union(key, refKey);
@@ -343,6 +343,16 @@ export class UnimapClusterCoordinator {
    * - 新边默认使用 `policy = 'two-way-lens'`, `anchor_mode = 'semantic'`, `dst_syntax = '.um'`；
    * - 已存在的绑定严格保留用户修改的 `policy` 与 `pinned`/`detached` 状态！
    */
+  private sharedKeys() {
+    const {db,vault} = this.kernels;
+    if (!db.sqlQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='unimap_shared_uses'").length) {
+      return new Set<string>();
+    }
+    return new Set(db.sqlQuery<{doc_id:string;node_id:string}>(
+      'SELECT doc_id,node_id FROM unimap_shared_uses WHERE workspace=?',[vault.vaultRoot],
+    ).map(row=>clusterKey(row.doc_id,row.node_id)));
+  }
+
   public indexUnimapRefs(loadedDocs?: LoadedUnimapDoc[]): {
     docs: LoadedUnimapDoc[];
     docById: Map<string, LoadedUnimapDoc>;
@@ -355,11 +365,13 @@ export class UnimapClusterCoordinator {
     }
 
     const bindingsByEdgeKey = new Map<string, UniditBindingRecord>();
+    const shared = this.sharedKeys();
 
     for (const dstLoaded of docs) {
       const walk = (node: MindMapNode): void => {
         const ref = node.data?.ref;
-        if (ref?.docId && ref?.nodeId) {
+        if (ref?.docId && ref?.nodeId && !shared.has(clusterKey(dstLoaded.doc.id,node.id)) &&
+            !shared.has(clusterKey(ref.docId,ref.nodeId))) {
           const srcLoaded = docById.get(ref.docId);
           const srcNode = srcLoaded ? findMindMapNode(srcLoaded.doc, ref.nodeId) : null;
           const srcPtr = this.ensureUmNodePointer(
@@ -433,7 +445,7 @@ export class UnimapClusterCoordinator {
 
   public listUnimapClusters(): UniditClusterGroup[] {
     const { docs, docById, bindingsByEdgeKey } = this.indexUnimapRefs();
-    const groups = computeUnimapClusterGroups(docs.map((d) => d.doc));
+    const groups = computeUnimapClusterGroups(docs.map((d) => d.doc),this.sharedKeys());
 
     const result: UniditClusterGroup[] = [];
     const sortedRoots = Array.from(groups.keys()).sort();
@@ -589,7 +601,8 @@ export class UnimapClusterCoordinator {
 
     const authorDocId = authorLoaded.doc.id;
     targetRelPath = authorLoaded.relPath;
-    const groups = computeUnimapClusterGroups(docs.map((d) => d.doc));
+    const shared = this.sharedKeys();
+    const groups = computeUnimapClusterGroups(docs.map((d) => d.doc),shared);
 
     const dirtyDocIds = new Set<string>();
     const docNameSyncedDocIds = new Set<string>();
@@ -687,7 +700,8 @@ export class UnimapClusterCoordinator {
       let nameChanged = false;
       const walkName = (node: MindMapNode): void => {
         const ref = node.data?.ref;
-        if (ref && ref.docId === authorDocId && ref.docName !== authorLoaded!.doc.name) {
+        if (ref && ref.docId === authorDocId && ref.docName !== authorLoaded!.doc.name &&
+            !shared.has(clusterKey(loaded.doc.id,node.id)) && !shared.has(clusterKey(ref.docId,ref.nodeId))) {
           const edgeKey = `${clusterKey(ref.docId, ref.nodeId)}->${clusterKey(loaded.doc.id, node.id)}`;
           const b = bindingsByEdgeKey.get(edgeKey);
           if (!b || (b.policy !== 'pinned' && b.status !== 'pinned' && b.status !== 'detached')) {

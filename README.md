@@ -57,6 +57,8 @@ Gemini 负责快速开发和首轮自测，GPT / Codex 负责独立验收、修�
 
 ## 双向工作流试点
 
+在 VS Code 的 UniMap 里右键节点，打开「共享实例」，可以跨导图双向编辑同一份内容、固定版本或保留独立副本。详见[使用方法与旧 Cluster 迁移](docs/guide/unimap-shared.md)。
+
 [数据分层、统一类型编辑与插件联动设计](docs/design/union-forms-and-types.md)涵盖当前实现、隔离复现实验和后续迁移顺序。
 
 用 UniStorage 检索并选择单元格，导出独立的 `.um`。在 UniMap 编辑一个节点，预览后写入另一集合，再按操作号查回。工作台支持单独构建和替换两块视图。可选本地执行或 Activepieces 社区版编排。

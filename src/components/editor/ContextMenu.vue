@@ -38,6 +38,11 @@
           <span>去类型化</span>
         </button>
         <div class="menu-divider"></div>
+        <button v-if="vscodeVol.active && isVaultScoped()" class="menu-item shared-instances" @click="handleSharedInstances">
+          <Layers :size="14" />
+          <span>共享实例…</span>
+          <span v-if="targetNode?.data?.shared" class="shortcut">{{ targetNode.data.shared.mode === 'pinned' ? '已固定' : '跟随' }}</span>
+        </button>
         <button class="menu-item insert-query" @click="handleAddQuery">
           <Database :size="14" />
           <span>插入查询节点…</span>
@@ -171,9 +176,9 @@ import {
 } from '@/utils/specialNodes'
 import { isTypedBlockNode, isTypedOrEdgeNode } from '@/utils/typedNodes'
 import { canChooseDisplay } from '@/utils/entityViews'
-import { copyNodeRef, createRefNode, pasteNodeRef } from '@/services/vault'
+import { copyNodeRef, createRefNode, pasteNodeRef, isVaultScoped } from '@/services/vault'
 import { addToShelf, shelf } from '@/services/shelf'
-import { getCurrentEditorFilePath, splitNodeToFolderRpc } from '@/services/vscodeVol'
+import { getCurrentEditorFilePath, splitNodeToFolderRpc, vscodeVol } from '@/services/vscodeVol'
 import { beginSession, endSession, isImeComposing } from '@/services/editSession'
 
 const mapStore = useMapStore()
@@ -222,6 +227,7 @@ const emit = defineEmits<{
   untype: [nodeId: string]
   'insert-view': []
   'insert-query': [id:string]
+  'shared-instances': [id:string]
   'insert-math': [nodeId: string]
   'toggle-math': [nodeId: string]
   'edit-view': [nodeId: string]
@@ -370,6 +376,12 @@ function handleAddQuery() {
   const id = nodeId.value
   close()
   if (id) emit('insert-query',id)
+}
+
+function handleSharedInstances() {
+  const id = nodeId.value
+  close()
+  if (id) emit('shared-instances',id)
 }
 
 function handleAddTableView() {

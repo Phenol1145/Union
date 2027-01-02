@@ -666,6 +666,10 @@ export async function setup(api: SubpluginApi): Promise<void> {
   const editors = new UniMapEditors({
     extensionPath: ui.extensionPath,
     logicalName: uri => tree?.sidebarName(uri),
+    sharedList: async uri => {
+      if (!mapFs) throw new Error('UniMap 资料库文件服务不可用')
+      return mapFs.sharedList(uri)
+    },
     catalog: async () => (cachedCatalog ?? await refreshCatalog()).types,
     notify: message => ui.showNotification(message),
     openPlain: async uri => { await ui.openWithDefaultEditor?.(uri) },
@@ -1105,11 +1109,12 @@ export async function setup(api: SubpluginApi): Promise<void> {
     editors.refreshSidebarName()
     ui.refreshTreeView?.('unimap.maps')
   }
+  const mapFs = code?.workspace?.registerFileSystemProvider
+    ? createMapFileSystem(code, getGatewayClient, refreshMaps) : undefined
   const tree = (() => {
-    if (!code?.workspace?.registerFileSystemProvider) return
-    const fs = createMapFileSystem(code, getGatewayClient, refreshMaps)
-    api.registerDisposable(fs)
-    const binding = ui.bindMapFileSystem?.(fs.provider)
+    if (!code || !mapFs) return
+    api.registerDisposable(mapFs)
+    const binding = ui.bindMapFileSystem?.(mapFs.provider)
     if (binding) api.registerDisposable({ dispose() { binding.dispose() } })
     else void code.window.showWarningMessage('UniMap 资料库文件服务不可用，请检查旧版 UniMap 是否仍在运行。')
     return createMapTree(code, getGatewayClient, refreshMaps, ui)

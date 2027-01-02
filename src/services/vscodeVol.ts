@@ -33,6 +33,7 @@ import { filenameFor, makeWrapper, parseOlook, type OLookFile } from './olookFil
 import { createVolBackend, type VolBackend } from './volBackend'
 import { vscodeHostSettings, vscodeThemeOverride, type UnimapHostSettings } from './vscodeSettings'
 import type { UnionTypeSchema } from '@/utils/typedNodes'
+import type { SharedItem } from './sharedInstances'
 import { setTypeCatalog, catalogEpoch } from './typeCatalog'
 
 /**
@@ -153,6 +154,7 @@ interface RpcRequest {
         | 'openDataset'
         | 'datasetList'
         | 'algorithm.query'
+        | 'shared.list'
         | 'datasetSave'
         | 'datasetDelete'
         | 'openSourceFile'
@@ -586,6 +588,13 @@ export function getCurrentEditorFilePath(docId?: string): string | null {
     return first.done ? null : first.value.file
 }
 
+export async function listSharedInstances(): Promise<SharedItem[]> {
+    if (!vscodeVol.active || !isInVault.value) throw new Error('请从当前资料库打开导图')
+    const result = await call<{ items: SharedItem[] }>('shared.list', {})
+    if (!Array.isArray(result?.items)) throw new Error('读取公共实例失败，请检查资料库服务')
+    return result.items
+}
+
 function call<T>(op: RpcRequest['op'], args?: Record<string, unknown>): Promise<T> {
     const host = vsApi()
     if (!host) return Promise.reject(new Error('不在 VSCode webview 中'))
@@ -597,7 +606,7 @@ function call<T>(op: RpcRequest['op'], args?: Record<string, unknown>): Promise<
     // Stop before the host's 15 s flush deadline. A timeout cannot cancel a
     // disk write, so hold auto-save until the user has reconciled the file.
     const binding = pinned.values().next().value
-    if (op !== 'algorithm.query' && (!binding || binding.file !== args?.file || !['read', 'write', 'writeCopy'].includes(op))) {
+    if (op !== 'algorithm.query' && op !== 'shared.list' && (!binding || binding.file !== args?.file || !['read', 'write', 'writeCopy'].includes(op))) {
         return response
     }
     const timer = setTimeout(() => {
@@ -605,6 +614,7 @@ function call<T>(op: RpcRequest['op'], args?: Record<string, unknown>): Promise<
         if (!wait) return
         pending.delete(id)
         if (op === 'algorithm.query') return wait.reject(new Error('算法题查询超时'))
+        if (op === 'shared.list') return wait.reject(new Error('读取公共实例超时，请重试'))
         if (op === 'write' && pinned.values().next().value === binding) {
             editorRevision.value++
             editorChange.value = 'unconfirmed'

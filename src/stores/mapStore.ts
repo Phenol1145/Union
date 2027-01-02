@@ -198,7 +198,7 @@ export const useMapStore = defineStore('map', () => {
     /** Wave 1 增量类型化：为节点赋予类型（已有普通子节点自动包入 Sorry 边枢纽） */
     function assignNodeType(nodeId: string, schema: UnionTypeSchema) {
         const node = findNode(nodeId)
-        if (!node) return null
+        if (!node || node.data?.shared) return null
         recordHistory()
         const result = applyAssignNodeType(node, schema)
         document.value.updatedAt = Date.now()
@@ -209,7 +209,7 @@ export const useMapStore = defineStore('map', () => {
     /** Wave 1 增量类型化：去类型化（100% 无损拍平直接子级 edge-type 枢纽） */
     function untypeNode(nodeId: string) {
         const node = findNode(nodeId)
-        if (!node) return null
+        if (!node || node.data?.shared) return null
         recordHistory()
         const result = applyUntypeNode(node)
         document.value.updatedAt = Date.now()
@@ -332,7 +332,7 @@ export const useMapStore = defineStore('map', () => {
 
     function updateNodeText(nodeId: string, text: string) {
         const node = findNode(nodeId)
-        if (node && node.text !== text) {
+        if (node && node.data?.shared?.mode !== 'pinned' && node.text !== text) {
             recordHistory()
             node.text = text
             // 根节点即导图标题：编辑根节点等同于重命名文件
@@ -368,6 +368,8 @@ export const useMapStore = defineStore('map', () => {
     function updateNodeData(nodeId: string, data: Partial<NodeData>) {
         const node = findNode(nodeId)
         if (node) {
+            if (node.data?.shared?.mode === 'pinned' &&
+                Object.keys(data).some(key => !['entityView','cellAnchor','classes'].includes(key))) return
             recordHistory()
             if (!node.data) {
                 node.data = {}
@@ -392,6 +394,7 @@ export const useMapStore = defineStore('map', () => {
     function updateNodeStyle(nodeId: string, style: Partial<NodeStyle>) {
         const node = findNode(nodeId)
         if (node) {
+            if (node.data?.shared?.mode === 'pinned' && node.data.shared.shareStyle) return
             recordHistory()
             if (!node.style) {
                 node.style = {}
@@ -544,6 +547,8 @@ export const useMapStore = defineStore('map', () => {
         delete newNode._y
         delete newNode._width
         delete newNode._height
+        // 普通粘贴仅复制内容。跟随或固定公共实例须由用户明确选择。
+        if (newNode.data) delete newNode.data.shared
         const sourceChildren = Array.isArray(node.children) ? node.children : []
         newNode.children = sourceChildren.map(child => cloneWithNewIds(child, newNode.id))
         return newNode

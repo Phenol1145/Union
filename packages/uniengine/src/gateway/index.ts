@@ -7,6 +7,7 @@
  * - 统一错误处理、请求鉴权与审计中间件拦截
  */
 import * as child_process from 'node:child_process';
+import { SharedInstances } from '../unidit/sharedInstances.js';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { KernelDatasetStore, parsePointerUri, resolvePointerTarget } from '../dataset/index.js';
@@ -2601,6 +2602,10 @@ function mountDefaultNamespaces(gateway: UniGateway): void {
       write: async (p) => {
         const vault = gateway.services.vault!;
         const file = requireString(p, 'file');
+        const kernels = gateway.services.kernels;
+        if (kernels && new SharedInstances(kernels).protects(file)) {
+          throw GatewayError.conflict('含共享节点的导图必须通过 VFS 核对版本后保存');
+        }
         let result: { file: string; hash: string };
         try {
           result = await vault.writeMap(file, p.document as MindMapDocument | UmFile);

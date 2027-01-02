@@ -138,3 +138,9 @@ test('Kity retains a validated query selector and its original table or graph bi
   codec.wrapper.document.root.data={query:{version:1,source:'algorithms',view:'graph',filter:{accountId:'no'}}}
   assert.deepEqual(save(codec),legacy())
 })
+
+test('Kity cannot silently drop a new shared instance on a child', () => {
+  const codec = open(legacy())
+  codec.wrapper.document.root.children[0].data = { shared: { id: 'shared', mode: 'follow' } }
+  assert.throws(() => save(codec), /另存/)
+})

@@ -25,7 +25,7 @@ const code = {
 function fixture(t) {
   const files = new Map([['主题/导图.um', '原始内容'], ['flow.mmd', 'flowchart TD']])
   const listeners = new Set(), writes = [], events = []
-  const state = { root: '/vault-A', requests: 0, refreshed: 0 }
+  const state = { root: '/vault-A', requests: 0, refreshed: 0, documents: [] }
   const vault = {
     async info() { state.requests++; return { root: state.root } },
   }
@@ -55,7 +55,7 @@ function fixture(t) {
       return {file,hash:hash(req.text)}
     },
   }
-  const fs = createMapFileSystem(code, () => client, () => { state.refreshed++ })
+  const fs = createMapFileSystem({ ...code, workspace: { textDocuments: state.documents } }, () => client, () => { state.refreshed++ })
   t.after(() => fs.dispose())
   fs.provider.onDidChangeFile(e => events.push(...e))
   return { ...fs, files, writes, events, state, vault, client, listeners, emit: e => listeners.forEach(f => f(e)) }
@@ -308,4 +308,93 @@ test('watching a resource preserves its query and ignores unrelated files, reads
   emit({type:'vault-switched',payload:{root:'/other'}})
   notify('write')
   assert.deepEqual(events.map(e=>[e.type,e.uri.query,e.uri.path]),Array(2).fill([1,ref.query,ref.path]))
+})
+
+test('shared templates use the VFS locator and reject switched roots before or during the request', async t => {
+  const { sharedList, provider, ref, file, client, state } = resourceFixture(t)
+  assert.equal(typeof sharedList, 'function')
+  await provider.readFile(ref)
+  const calls = []
+  const result = { items:[{id:'instance', revision:'one', shareStyle:true, node:{id:'template',text:'Example',children:[]}}] }
+  client.call = async (ns,method,params) => {
+    calls.push({ns,method,params})
+    if (state.switchRoot) state.root = '/vault-B'
+    return result
+  }
+  for (const bad of [{query:''},{scheme:'file'},{path:'/other.mmd'},{path:'/../map.um'},
+    {authority:'attacker'},{query:uri(file,'/another').query}]) {
+    await assert.rejects(sharedList(ref.with(bad)), {code:'NoPermissions'})
+  }
+  assert.deepEqual(calls, [])
+  assert.deepEqual(await sharedList(ref), result)
+  assert.deepEqual(calls,[{
+    ns:'storage.vfs', method:'sharedList', params:{file,resourceId,expectedVaultRoot:'/vault-A'},
+  }])
+  state.switchRoot = true
+  await assert.rejects(sharedList(ref), {code:'NoPermissions'})
+  await assert.rejects(sharedList(ref), {code:'NoPermissions'})
+  assert.equal(calls.length, 2)
+})
+
+test('a peer update notifies the watched map without a dirty tab adopting a new save baseline', async t => {
+  const {provider, ref, file, files, state, emit, events, rpc} = resourceFixture(t)
+  const original = files.get(file)
+  provider.watch(ref, { recursive:false, excludes:[] })
+  await provider.readFile(ref)
+  const doc = { uri:ref, isDirty:true, isClosed:false }
+  state.documents.push(doc)
+  files.set(file, 'peer edit')
+  emit({ type:'rpc', ns:'storage.vfs', method:'write', ok:true, detail:{file} })
+  assert.deepEqual(events.map(e => [e.type,e.uri.query,e.uri.path]), [[1,ref.query,ref.path]])
+  await provider.stat(ref)
+  assert.equal((await provider.readFile(ref)).toString(), 'peer edit')
+  await assert.rejects(provider.writeFile(ref, Buffer.from('stale draft'), replace), { code:'Unavailable' })
+  assert.equal(rpc.at(-1).params.expectedHash, hash(original))
+  assert.equal(files.get(file), 'peer edit')
+  doc.isDirty = false
+  await provider.readFile(ref)
+  await provider.writeFile(ref, Buffer.from('merged'), replace)
+  assert.equal(rpc.at(-1).params.expectedHash, hash('peer edit'))
+})
+
+test('the catalog rejects malformed entries and protects previously opened unscoped tabs', async t => {
+  const {sharedList, provider, client} = fixture(t)
+  const legacy = uri('主题/导图.um')
+  await provider.readFile(legacy)
+  const item = { id:'shared', revision:'version', shareStyle:false, node:{ text:'Example', children:[] } }
+  let entry = item
+  client.call = async (ns,method,params) => {
+    assert.deepEqual([ns,method,params], ['storage.vfs','sharedList',{
+      file:'主题/导图.um', resourceId, expectedVaultRoot:'/vault-A',
+    }])
+    return { items:[entry] }
+  }
+  assert.deepEqual(await sharedList(legacy), {items:[item]})
+  for (const malformed of [null, { revision:1 }, { node:{ text:23 } }, { shareStyle:'false' }]) {
+    entry = malformed && {...item,...malformed}
+    await assert.rejects(sharedList(legacy), {code:'Unavailable'})
+  }
+  client.currentServerUrl = 'http://127.0.0.1:2'
+  await assert.rejects(sharedList(legacy), {code:'NoPermissions'})
+})
+
+test('an old read completing after a local save does not roll back its revision', async t => {
+  const {provider, ref, file, files, client} = resourceFixture(t)
+  await provider.readFile(ref)
+  let release, started
+  const gate = new Promise(resolve => { release = resolve })
+  const reading = new Promise(resolve => { started = resolve })
+  const call = client.call
+  client.call = async (ns,method,params) => {
+    const response = await call(ns,method,params)
+    if (method === 'read') { started(); await gate }
+    return response
+  }
+  const stale = provider.readFile(ref)
+  await reading
+  await provider.writeFile(ref, Buffer.from('saved'), replace)
+  release()
+  await assert.rejects(stale, {code:'Unavailable'})
+  await provider.writeFile(ref, Buffer.from('saved again'), replace)
+  assert.equal(files.get(file), 'saved again')
 })

@@ -8,8 +8,9 @@
     </div>
     
     <div class="panel-content" v-if="node">
+      <p v-if="pinned" class="unidit-offline-hint">固定快照只读。要编辑内容，请在共享实例中解绑或跟随最新。</p>
       <!-- 基本信息 -->
-      <div class="property-group">
+      <div class="property-group" :inert="pinned">
         <label>节点文本</label>
         <input 
           type="text" 
@@ -25,7 +26,7 @@
       </div>
       
       <!-- 样式设置 -->
-      <div class="property-group">
+      <div class="property-group" :inert="pinned && !!node.data?.shared?.shareStyle">
         <label>节点样式</label>
         <div class="style-row">
           <div class="style-item">
@@ -105,7 +106,7 @@
       </div>
       
       <!-- 图片 -->
-      <div class="property-group">
+      <div class="property-group" :inert="pinned">
         <label>节点图片</label>
         <div class="image-input">
           <input 
@@ -155,7 +156,7 @@
       </div>
       
       <!-- 图标选择 -->
-      <div class="property-group">
+      <div class="property-group" :inert="pinned">
         <label>图标</label>
         <div class="icon-grid">
           <button 
@@ -179,7 +180,7 @@
       </div>
       
       <!-- 优先级 -->
-      <div class="property-group">
+      <div class="property-group" :inert="pinned">
         <label>优先级</label>
         <div class="priority-selector">
           <button 
@@ -201,7 +202,7 @@
       </div>
       
       <!-- 进度 -->
-      <div class="property-group">
+      <div class="property-group" :inert="pinned">
         <label>进度</label>
         <div class="progress-selector">
           <input 
@@ -217,7 +218,7 @@
       </div>
       
       <!-- 超链接 -->
-      <div class="property-group">
+      <div class="property-group" :inert="pinned">
         <label>超链接</label>
         <div class="link-input">
           <input 
@@ -242,7 +243,7 @@
       </div>
       
       <!-- 备注 (支持 Markdown) -->
-      <div class="property-group">
+      <div class="property-group" :inert="pinned">
         <div class="label-row">
           <label>备注</label>
           <div class="note-tabs">
@@ -301,7 +302,7 @@
       </div>
 
       <!-- Pointer Ref (Polymorphic Projection) -->
-      <div class="property-group">
+      <div v-if="!node.data?.shared" class="property-group">
         <label>Pointer Ref (Transition State)</label>
         <div v-if="pointerRefSpec" class="ptr-prop-card">
           <div class="ptr-prop-row">
@@ -533,6 +534,7 @@ type PropertyField = 'text' | 'image' | 'link' | 'note' | 'summary'
 const DRAFT_DEBOUNCE_MS = 350
 
 const textDraft = ref('')
+const pinned = computed(() => props.node?.data?.shared?.mode === 'pinned')
 const imageDraft = ref('')
 const linkDraft = ref('')
 const noteDraft = ref('')

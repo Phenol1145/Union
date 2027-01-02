@@ -88,6 +88,8 @@ export interface NodeData {
     }
     cellAnchor?: { row: number; col: number }
     ref?: { docId: string; nodeId: string; docName?: string }
+    /** A vault-scoped occurrence. Live heads are resolved on VFS read, pins name one exact revision. */
+    shared?: { id: string; mode: 'follow' | 'pinned'; revision?: string; shareStyle?: true }
     pointerRef?: PointerRefSpec
     excerptView?: { excerptId: string }
     excerpt?: { source: LiteratureSource; anchor?: string; text: string; contextBefore?: string; contextAfter?: string }

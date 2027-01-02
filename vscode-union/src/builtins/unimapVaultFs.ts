@@ -3,6 +3,7 @@ import path from 'node:path'
 import { TextDecoder } from 'node:util'
 import type * as vscode from 'vscode'
 import type { GatewayRemoteClient, GatewayServerEvent } from '@uni/gateway-client'
+import type { MindMapNode } from '../../../packages/unimap-engine/dist/index.js'
 
 export const mapFile = /\.(um|olook|mmd|mermaid)$/i
 export const scopeOf = (root: string) => 'vault=' + createHash('sha256').update(root).digest('hex')
@@ -56,13 +57,14 @@ function excluded(file: string, patterns: readonly string[]) {
 
 type Binding = { identity: string; resourceId?: string; expectedHash?: string; statHash?: string; mtime: number }
 type Watch = { uri: vscode.Uri; scope?: string; resourceId?: string; rel: string; recursive: boolean; excludes: readonly string[] }
+type SharedItem = { id: string; revision: string; shareStyle: boolean; node: MindMapNode }
 
 /** Only the gateway resolves Vault paths. No URI is interpreted as a local filesystem path. */
 export function createMapFileSystem(
   code: typeof import('vscode'),
   client: () => GatewayRemoteClient,
   refresh: () => void,
-): { provider: vscode.FileSystemProvider; dispose(): void } {
+) {
   const changes = new code.EventEmitter<vscode.FileChangeEvent[]>()
   const errors = code.FileSystemError
   const kind = code.FileChangeType
@@ -185,6 +187,30 @@ export function createMapFileSystem(
     return found.resourceId
   }
 
+  // Only the host supplies the document identity. An unscoped legacy URI must
+  // have been bound by a prior read before it may access the vault catalog.
+  async function sharedList(uri: vscode.Uri) {
+    const file = relative(uri, true)
+    if (!/\.(um|olook)$/i.test(file) || (!uri.query && !bindings.get(':' + file)?.expectedHash)) {
+      throw errors.NoPermissions(uri)
+    }
+    const session = await bind(uri, file)
+    const resourceId = await locate(uri, file, session)
+    const result = await request(uri, () => session.remote.call<{ items: SharedItem[] }>('storage.vfs', 'sharedList', {
+      file, resourceId, expectedVaultRoot: session.root,
+    }))
+    await session.verify()
+    if (!Array.isArray(result?.items) || result.items.some(item =>
+      typeof item?.id !== 'string' || !item.id || typeof item.revision !== 'string' || !item.revision ||
+      typeof item.shareStyle !== 'boolean' || typeof item.node?.text !== 'string' ||
+      !Array.isArray(item.node.children) || item.node.children.length ||
+      (item.node.data?.typeId !== undefined && typeof item.node.data.typeId !== 'string') ||
+      (item.node.data?.valueType !== undefined && typeof item.node.data.valueType !== 'string'))) {
+      throw errors.Unavailable('公共实例目录格式无效')
+    }
+    return { items: result.items }
+  }
+
   type Resource = { file: string; hash: string }
   async function readResource(uri: vscode.Uri, file: string, session: Session) {
     const { remote, root, verify, binding } = session
@@ -261,8 +287,16 @@ export function createMapFileSystem(
     async readFile(uri) {
       const file = relative(uri, true)
       const session = await bind(uri, file)
+      const previous = session.binding.expectedHash
       const { text, hash } = await readResource(uri, file, session)
-      session.binding.expectedHash = hash
+      if (previous !== session.binding.expectedHash && session.binding.expectedHash !== hash) {
+        throw errors.Unavailable('读取期间导图已更新，请重新读取')
+      }
+      // A peer change can prompt a comparison read while a draft is open.
+      // Reading those bytes does not mean the draft was based on that revision.
+      const dirty = code.workspace?.textDocuments?.some(doc => !doc.isClosed && doc.isDirty &&
+        doc.uri.scheme === uri.scheme && doc.uri.path === uri.path && doc.uri.query === uri.query)
+      if (!dirty) session.binding.expectedHash = hash
       return Buffer.from(text, 'utf8')
     },
     async writeFile(uri, data, options) {
@@ -287,7 +321,7 @@ export function createMapFileSystem(
     rename: deny,
   }
 
-  return { provider, dispose() {
+  return { provider, sharedList, dispose() {
     if (disposed) return
     disposed = true
     subscription?.stop()

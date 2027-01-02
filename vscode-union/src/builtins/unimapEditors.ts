@@ -26,6 +26,7 @@ interface EditorPayload {
 interface Services {
   extensionPath: string
   logicalName(uri: vscode.Uri): string | undefined
+  sharedList(uri: vscode.Uri): Promise<unknown>
   catalog(): Promise<readonly unknown[]>
   dataset(operation: string, args: Record<string, unknown>): Promise<unknown>
   notify(message: string): Promise<void>
@@ -82,8 +83,11 @@ interface KityNode {
 
 interface MapFile {
   wrapper: UmFile
+  kity?: boolean
   encode(doc: AnyDocument): string
 }
+
+const kitySharingError = '旧版 Kity 导图无法保存共享实例，请先另存为 UniMap 格式'
 
 // The historic KityMinder format uses node.data.text, while native Unimap
 // files use document.root.text. Preserve unknown Kity fields across edits.
@@ -132,6 +136,7 @@ function decode(source: string, name: string): MapFile {
       }
       const root = read(json.root)
       const write = (node: MindMapNode): KityNode => {
+        if (node.data?.shared !== undefined) throw new Error(kitySharingError)
         const original = originals.get(node.id)
         const data: KityNode['data'] = { ...original?.data, text: node.text }
         const before = entity(data.unionEntityV1)
@@ -157,6 +162,7 @@ function decode(source: string, name: string): MapFile {
         return { ...original, data, children: node.children.map(write) }
       }
       return {
+        kity: true,
         wrapper: makeWrapper(createMindMapDocument({ root, name: root.text })),
         encode(doc) {
           if (!isMindMapDocument(doc)) throw new Error('请先另存为 UniMap 格式')
@@ -421,6 +427,11 @@ export class UniMapEditors {
           return
         }
         case 'unidit.types.list': return { types: await this.#services.catalog() }
+        case 'shared.list':
+          if (!inVault || doc.isClosed || doc.uri.toString() !== uri || !isMindMapDocument(map.wrapper.document) ||
+              Object.keys(args).length) throw new Error('只能在当前资料库导图中读取公共实例')
+          if (map.kity) throw new Error(kitySharingError)
+          return this.#services.sharedList(doc.uri)
         case 'algorithm.query':
         case 'datasetList':
         case 'datasetRead':
@@ -488,7 +499,8 @@ export class UniMapEditors {
       }
       // A read-only catalog lookup cannot change the map. Never block autosave on its network round trip.
       const report = (err: unknown) => this.#services.notify(errorMessage(err))
-      if (msg.__onelookRpc === true && typeof msg.id === 'number' && msg.op === 'algorithm.query') {
+      if (msg.__onelookRpc === true && typeof msg.id === 'number' &&
+          (msg.op === 'algorithm.query' || msg.op === 'shared.list')) {
         return handle().catch(report)
       }
       chain = chain.then(handle).catch(report)

@@ -30,6 +30,7 @@
       />
       <!-- 显示状态 -->
       <span v-else class="node-text" :title="node.text">{{ node.text }}</span>
+      <small v-if="node.data?.shared?.mode === 'pinned'">固定</small>
       
       <span v-if="hasChildren && !isEditing" class="children-count">{{ node.children.length }}</span>
     </div>
@@ -86,6 +87,7 @@ function toggleExpand() {
 }
 
 function startEdit() {
+  if (props.node.data?.shared?.mode === 'pinned') return
   sessionToken = beginSession(
     { kind: 'outline-node', targetId: props.node.id, source: 'OutlineNode' },
     { commit: saveEdit, cancel: cancelEdit },

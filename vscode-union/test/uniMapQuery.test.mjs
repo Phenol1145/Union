@@ -50,3 +50,59 @@ test('an outstanding query never blocks the document queue or posts into a dispo
   await Promise.all([read,query])
   assert.equal(replies.length,1)
 })
+
+test('shared.list only uses the open vault map URI and never blocks document reads', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'union-map-shared-'))
+  mkdirSync(join(root, 'dist', 'map'), {recursive:true})
+  writeFileSync(join(root, 'dist', 'map', 'index.html'), '<head></head>')
+  let release
+  const pending = new Promise(resolve => { release = resolve })
+  const calls = []
+  const editors = new UniMapEditors({
+    extensionPath: root, logicalName: () => 'Map.um',
+    sharedList: uri => { calls.push(uri); return pending },
+  })
+  t.after(() => { editors.dispose(); rmSync(root,{recursive:true,force:true}) })
+  const map = JSON.stringify({app:'Unimap',document:{
+    id:'map', name:'Map', layout:'mind', theme:'light', createdAt:0, updatedAt:0,
+    root:{ id:'first', text:'Title', children:[], isExpanded:true },
+  }})
+  const fsPath = '/Map.um'
+  const open = (scheme, text) => {
+    let receive
+    const replies = []
+    const uri = {scheme, path:fsPath, toString:() => scheme + ':' + fsPath}
+    const subscription = { dispose() {} }
+    const panel = {
+      webview: {
+        onDidReceiveMessage(callback) { receive = callback; return subscription },
+        postMessage(message) { replies.push(message); return true },
+      },
+      onDidDispose() { return subscription },
+    }
+    const document = { uri, getText: () => text }
+    editors.resolve('unimap.editor', {uri:uri.toString(), fsPath, extensionPath:root, document, webviewPanel:panel})
+    return { document, replies, call:(op, args={}) => receive({__onelookRpc:true, id:1, op, args}) }
+  }
+  for (const tab of [open('file',map), open('unimap-vault',JSON.stringify({root:{data:{text:'Kity'}}}))]) {
+    await tab.call('shared.list')
+    assert.equal(tab.replies.at(-1).ok, false)
+  }
+  const tab = open('unimap-vault', map)
+  await tab.call('shared.list', { file:'Other.um', expectedVaultRoot:'/also-other' })
+  assert.equal(tab.replies.at(-1).ok, false)
+  assert.deepEqual(calls, [])
+  const list = tab.call('shared.list')
+  const read = tab.call('read', {file:fsPath})
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(calls, [tab.document.uri])
+  assert.deepEqual(tab.replies.map(r => r.ok), [false, true])
+  const result = {items:[{id:'shared',revision:'first',shareStyle:false,node:{text:'Title',children:[]}}]}
+  release(result)
+  await Promise.all([read,list])
+  assert.deepEqual(tab.replies.at(-1).result, result)
+  tab.document.isClosed = true
+  await tab.call('shared.list')
+  assert.equal(tab.replies.at(-1).ok, false)
+  assert.equal(calls.length, 1)
+})

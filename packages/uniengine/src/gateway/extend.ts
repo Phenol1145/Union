@@ -51,6 +51,7 @@ import {
 import { UniDatabase } from '../db/index.js';
 import { UniVault, VaultRegistry } from '../vault/index.js';
 import { StorageVfsResources } from '../storage/vfsResources.js';
+import { SharedInstances } from '../unidit/sharedInstances.js';
 import { mapDirectory, type VfsAction, type VfsMutation } from '../storage/vfs.js';
 import { parseUmFile } from '../map/index.js';
 import { mountOfficeNamespace, UniOfficeService } from '../office/index.js';
@@ -1235,7 +1236,7 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
     }
     const text = kernelsFor().vault.readProjectionText(file);
     if (text === null) throw GatewayError.conflict('导图原件已不存在');
-    return { file, text, hash: computeSha256(text) };
+    return { file, text, resourceId:p.resourceId };
   };
 
   const projectionError = (error: unknown) => {
@@ -1287,6 +1288,7 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
         throw GatewayError.invalidParams('请指定全部文件中的目标目录、文件名和当前版本');
       }
       validateMapText(name, p.text);
+      if (SharedInstances.hasSnapshot(name,p.text)) throw GatewayError.conflict('请先创建独立导图，再从共享实例插入引用');
       const view = mapDirectoryView(p);
       try {
         const created = resources.createMap(currentStorageRoots(), view, storageMetaStoreFor(),
@@ -1328,21 +1330,56 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
       return { hash: computeSha256(JSON.stringify(data)),
         ...(entry.category === 'tables' && p.includeTensor === true ? { tensorBinding: tensorBinding(entry.id) } : {}) };
     },
-    read: async p => readResource(p),
+    sharedList: async p => {
+      const {file} = readResource(p);
+      if (!/\.(um|olook)$/i.test(file)) throw GatewayError.invalidParams('请选择导图');
+      return new SharedInstances(kernelsFor()).list();
+    },
+    read: async p => {
+      const source = readResource(p);
+      try { return new SharedInstances(kernelsFor()).project(source); }
+      catch (error) { throw projectionError(error); }
+    },
     write: async p => {
-      const { file, text: previous, hash } = readResource(p);
-      if (hash !== p.expectedHash) throw GatewayError.conflict('导图内容已变更，请先重新打开');
-      validateMapText(file, p.text);
+      const {db,vault} = kernelsFor();
+      const shared = new SharedInstances(kernelsFor());
+      const text = p.text;
+      validateMapText(normalizeInside(p.file,'file'),text);
+      let undo: (() => void) | undefined;
       try {
-        const saved = kernelsFor().vault.writeTextAtomic(file, p.text, previous);
-        vfsFor().saved(file, p.resourceId as string);
-        state.vault.suppressor.recordWrite(file, computeContentHash(p.text));
-        return { file, hash: saved.contentHash };
+        const {file,hash,peers} = db.transaction(() => {
+          const source = readResource(p);
+          if (shared.project(source).hash !== p.expectedHash) {
+            throw GatewayError.conflict('导图或共享实例已变更，请保留草稿并重新打开');
+          }
+          const {file,resourceId} = source;
+          const peers = shared.stage({file,resourceId,text});
+          const {hash} = shared.project({file,resourceId,text});
+          const before = vault.projectionIdentity(file);
+          vault.writeTextAtomic(file,text,source.text);
+          const after = vault.projectionIdentity(file);
+          // SQLite may still fail to commit after the atomic rename. Never adopt a third-party edit.
+          undo = () => db.transaction(() => {
+            if (!after || vault.projectionIdentity(file) !== after || vault.readProjectionText(file) !== text ||
+                !db.sqlExec('UPDATE storage_vfs_resources SET identity=? WHERE resource_id=? AND rel_path=? AND identity=?',
+                  [after,resourceId,file,before]).changes) throw GatewayError.conflict('导图已在外部修改，请检查原件');
+            vault.writeTextAtomic(file,source.text,text);
+          });
+          vfsFor().saved(file,resourceId);
+          return {file,hash,peers};
+        });
+        undo = undefined;
+        state.vault.suppressor.recordWrite(file, computeContentHash(text));
+        for (const peer of peers) gateway.emitGatewayEvent({
+          type:'rpc',ns:'storage.vfs',method:'write',ok:true,client:null,detail:{file:peer},ts:Date.now(),
+        });
+        return {file,hash};
       } catch (error) {
+        undo?.();
         if (error instanceof Error && error.message.includes('投影目标已变更')) {
           throw GatewayError.conflict('导图内容已变更，请先重新打开');
         }
-        throw wrap(error);
+        throw projectionError(error);
       }
     },
   });
@@ -1450,6 +1487,9 @@ export function mountThinClientNamespaces(gateway: UniGateway): void {
         }
       }
       const hash = computeContentHash(p.text);
+      if (new SharedInstances(kernelsFor()).protects(file) || SharedInstances.hasSnapshot(file,p.text)) {
+        throw GatewayError.conflict('含共享节点的导图必须通过 VFS 核对版本后保存');
+      }
       try {
         const boundResource = vfsFor().verified(file);
         if (p.create === false || p.overwrite === false || boundResource) {
