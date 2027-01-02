@@ -1,5 +1,6 @@
 import Union.GraphElab
 import Union.GraphDomain
+import Union.GraphConsequence
 import Lean.Data.Json
 
 /-! 用一个不可数输入域测试端口、作用域、代换与等价的边界。 -/
@@ -122,5 +123,23 @@ private def name : Op → String
   ("rows", Lean.toJson (rows.map (fun r => Lean.Json.mkObj [
     ("op",Lean.toJson (name r.op)), ("args",Lean.toJson r.args)]))),
   ("outputs",Lean.toJson ([0] : List Nat))]).compress
+
+private def triangle (_ : Unit) : List Nat := [0,1,2]
+
+-- Every pair is compatible. The triple alone triggers a contradiction.
+example : Compatible triangle [0,1] := by
+  apply (compatible_iff _ _).mpr
+  rintro ⟨_,h⟩
+  exact (by decide : 2 ∉ ([0,1] : List Nat)) (h 2 (.tail _ (.tail _ (.head _))))
+example : Compatible triangle [1,2] := by
+  apply (compatible_iff _ _).mpr
+  rintro ⟨_,h⟩
+  exact (by decide : 0 ∉ ([1,2] : List Nat)) (h 0 (.head _))
+example : Compatible triangle [2,0] := by
+  apply (compatible_iff _ _).mpr
+  rintro ⟨_,h⟩
+  exact (by decide : 1 ∉ ([2,0] : List Nat)) (h 1 (.tail _ (.head _)))
+example : ¬ Compatible triangle [0,1,2] :=
+  fun h => (compatible_iff _ _).mp h ⟨(),fun _ m => m⟩
 
 end Union.GraphRules

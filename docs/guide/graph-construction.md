@@ -1,6 +1,6 @@
 # GraphDB 构造语法与验证边界
 
-版本 0.1 · 实验规范 · [Lean 演算](../../packages/type-kernel/Union/GraphConstruction.lean) · [有类型的编译结果](../../packages/type-kernel/Union/GraphElab.lean) · [存储和性能实验](graph-construction-cost.md)
+版本 0.2 · 实验规范 · [Lean 演算](../../packages/type-kernel/Union/GraphConstruction.lean) · [有类型的编译结果](../../packages/type-kernel/Union/GraphElab.lean) · [理论空间与相容性](graph-theory-space.md) · [存储和性能实验](graph-construction-cost.md)
 
 ## 1. 哪些图有构造语义
 
@@ -128,9 +128,21 @@ $$
 ```sh
 npm run build --prefix packages/unidataset
 npm test --prefix packages/type-kernel
+npm run build --prefix packages/uniengine
+node --test packages/uniengine/test/graph{Shards,Projection,Store}.test.ts
 node --test scripts/workflow/graph-construction-bench.test.mjs
 ```
 
 测试按 `lean-toolchain` 选择版本，输出写入临时目录，警告按错误处理。不导入 Mathlib，不往校验器插入外部 Lean 源码。主要定理以 `Lean.collectAxioms` 审计，核心演算允许 `Quot.sound`，槽位编译允许 `propext`，流域与增量核心定理不依赖附加公理。测试中的流模型同时允许前述两项 Lean 基础公理。
 
-本次增加的是可单独验证的内核和实验接口。未改变现有 `.usgd` 格式、共享实例的版本归属、日常写入路径或 VS Code 的安装状态。
+## 8. 在独立数据库中使用
+
+[`@uni/unidataengine/graph-construction`](../../packages/uniengine/src/graphConstruction/index.ts) 是宿主显式调用的内部接口。调用方须先授权访问图及其签名修订、校验传输数据，按用户和工作区隔离实例与索引。没有新增网络操作、MCP 权限或自动迁移。现有 `.usgd` 和共享实例继续使用原来的入口。
+
+1. 将专用的 `DbKernel` 传给 `new GraphConstructionStore(db)`。使用 `publishSignature(signature, expectedHead)` 保存签名实体。类型名和原语的输入、输出分别是可查的字段。首次创建传入 `null`，后续传入所基于的修订号。调用 `signature(pin)` 取回声明。当前同一签名下的局部类型名没有各自独立的版本头。
+2. 草稿使用 `check(graph)`。[`createGraphChecker`](../../packages/type-kernel/src/graphCheck.ts) 对比前后完整快照，沿新旧使用者的并集重检，计数只含构造节点。签名变更、环等情形放弃复用。比较与建索引仍扫描整个输入。成功表示结构通过，不能替代 Lean 领域证明。
+3. `commit(pin, expectedHead, graph, shardSize?)` 全量校验后按稳定 ID 排序切片，默认每片 256 个节点。清单记录版本、输入输出、签名内容摘要和各片的范围。正文保留原顺序对应的位置。图本身在 TypedGraph 中引用签名修订，并记录清单摘要。分片、修订、依赖和当前头在同一事务内写入。旧图继续指向旧签名。改动使排序或原始行号变化时，可能改写多个片。
+4. `await store.open(pin)` 后，`await reader.lookup(id)` 只读取所需正文片。ID 不存在返回 `undefined`，缺片或校验失败分别报 `MISSING_SHARD`、`CORRUPT_SHARD`。单点只检查局部完整性。`await reader.snapshot()` 还原原始顺序并全量检查跨片依赖。
+5. 使用第二个空的 SQLite `DatabaseSync` 创建 [GraphProjection](../../packages/uniengine/src/graphConstruction/projection.ts)。保持外键开启。`await store.rebuild(pin, projection)` 成功后可调用 `read`、`byType`、`uses`、`outputs`，第一个参数都是图的完整 Pin。未建索引的查询报 `NOT_INDEXED`。不同修订分别重建。索引可丢弃，不能用来判定访问权限或证明有效性。
+
+[集成用例](../../packages/uniengine/test/graphStore.test.ts) 展示了两次提交、签名升级、重开、索引重建和损坏回滚。[分片接口](../../packages/uniengine/src/graphConstruction/shards.ts) 支持由宿主提供按摘要读取的函数。远程同步、分片垃圾回收和增量写入协议尚未实现。

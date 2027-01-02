@@ -1,5 +1,7 @@
 # GraphDB 存储、检索与增量校验实验
 
+下文记录 0.1 的合成实验及当时的设计。0.2 新增了[可选的本地存储、分片与索引接口](graph-construction.md#8-在独立数据库中使用)。下表计时仍对应原实验脚本，不代表该接口的端到端性能。
+
 [构造语法与等价规则](graph-construction.md) · [SQLite 实验](../../scripts/workflow/graph-construction-bench.mjs) · [Lean 合批实验](../../scripts/workflow/graph-lean-bench.mjs) · [增量复用证明](../../packages/type-kernel/Union/GraphImpact.lean)
 
 **建议先给现有版本库增加按使用位置检索的投影，保留可重建的本地索引。** 读取热点子图时保留有上限的内存索引。把结构校验放在编辑路径，证明义务按签名和工具链分组，提交前核对依赖版本。以下实现均使用合成数据，未迁移现有库。

@@ -44,6 +44,13 @@ test('normal form ignores sharing, unreachable valid nodes, internal labels and 
     outputs:x.outputs.map(p=>({...p,type:'stream'}))}))
 })
 
+test('graph IDs round-trip through the same UTF-8 text keys as the SQLite index',()=>{
+  for (const id of ['a\0b','\uD800','\uDC00']) {
+    assert.throws(()=>lower(sig,{...raw,nodes:[{id,op:'zero',args:[]}],outputs:[]}),{code:'INVALID_ID'})
+  }
+  assert.doesNotThrow(()=>lower(sig,{...raw,nodes:[{id:'𝕊',op:'zero',args:[]}],outputs:[]}))
+})
+
 test('validate all records before quotienting, including dead nodes',()=>{
   function bad(code:string, patch:Partial<OpenGraph>) {
     assert.throws(()=>lower(sig,{...raw,...patch}),{code})
@@ -116,7 +123,7 @@ test('pinned Lean checks the graph calculus, raw slots, arbitrary streams and ca
     return r.stdout
   }
   assert.ok(lean('--version').includes('version '+toolchain.split(':v')[1]+','))
-  for(const name of ['GraphConstruction','GraphElab','GraphDomain','GraphImpact']) {
+  for(const name of ['GraphConstruction','GraphElab','GraphDomain','GraphImpact','GraphConsequence']) {
     lean('-o',join(out,'Union',name+'.olean'),'Union/'+name+'.lean')
   }
   const fixture = JSON.parse(lean('test/GraphRules.lean'))

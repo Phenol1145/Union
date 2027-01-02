@@ -8,6 +8,10 @@
       "types": "./dist/check.d.ts",
       "import": "./dist/check.js"
     },
+    "./graph-check": {
+      "types": "./dist/graphCheck.d.ts",
+      "import": "./dist/graphCheck.js"
+    },
     "./graph": {
       "types": "./dist/graph.d.ts",
       "import": "./dist/graph.js"
@@ -15,7 +19,8 @@
   },
   "files": [
     "dist", "lean-toolchain", "Union/Check.lean", "Union/Render.lean", "Union/AlgorithmProblem.lean",
-    "Union/GraphConstruction.lean", "Union/GraphDomain.lean", "Union/GraphElab.lean", "Union/GraphImpact.lean"
+    "Union/GraphConstruction.lean", "Union/GraphDomain.lean", "Union/GraphElab.lean", "Union/GraphImpact.lean",
+    "Union/GraphConsequence.lean"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",

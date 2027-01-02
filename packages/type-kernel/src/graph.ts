@@ -25,8 +25,13 @@ function fail(code: Problem, at: string, slot?: number): never {
   throw Object.assign(new Error(code), {code, at, slot})
 }
 
+/** One identity across the in-memory graph, UTF-8 shards and SQLite TEXT keys. */
+export function isGraphId(value: unknown): value is string {
+  return typeof value === 'string' && !!value && value.trim() === value && !/[\0\uD800-\uDFFF]/u.test(value)
+}
+
 function key(id: string): string {
-  if (typeof id !== 'string' || !id || id.trim() !== id) fail('INVALID_ID','id')
+  if (!isGraphId(id)) fail('INVALID_ID','id')
   return id
 }
 

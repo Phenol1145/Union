@@ -51,6 +51,10 @@
       "import": "./dist/cards/index.js",
       "default": "./dist/cards/index.js"
     },
+    "./graph-construction": {
+      "types": "./dist/graphConstruction/index.d.ts",
+      "import": "./dist/graphConstruction/index.js"
+    },
     "./db": {
       "types": "./dist/db/index.d.ts",
       "import": "./dist/db/index.js",
